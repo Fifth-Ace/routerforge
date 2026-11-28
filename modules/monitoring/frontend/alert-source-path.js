@@ -1,0 +1,3 @@
+// Only static local Core routes; never interpolate event data into URLs.
+const paths = Object.freeze({cpu:'/monitoring?tab=system',ram:'/monitoring?tab=system',storage:'/monitoring?tab=storage',thermal:'/monitoring?tab=thermal',network:'/monitoring?tab=network',watchdog:'/manage', 'admin-service':'/manage',admin:'/manage',dns:'/dns','dns-router':'/modules?module=dns-router','dns-router-lite':'/modules?module=dns-router',monitoring:'/monitoring?tab=system','network-tools':'/network-tools','nfqws-manager':'/modules?module=nfqws-manager',policy:'/policy-objects',core:'/'});
+export function alertSourcePath(component) { return typeof component==='string' && Object.hasOwn(paths,component) ? paths[component] : ''; }

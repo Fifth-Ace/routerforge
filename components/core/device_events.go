@@ -135,6 +135,9 @@ func (runtime *deviceObserverRuntime) observe(now time.Time) {
 }
 
 func (runtime *deviceObserverRuntime) observeCadence(now time.Time, cadence deviceObserverCadence) {
+	if runtime == &deviceObserver && cadence.Network {
+		observeManagedResources(now)
+	}
 	if cadence.Network {
 		runtime.observeNetwork(now, readDeviceNetworkStates())
 	}
@@ -150,6 +153,9 @@ func (runtime *deviceObserverRuntime) observeCadence(now time.Time, cadence devi
 }
 
 func (runtime *deviceObserverRuntime) observeNetwork(now time.Time, current map[string]bool) {
+	if current == nil {
+		return
+	}
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
 
@@ -159,6 +165,10 @@ func (runtime *deviceObserverRuntime) observeNetwork(now time.Time, current map[
 			runtime.network[name] = up
 			if up {
 				runtime.networkSeenUp[name] = true
+				if _, active := runtime.active["network:"+name]; active {
+					delete(runtime.active, "network:"+name)
+					emitPlatformEvent(platformevents.Event{Time: now, Component: "network", Severity: platformevents.Info, Type: "device.network.recovered", Message: "Network interface " + name + " is up", ObjectID: name, Recovery: true, Context: map[string]any{"interface": name, "state": "up"}})
+				}
 			}
 			continue
 		}
@@ -238,6 +248,10 @@ func (runtime *deviceObserverRuntime) observeNetwork(now time.Time, current map[
 }
 
 func (runtime *deviceObserverRuntime) observeStorage(now time.Time, samples []deviceStorageSample) {
+	if runtime == &deviceObserver && managedAlerts != nil {
+		observeManagedStorage(now, samples)
+		return
+	}
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
 
@@ -310,6 +324,10 @@ func (runtime *deviceObserverRuntime) observeStorage(now time.Time, samples []de
 }
 
 func (runtime *deviceObserverRuntime) observeThermal(now time.Time, samples []deviceThermalSample) {
+	if runtime == &deviceObserver && managedAlerts != nil {
+		observeManagedThermal(now, samples)
+		return
+	}
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
 
@@ -466,14 +484,14 @@ func snapshotDeviceHealthAlerts(now time.Time) []healthAlert {
 			Context:    item.Context,
 		})
 	}
-	return alerts
+	return append(alerts, snapshotManagedLegacyAlerts(now)...)
 }
 
 func readDeviceNetworkStates() map[string]bool {
 	result := map[string]bool{}
 	entries, err := os.ReadDir("/sys/class/net")
 	if err != nil {
-		return result
+		return nil
 	}
 	for _, entry := range entries {
 		name := entry.Name()
@@ -482,7 +500,7 @@ func readDeviceNetworkStates() map[string]bool {
 		}
 		content, err := os.ReadFile(filepath.Join("/sys/class/net", name, "operstate"))
 		if err != nil {
-			continue
+			return nil
 		}
 		switch strings.TrimSpace(string(content)) {
 		case "up":

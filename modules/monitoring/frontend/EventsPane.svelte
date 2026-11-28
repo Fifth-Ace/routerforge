@@ -3,7 +3,11 @@
 
   import { onMount } from 'svelte';
 
-  import { getPlatformAlerts, getPlatformEvents, getModule } from '$lib/api.js';
+  import { getPlatformAlerts, getPlatformEvents, getModule, getManagedAlertRules } from '$lib/api.js';
+  import ManagedAlertsPane from './ManagedAlertsPane.svelte';
+  import AlertDeliveryPane from './AlertDeliveryPane.svelte';
+  import AlertSourcesPane from './AlertSourcesPane.svelte';
+  import { alertSourcePath } from './alert-source-path.js';
   import { createReadSessions } from '$lib/readSessions.js';
 
   import { settings } from '$lib/stores/settings.js';
@@ -18,6 +22,30 @@
   let events = [];
 
   let alerts = [];
+  let dnsSources = {};
+  let historyStatus = "unknown";
+  let historyOverflow = false;
+  let managed = null;
+  let managedUnavailable = false;
+  let incidentFilter = '';
+  let severityFilter = '';
+  let periodFilter = '';
+  $: legacyAlerts = managed ? alerts.filter(a=>!a.context?.incident_id || a.context?.source === "dns-upstream" || a.id?.startsWith("module-health:") || !["cpu","ram","storage","thermal"].includes(a.component)) : alerts;
+  let ackBusy = false;
+  let ackError = '';
+  async function acknowledgeLegacy(id) {
+    if(ackBusy)return;
+    ackBusy=true; ackError='';
+    try {const r=await fetch('/api/platform/alert-sources/ack',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});if(!r.ok)throw Error();await load({quiet:true});}
+    catch {ackError=locale==='ru'?'Подтверждение не получено. Обновите данные.':'Acknowledgement not confirmed. Refresh data.';}
+    finally {ackBusy=false;}
+  }
+  function selectIncident(id) { incidentFilter=id; category='all'; componentFilter=''; severityFilter=''; periodFilter=''; load({quiet:true}); }
+  function exportIncident() {
+    const rows = visibleEvents.filter(e=>e.incident_id).map(e=>({id:e.id, time:e.time, incident_id:e.incident_id, component:e.component, severity:e.severity, type:e.type, recovery:!!e.recovery}));
+    const url=URL.createObjectURL(new Blob([JSON.stringify(rows,null,2)],{type:'application/json'}));
+    const link=document.createElement('a'); link.href=url; link.download='routerforge-incidents.json'; link.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }
 
   let loading = true;
 
@@ -56,6 +84,9 @@
   $: visibleEvents = events.filter((event) => {
 
     if (componentFilter && event.component !== componentFilter) return false;
+    if (incidentFilter && event.incident_id !== incidentFilter) return false;
+    if (severityFilter && event.severity !== severityFilter) return false;
+    if (periodFilter && new Date(event.time).getTime() < Date.now()-Number(periodFilter)*3600000) return false;
 
     if (category === 'problems') return eventCategory(event) === 'problem';
 
@@ -80,6 +111,7 @@
 
   function humanAlert(alert) {
     const component = String(alert?.component || '');
+    if (alert?.context?.source === 'dns-upstream') return `${alert.context.upstream || ''} · ${locale==='ru'?'Проблема DNS upstream':'DNS upstream unhealthy'}`;
     if (component === 'storage') return t(locale, 'monitoring.events.alerts.storage', {
       target: alert?.context?.mount || alert?.id || t(locale, 'monitoring.events.alerts.storageFallback')
     });
@@ -131,6 +163,11 @@
   function humanEvent(event) {
     const type = String(event?.type || '');
     const name = componentName(event?.component);
+    if (type.startsWith('dns.upstream.')) {const labels=locale==='ru'?{down:'Проблема DNS upstream',severity_changed:'Изменена критичность DNS',recovered:'DNS upstream восстановлен',retired:'Наблюдение DNS устарело'}:{down:'DNS upstream unhealthy',severity_changed:'DNS severity changed',recovered:'DNS upstream recovered',retired:'DNS observation expired'};return {title:labels[type.slice(13)]||type,text:`${name} · ${event.object_id||''}`};}
+    if (type.startsWith('alert.')) {
+      const labels = locale==='ru' ? {opened:'Предупреждение открыто',severity_changed:'Изменена критичность',acknowledged:'Предупреждение подтверждено',resolved:'Восстановление',retired:'Правило изменено'} : {opened:'Alert opened',severity_changed:'Severity changed',acknowledged:'Alert acknowledged',resolved:'Recovered',retired:'Rule changed'};
+      return {title: labels[type.slice(6)] || type, text: `${name} · ${event.object_id || ''}`};
+    }
     const object = event?.object_id || name;
     const action = event?.context?.action || '';
     const sensor = event?.context?.sensor || object;
@@ -160,6 +197,7 @@
       const translated = titles[kind] || [kind,kind];
       return { title: locale === 'ru' ? translated[0] : translated[1], text: locale === 'ru' ? rfUi('Устройство: ',"Device:") + (object || rfUi('накопитель',"storage device")) + rfUi('. Подробности — в карточке события.',". See the event card for details.") : 'Device: ' + (object || 'drive') + '. Technical details are available below.' };
     }
+    if (type === 'module.health.escalated') return {title:locale==='ru'?'Модуль остаётся недоступен':'Module remains unavailable',text:name};
     if (type === 'module.health.down') return result('healthDown', { name });
     if (type === 'module.health.recovered') return result('healthRecovered', { name });
     if (type === 'module.health.up') return result('healthUp', { name });
@@ -276,18 +314,21 @@
 
     try {
 
-      const [timeline, health, doctor] = await Promise.all([
+      const [timeline, health, doctor, managedResult] = await Promise.all([
 
-        getPlatformEvents({ limit: 100, signal: read.signal }),
+        getPlatformEvents({ limit: 256, incident_id: incidentFilter, signal: read.signal }),
 
         getPlatformAlerts(read.signal),
 
-        getModule('storage', 'doctor', read.signal).catch(() => null)
+        getModule('storage', 'doctor', read.signal).catch(() => null),
+        getManagedAlertRules(read.signal).catch(() => null)
 
       ]);
 
       if (epoch !== requestEpoch || !read.isCurrent()) return;
 
+      historyStatus = timeline?.history_status || "unknown";
+      historyOverflow = !!timeline?.incident_link_overflow;
       const coreEvents = Array.isArray(timeline?.events) ? timeline.events : [];
       const storageEvents = (doctor?.history || []).map((e) => ({
         id: e.id, time: e.at, component: 'storage', object_id: e.device,
@@ -295,11 +336,13 @@
         recovery: !!e.recovery, message: e.summary,
         context: { origin: e.origin, detail: e.detail, observed_at: e.at }
       }));
-      events = [...coreEvents, ...storageEvents]
+      events = [...coreEvents, ...(incidentFilter ? [] : storageEvents)]
         .sort((a,b) => new Date(b.time).getTime() - new Date(a.time).getTime())
         .slice(0, 200);
 
       alerts = Array.isArray(health?.alerts) ? health.alerts : [];
+      dnsSources = health?.dns_sources || {};
+      managed = managedResult?.config ? managedResult : null; managedUnavailable = !managed;
 
       errorText = '';
 
@@ -393,21 +436,29 @@
 
   {:else}
 
-    <section class:healthy={alerts.length === 0} class="panel current-state">
+    <AlertSourcesPane {locale}/>
+    <AlertDeliveryPane {locale}/>
+    {#if ackError}<p role="alert">{ackError}</p>{/if}
+    <section class="panel"><strong>{locale==='ru'?'Источники DNS':'DNS sources'}</strong>
+      {#each ['dns','dns-router'] as source}<div class="events-live">{componentName(source)}: {({observed:locale==='ru'?'Снимок получен':'Snapshot received',inactive:locale==='ru'?'Не активен':'Inactive',unavailable:locale==='ru'?'Недоступен':'Unavailable',capacity:locale==='ru'?'Лимит':'Capacity'})[dnsSources[source]] || (locale==='ru'?'Неизвестно':'Unknown')}</div>{/each}
+    </section>
+    <ManagedAlertsPane snapshot={managed} unavailable={managedUnavailable} {locale} refresh={()=>load({quiet:true})} showIncident={selectIncident}/>
+    {#if !managed || legacyAlerts.length > 0}
+    <section class:healthy={legacyAlerts.length === 0} class="panel current-state">
 
       <div class="panel-head">
 
-        <div><strong>{alerts.length === 0 ? copy.current : copy.activeProblems}</strong></div>
+        <div><strong>{legacyAlerts.length === 0 ? copy.current : copy.activeProblems}</strong></div>
 
-        <span class="state-chip {alerts.length === 0 ? 'good' : 'warn'}">
+        <span class="state-chip {legacyAlerts.length === 0 ? 'good' : 'warn'}">
 
-          {alerts.length === 0 ? 'OK' : alerts.length}
+          {legacyAlerts.length === 0 ? 'OK' : legacyAlerts.length}
 
         </span>
 
       </div>
 
-      {#if alerts.length === 0}
+      {#if legacyAlerts.length === 0}
 
         <div class="events-healthy"><span class="status-dot good"></span><strong>{copy.healthy}</strong></div>
 
@@ -415,7 +466,7 @@
 
         <div class="active-list">
 
-          {#each alerts as alert}
+          {#each legacyAlerts as alert}
 
             <article class="active-problem" data-severity={alert.severity || 'warning'}>
 
@@ -427,7 +478,13 @@
 
               </div>
 
-              <small>{copy.since} {formatTime(alert.since)}</small>
+                {#if alert.context?.incident_id}
+                  {#if !alert.context?.acknowledged_at}<button class="events-refresh" disabled={ackBusy} onclick={()=>acknowledgeLegacy(alert.context.incident_id)}>{locale==='ru'?'Подтвердить':'Acknowledge'}</button>{:else}<small>{locale==='ru'?'Подтверждено':'Acknowledged'}</small>{/if}
+                  <button class="events-refresh" onclick={()=>selectIncident(alert.context.incident_id)}>{locale==='ru'?'Хронология':'Timeline'}</button>
+                {/if}
+                {#if alert.context?.notification_muted}<small>{locale==='ru'?'Доставка отключена':'Notifications muted'}</small>{/if}
+                {#if alertSourcePath(alert.component)}<a class="events-refresh" href={alertSourcePath(alert.component)} target="_top">{locale==='ru'?'Открыть источник':'Open source'}</a>{/if}
+                <small>{copy.since} {formatTime(alert.since)}{#if alert.context?.freshness === 'stale'} · {locale==='ru'?'Данные устарели':'Stale data'}{:else if alert.context?.freshness === 'unknown'} · {locale==='ru'?'Свежесть неизвестна':'Freshness unknown'}{/if}</small>
 
             </article>
 
@@ -441,7 +498,10 @@
 
 
 
+    {/if}
     <section class="panel event-history">
+      <p class="events-live">{historyStatus==='ready' ? (locale==='ru'?'Ограниченная история на накопителе · запись до 60 с · прошлые события не подтверждают текущее состояние':'Bounded disk history · writes within 60 s · past events do not establish current health') : (locale==='ru'?'Долговременная история недоступна или не подтверждена':'Durable history unavailable or unconfirmed')}</p>
+      {#if historyOverflow}<p class="events-error">{locale==='ru'?'Лимит корреляции достигнут':'Incident correlation capacity reached'}</p>{/if}
 
       <div class="panel-head history-head">
 
@@ -483,6 +543,12 @@
 
 
 
+      <div class="event-filters">
+        <select aria-label={locale==='ru'?'Критичность':'Severity'} bind:value={severityFilter}><option value="">{locale==='ru'?'Любая критичность':'Any severity'}</option><option value="info">Info</option><option value="warning">Warning</option><option value="critical">Critical</option></select>
+        <select aria-label={locale==='ru'?'Период':'Period'} bind:value={periodFilter}><option value="">{locale==='ru'?'Вся доступная история':'All available history'}</option><option value="1">1 h</option><option value="24">24 h</option></select>
+        {#if incidentFilter}<button onclick={()=>selectIncident('')}>{locale==='ru'?'Все инциденты':'All incidents'}</button>{/if}
+        <button onclick={exportIncident} disabled={!visibleEvents.some(e=>e.incident_id)}>{locale==='ru'?'Экспорт инцидентов':'Export incidents'}</button>
+      </div>
       {#if visibleEvents.length === 0}
 
         <div class="empty">{copy.empty}</div>
@@ -518,8 +584,10 @@
                 </div>
 
                 <strong class="event-title">{human.title}</strong>
+                {#if event.context?.archived_metadata}<small>{locale==='ru'?'Архивные метаданные · без исходных подробностей':'Archived metadata · original details excluded'}</small>{/if}
 
                 <p>{human.text}</p>
+                {#if alertSourcePath(event.component)}<a class="events-refresh" href={alertSourcePath(event.component)} target="_top">{locale==='ru'?'Открыть источник':'Open source'}</a>{/if}
 
                 <details class="event-details">
 
@@ -531,6 +599,7 @@
 
                     {#if event.object_id}<div><dt>{t(locale, 'monitoring.events.detailLabels.object')}</dt><dd>{event.object_id}</dd></div>{/if}
 
+                    {#if event.incident_id}<div><dt>Incident ID</dt><dd><button class="events-refresh" onclick={()=>selectIncident(event.incident_id)}>{event.incident_id}</button></dd></div>{/if}
                     {#if event.transaction_id}<div><dt>{t(locale, 'monitoring.events.detailLabels.transaction')}</dt><dd>{event.transaction_id}</dd></div>{/if}
 
                     {#each contextEntries(event.context) as [key, value]}

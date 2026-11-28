@@ -21,6 +21,7 @@ type Event struct {
 	Type          string         `json:"type"`
 	Message       string         `json:"message"`
 	ObjectID      string         `json:"object_id,omitempty"`
+	IncidentID    string         `json:"incident_id,omitempty"`
 	TransactionID string         `json:"transaction_id,omitempty"`
 	Recovery      bool           `json:"recovery,omitempty"`
 	Context       map[string]any `json:"context,omitempty"`
@@ -53,6 +54,21 @@ func (r *Ring) Add(event Event) {
 		r.full = true
 	}
 	r.mu.Unlock()
+}
+
+// RestoreHistory imports validated metadata with its original identity.
+// Used once, before producers start; ordinary Add still allocates new IDs.
+func (r *Ring) RestoreHistory(event Event) {
+	if event.ID == "" || event.Time.IsZero() {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.items[r.next] = event
+	r.next = (r.next + 1) % r.cap
+	if r.next == 0 {
+		r.full = true
+	}
 }
 
 func (r *Ring) Snapshot(limit int) []Event {

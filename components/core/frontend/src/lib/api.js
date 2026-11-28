@@ -68,6 +68,9 @@ async function deleteRequest(path, timeoutMs = WRITE_TIMEOUT_MS) {
 export const getSnapshot = (signal) => request('/api/snapshot', READ_TIMEOUT_MS, signal);
 export const getPlatform = () => request('/api/platform');
 export const getPlatformAlerts = (signal) => request('/api/platform/alerts', READ_TIMEOUT_MS, signal);
+export const getManagedAlertRules = (signal) => request('/api/platform/alert-rules', READ_TIMEOUT_MS, signal);
+export const saveManagedAlertRules = (body) => postJSON('/api/platform/alert-rules', body);
+export const acknowledgeManagedAlert = (id) => postJSON('/api/platform/alert-rules/ack', {id});
 export const getPlatformEvents = ({
   limit = 100,
   severity = '',
@@ -75,6 +78,7 @@ export const getPlatformEvents = ({
   type = '',
   object_id = '',
   transaction_id = '',
+  incident_id = '',
   recovery = '',
   signal
 } = {}) => {
@@ -85,6 +89,7 @@ export const getPlatformEvents = ({
   if (type) params.set('type', type);
   if (object_id) params.set('object_id', object_id);
   if (transaction_id) params.set('transaction_id', transaction_id);
+  if (incident_id) params.set('incident_id', incident_id);
   if (recovery !== '' && recovery !== null && recovery !== undefined) params.set('recovery', String(recovery));
   return request(`/api/platform/events?${params.toString()}`, READ_TIMEOUT_MS, signal);
 };

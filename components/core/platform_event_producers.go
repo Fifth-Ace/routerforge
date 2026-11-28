@@ -17,9 +17,11 @@ import (
 const platformEventProducerResponseLimit int64 = 128 << 10
 
 type moduleHealthObservation struct {
-	Healthy   bool
-	ChangedAt time.Time
-	Detail    string
+	Healthy      bool
+	ChangedAt    time.Time
+	Detail       string
+	LastObserved time.Time
+	Escalated    bool
 }
 
 var moduleHealthProducerState = struct {
@@ -68,19 +70,31 @@ func observeModuleHealth(moduleID string, healthy bool, detail string) {
 
 	moduleHealthProducerState.Lock()
 	previous, seen := moduleHealthProducerState.Modules[moduleID]
+	now := time.Now().UTC()
 	if seen && previous.Healthy == healthy {
+		previous.LastObserved = now
+		previous.Detail = boundedEventText(detail, 512)
+		escalate := !healthy && !previous.Escalated && now.Sub(previous.ChangedAt) >= healthAlertCriticalAfter
+		if escalate {
+			previous.Escalated = true
+		}
+		moduleHealthProducerState.Modules[moduleID] = previous
+		if escalate {
+			emitPlatformEvent(platformevents.Event{Time: now, Component: moduleID, ObjectID: moduleID, Severity: platformevents.Critical, Type: "module.health.escalated", Message: "module health remains unavailable"})
+		}
 		moduleHealthProducerState.Unlock()
 		return
 	}
-	now := time.Now().UTC()
 	moduleHealthProducerState.Modules[moduleID] = moduleHealthObservation{
-		Healthy:   healthy,
-		ChangedAt: now,
-		Detail:    boundedEventText(detail, 512),
+		Healthy:      healthy,
+		ChangedAt:    now,
+		Detail:       boundedEventText(detail, 512),
+		LastObserved: now,
 	}
-	moduleHealthProducerState.Unlock()
+	defer moduleHealthProducerState.Unlock()
 
 	event := platformevents.Event{
+		Time:      now,
 		Component: moduleID,
 		ObjectID:  moduleID,
 		Context: map[string]any{
@@ -137,6 +151,13 @@ func snapshotActiveModuleHealthAlerts(now time.Time) []healthAlert {
 		context := map[string]any{
 			"producer": "module-proxy-health",
 		}
+		freshness := "fresh"
+		if observation.LastObserved.IsZero() {
+			freshness = "unknown"
+		} else if now.Sub(observation.LastObserved) > 90*time.Second {
+			freshness = "stale"
+		}
+		context["freshness"] = freshness
 		if observation.Detail != "" {
 			context["detail"] = observation.Detail
 		}

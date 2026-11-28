@@ -20,22 +20,31 @@ const (
 var coreEventEngine = platformevents.NewRing(eventEngineCapacity)
 
 type eventTimelineResponse struct {
-	APIVersion    int                    `json:"api_version"`
-	Mode          string                 `json:"mode"`
-	Order         string                 `json:"order"`
-	Capacity      int                    `json:"capacity"`
-	TotalBuffered int                    `json:"total_buffered"`
-	Count         int                    `json:"count"`
-	Limit         int                    `json:"limit"`
-	SeverityCount map[string]int         `json:"severity_count"`
-	Events        []platformevents.Event `json:"events"`
+	APIVersion           int                    `json:"api_version"`
+	Mode                 string                 `json:"mode"`
+	Order                string                 `json:"order"`
+	Capacity             int                    `json:"capacity"`
+	TotalBuffered        int                    `json:"total_buffered"`
+	Count                int                    `json:"count"`
+	Limit                int                    `json:"limit"`
+	SeverityCount        map[string]int         `json:"severity_count"`
+	Events               []platformevents.Event `json:"events"`
+	HistoryStatus        string                 `json:"history_status"`
+	HistoryLastSaved     time.Time              `json:"history_last_saved,omitempty"`
+	IncidentLinkOverflow bool                   `json:"incident_link_overflow"`
 }
 
 func emitPlatformEvent(event platformevents.Event) {
+	if event.Time.IsZero() {
+		event.Time = time.Now().UTC()
+	}
+	event = coreIncidentLinks.Link(event)
 	coreEventEngine.Add(event)
+	coreAlertDelivery.enqueue(event)
 }
 
 func registerEventEngineHandlers(mux *http.ServeMux, version string) {
+	startIncidentHistory()
 	emitPlatformEvent(platformevents.Event{
 		Component: "core",
 		Severity:  platformevents.Info,
@@ -47,6 +56,7 @@ func registerEventEngineHandlers(mux *http.ServeMux, version string) {
 		},
 	})
 	startDeviceEventObserver()
+	startDNSAlertObserver()
 	mux.HandleFunc("/api/platform/events", handleEventTimeline)
 	mux.HandleFunc("/api/platform/alerts", handleHealthAlerts)
 }
@@ -81,7 +91,9 @@ func handleEventTimelineWithRing(w http.ResponseWriter, r *http.Request, ring *p
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	status, saved := coreIncidentHistory.state()
 	_ = json.NewEncoder(w).Encode(eventTimelineResponse{
+		HistoryStatus: status, HistoryLastSaved: saved, IncidentLinkOverflow: coreIncidentLinks.Overflow(),
 		APIVersion:    1,
 		Mode:          "read-only",
 		Order:         "newest-first",
@@ -106,13 +118,14 @@ type healthAlert struct {
 }
 
 type healthAlertsResponse struct {
-	APIVersion    int           `json:"api_version"`
-	Mode          string        `json:"mode"`
-	Status        string        `json:"status"`
-	ActiveCount   int           `json:"active_count"`
-	WarningCount  int           `json:"warning_count"`
-	CriticalCount int           `json:"critical_count"`
-	Alerts        []healthAlert `json:"alerts"`
+	DNSSources    map[string]string `json:"dns_sources"`
+	APIVersion    int               `json:"api_version"`
+	Mode          string            `json:"mode"`
+	Status        string            `json:"status"`
+	ActiveCount   int               `json:"active_count"`
+	WarningCount  int               `json:"warning_count"`
+	CriticalCount int               `json:"critical_count"`
+	Alerts        []healthAlert     `json:"alerts"`
 }
 
 func handleHealthAlerts(w http.ResponseWriter, r *http.Request) {
@@ -123,9 +136,9 @@ func handleHealthAlerts(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now().UTC()
-	alerts := snapshotActiveModuleHealthAlerts(now)
-	alerts = append(alerts, snapshotDeviceHealthAlerts(now)...)
+	alerts, dnsSources := snapshotUnifiedHealth(now)
 	response := healthAlertsResponse{
+		DNSSources:  dnsSources,
 		APIVersion:  1,
 		Mode:        "read-only",
 		Status:      "ok",
@@ -195,6 +208,7 @@ func eventQueryFromRequest(r *http.Request) (platformevents.Query, int, error) {
 		Type:          strings.TrimSpace(values.Get("type")),
 		ObjectID:      strings.TrimSpace(values.Get("object_id")),
 		TransactionID: strings.TrimSpace(values.Get("transaction_id")),
+		IncidentID:    strings.TrimSpace(values.Get("incident_id")),
 		Recovery:      recovery,
 		Since:         since,
 		Until:         until,

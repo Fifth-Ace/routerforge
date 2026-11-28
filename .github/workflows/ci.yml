@@ -230,7 +230,7 @@ jobs:
                 modules/dns/frontend/*|modules/admin/frontend/*|modules/monitoring/frontend/*|modules/crowdsec-manager/frontend/*|modules/network-tools/frontend/*|modules/antiscan-manager/frontend/*)
                   DNS_FRONTEND=true
                   ;;
-                scripts/verify-standalone-svelte-parity.py)
+                scripts/verify-standalone-svelte-parity.py|scripts/verify-wave3-monitoring-browser.py|scripts/wave3_browser_fixture.py|scripts/test_wave3_browser_fixture.py)
                   DNS_FRONTEND=true
                   ;;
 
@@ -441,6 +441,43 @@ jobs:
             cat "/tmp/rf-frontend-${labels[$i]}.log"
           done
           test "$failed" -eq 0
+      - name: Wave III Monitoring browser acceptance
+        if: steps.scope.outputs.dns_frontend == 'true' || steps.scope.outputs.full_release == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s modules/monitoring/frontend/build/index.html
+          python3 -m venv "$RUNNER_TEMP/rf-wave3-browser-venv"
+          PY="$RUNNER_TEMP/rf-wave3-browser-venv/bin/python"
+          "$PY" -m pip install --disable-pip-version-check --no-input 'playwright==1.56.0'
+          "$PY" -B scripts/test_wave3_browser_fixture.py
+          OUT="$RUNNER_TEMP/rf-wave3-browser"
+          mkdir -p "$OUT"
+          CHROME="$(command -v google-chrome || command -v chromium || true)"
+          if [ -n "$CHROME" ]; then
+            "$PY" -B -u scripts/verify-wave3-monitoring-browser.py modules/monitoring/frontend/build "$OUT" "$CHROME" | tee "$OUT/acceptance.log"
+          else
+            export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/rf-wave3-browsers"
+            "$PY" -m playwright install --with-deps chromium
+            "$PY" -B -u scripts/verify-wave3-monitoring-browser.py modules/monitoring/frontend/build "$OUT" | tee "$OUT/acceptance.log"
+          fi
+          for lang in ru en; do
+            for theme in forge custom; do
+              grep -Fxq "BROWSER PASS / $lang / $theme" "$OUT/acceptance.log"
+              test -s "$OUT/$lang-$theme.png"
+              test -s "$OUT/export-$lang-$theme.json"
+            done
+          done
+          echo 'WAVE3_MONITORING_BROWSER=PASS / RU EN DARK LIGHT'
+
+      - name: Preserve Wave III browser diagnostics
+        if: failure() && (steps.scope.outputs.dns_frontend == 'true' || steps.scope.outputs.full_release == 'true')
+        uses: actions/upload-artifact@v4
+        with:
+          name: wave3-monitoring-browser-${{ github.run_id }}
+          path: ${{ runner.temp }}/rf-wave3-browser/
+          if-no-files-found: ignore
+
       - name: Verify native Svelte 5 standalone module sources and production assets
         if: steps.scope.outputs.dns_frontend == 'true' || steps.scope.outputs.full_release == 'true'
         shell: bash

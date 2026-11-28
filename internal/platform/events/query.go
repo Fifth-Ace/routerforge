@@ -1,6 +1,7 @@
 package events
 
 import (
+	"sort"
 	"strings"
 	"time"
 )
@@ -13,6 +14,7 @@ type Query struct {
 	Severity      []Severity
 	Type          string
 	ObjectID      string
+	IncidentID    string
 	TransactionID string
 	Recovery      *bool
 	Since         time.Time
@@ -43,6 +45,8 @@ func (r *Ring) Query(query Query) []Event {
 		return nil
 	}
 	items := r.Snapshot(0)
+	// Sort by observation time; ties retain insertion order.
+	sort.SliceStable(items, func(i, j int) bool { return items[i].Time.Before(items[j].Time) })
 	limit := query.Limit
 	if limit <= 0 || limit > len(items) {
 		limit = len(items)
@@ -80,6 +84,9 @@ func eventMatchesQuery(event Event, query Query, severitySet map[Severity]struct
 		return false
 	}
 	if query.ObjectID != "" && event.ObjectID != query.ObjectID {
+		return false
+	}
+	if query.IncidentID != "" && event.IncidentID != query.IncidentID {
 		return false
 	}
 	if query.TransactionID != "" && event.TransactionID != query.TransactionID {

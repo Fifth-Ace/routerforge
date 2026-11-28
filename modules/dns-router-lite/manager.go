@@ -245,6 +245,26 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"bucket_minutes": 15, "history_buckets": 96, "upstreams": rows,
 		})
 		return
+	case "/v1/service/upstreams/applied-health":
+		// Read only the running configuration; do not probe or load the draft.
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", "GET")
+			w.WriteHeader(405)
+			return
+		}
+		m.mu.Lock()
+		active := m.engine != nil && !m.maintenance
+		rev := m.revision
+		var rows []UpstreamHealthView
+		if active && m.Health != nil {
+			rows = m.Health.Snapshot(m.applied.Upstreams)
+		}
+		m.mu.Unlock()
+		if rows == nil {
+			rows = []UpstreamHealthView{}
+		}
+		jsonResponse(w, 200, map[string]any{"active": active, "revision": rev, "upstreams": rows})
+		return
 	case "/v1/service/upstreams/health":
 		if r.Method != "GET" {
 			w.Header().Set("Allow", "GET")

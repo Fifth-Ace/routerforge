@@ -1,0 +1,95 @@
+"""Exercise the real compiled Monitoring bundle with browser-intercepted, socket-free fixtures."""
+import json,pathlib,sys,urllib.parse,datetime
+from wave3_browser_fixture import BASE_URL, fulfill_static
+from playwright.sync_api import sync_playwright, expect
+from pathlib import Path
+
+def main():
+ root=pathlib.Path(sys.argv[1]);out=pathlib.Path(sys.argv[2]);chrome=sys.argv[3] if len(sys.argv)>3 else None
+ out.mkdir(parents=True,exist_ok=True)
+ stamp=datetime.datetime.now(datetime.timezone.utc).isoformat();incident='a1111111-1111-4111-8111-111111111111';eid='b2222222-2222-4222-8222-222222222222'
+ keys=['module','network','watchdog','dns','dns-router','cpu','ram','storage','thermal']
+ cfg={'revision':1,'notify':dict.fromkeys(keys,True)};ack=False
+ events=[{'id':eid,'time':stamp,'component':'dns','severity':'critical','type':'dns.upstream.down','message':'DNS upstream unhealthy','object_id':'DNS :40500','incident_id':incident,'context':{}}]
+ rules={k:{'enabled':k in ('storage','thermal'),'warning':80,'critical':90,'hysteresis':0,'delay_seconds':0,'recovery_seconds':0} for k in ('cpu','ram','storage','thermal')}
+ base=BASE_URL
+ print('BROWSER TRANSPORT / INTERCEPTED STATIC ASSETS + API / NO LISTENER / NO NETWORK',flush=True)
+ with sync_playwright() as p:
+   browser=p.chromium.launch(**({'executable_path':chrome} if chrome else {}),headless=True,args=['--disable-background-networking','--disable-component-update','--no-first-run','--disable-default-apps'])
+   try:
+    for lang,theme in [('ru','forge'),('en','forge'),('ru','custom'),('en','custom')]:
+     cfg={'revision':1,'notify':dict.fromkeys(keys,True)};ack=False
+     context=browser.new_context(viewport={'width':1365,'height':1000},accept_downloads=True,service_workers='block')
+     context.add_init_script('localStorage.setItem("routerforge.settings",'+json.dumps(json.dumps({'locale':lang,'theme':theme,'background':'#f5f5f5' if theme=='custom' else '#0b0d10','text':'#161616' if theme=='custom' else '#f5f7fa'}))+')')
+     page=context.new_page();errors=[];unexpected=[];timeline_queries=[];console=[];failed_requests=[];static_files=[];transport_errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('console',lambda msg:console.append(msg.type+': '+msg.text));page.on('requestfailed',lambda req:failed_requests.append(req.url+' / '+str(req.failure)))
+     def route(r):
+      nonlocal cfg,ack
+      u=urllib.parse.urlsplit(r.request.url);path=u.path
+      if not r.request.url.startswith(base+'/'):
+       transport_errors.append('OUTSIDE_FIXTURE_ORIGIN '+r.request.url);r.abort();return
+      if not path.startswith('/api/'):
+       try:fulfill_static(r,root,static_files)
+       except Exception as e:
+        transport_errors.append(str(e));r.fulfill(status=404,content_type='text/plain',body='Fixture asset unavailable')
+       return
+      status=200;v={};method=r.request.method
+      if path=='/api/catalog':v={'modules':[{'id':'monitoring','installed':True,'service_running':True}],'integrations':[]}
+      elif path=='/api/platform/events':
+       timeline_queries.append(urllib.parse.parse_qs(u.query));v={'events':events,'history_status':'ready','incident_link_overflow':False}
+      elif path=='/api/platform/alerts':v={'alerts':[{'id':'dns:test','component':'dns','severity':'critical','state':'active','since':stamp,'context':{'incident_id':incident,'source':'dns-upstream','upstream':'DNS :40500','freshness':'fresh','notification_muted':not cfg['notify']['dns'],**({'acknowledged_at':stamp} if ack else {})}}],'dns_sources':{'dns':'observed','dns-router':'inactive'}}
+      elif path=='/api/platform/alert-rules':v={'config':{'schema_version':1,'revision':1,'rules':rules},'episodes':[],'coverage':{k:'fresh' for k in rules},'overflow':False}
+      elif path=='/api/platform/alert-delivery':v={'available':True,'revision':1,'telegram':False,'webhook':False,'critical_only':True,'recovery':False,'sent':0,'failed':0,'dropped':0,'last_status':'idle'}
+      elif path=='/api/platform/alert-sources':
+       if method=='POST':
+        data=r.request.post_data_json
+        if data['revision']!=cfg['revision'] or set(data['notify'])!=set(keys):status=409
+        else:cfg={'revision':cfg['revision']+1,'notify':data['notify']}
+       v={'available':True,'config':cfg}
+      elif path=='/api/platform/alert-sources/ack' and method=='POST':
+       if r.request.post_data_json!={'id':incident}:status=409
+       else:ack=True;v={'ok':True}
+      elif path=='/api/modules/storage/doctor':v={'history':[]}
+      elif path=='/api/auth/status':v={'auth_required':False,'authenticated':True}
+      else:
+       if method!='GET':unexpected.append(method+' '+path);status=403
+       v={}
+      r.fulfill(status=status,content_type='application/json',body=json.dumps(v))
+     step='route setup'
+     try:
+      context.route('**/*',route)
+      step='load events pane';print('BROWSER STEP / '+lang+' / '+theme+' / '+step,flush=True)
+      response=page.goto(base+'/index.html?view=events&locale='+lang,wait_until='domcontentloaded');assert response and response.ok,'fixture navigation failed';page.locator('.source-rules summary').wait_for(timeout=30000)
+      expect(page.locator('html')).to_have_attribute('lang',lang);expect(page.locator('html')).to_have_attribute('data-theme',theme)
+      assert 'index.html' in static_files and any(x.endswith(('.js','.mjs')) for x in static_files),'real compiled assets not served';assert not transport_errors,transport_errors;print('BROWSER STATIC PASS / '+str(len(static_files))+' assets / real bundle',flush=True)
+      step='DNS alert and source link';print('BROWSER STEP / '+step,flush=True)
+      expect(page.locator('.active-problem')).to_have_count(1,timeout=15000)
+      card=page.locator('.active-problem').first;link=card.locator('a[href="/dns"]');expect(link).to_have_attribute('target','_top',timeout=15000)
+      step='source rules save';print('BROWSER STEP / '+step,flush=True)
+      pane=page.locator('.source-rules');pane.locator('summary').click();pane.get_by_role('button',name='Настроить' if lang=='ru' else 'Configure',exact=True).click();expect(pane.locator('input[type=checkbox]')).to_have_count(9);pane.locator('input[type=checkbox]').nth(3).uncheck();pane.get_by_role('button',name='Сохранить' if lang=='ru' else 'Save',exact=True).click();expect(pane).to_contain_text('8/9',timeout=15000);assert not cfg['notify']['dns'],'DNS source rule was not saved'
+      step='acknowledge incident';print('BROWSER STEP / '+step,flush=True)
+      card.get_by_role('button',name='Подтвердить' if lang=='ru' else 'Acknowledge',exact=True).click();card.get_by_text('Подтверждено' if lang=='ru' else 'Acknowledged',exact=True).wait_for(timeout=15000);assert ack,'ack API not called'
+      step='incident filter request';print('BROWSER STEP / '+step,flush=True)
+      def incident_response(response):
+       u=urllib.parse.urlsplit(response.url)
+       return u.path=='/api/platform/events' and urllib.parse.parse_qs(u.query).get('incident_id')==[incident] and response.ok
+      with page.expect_response(incident_response,timeout=15000):card.get_by_role('button',name='Хронология' if lang=='ru' else 'Timeline',exact=True).click()
+      expect(page.locator('.event-row')).to_have_count(1,timeout=15000);assert any(q.get('incident_id')==[incident] for q in timeline_queries),'incident filter not sent'
+      step='incident JSON export';print('BROWSER STEP / '+step,flush=True)
+      with page.expect_download(timeout=10000) as dl:page.get_by_role('button',name='Экспорт инцидентов' if lang=='ru' else 'Export incidents',exact=True).click()
+      export=out/f'export-{lang}-{theme}.json';dl.value.save_as(str(export));data=json.loads(export.read_text(encoding='utf-8'));assert len(data)==1 and data[0]['incident_id']==incident and 'context' not in data[0],'incident export contract'
+      step='delivery off by default';print('BROWSER STEP / '+step,flush=True)
+      page.locator('.delivery summary').click();checks=page.locator('.delivery input[type=checkbox]');expect(checks).to_have_count(4,timeout=15000);expect(checks.nth(0)).not_to_be_checked();expect(checks.nth(1)).not_to_be_checked()
+      step='screenshot and browser error gates';page.screenshot(path=str(out/f'{lang}-{theme}.png'),full_page=True);assert not errors,errors;assert not unexpected,unexpected;assert not transport_errors,transport_errors
+     except Exception as e:
+      print('BROWSER FAIL / '+lang+' / '+theme+' / '+step+' / '+type(e).__name__+' / '+str(e),flush=True)
+      print('FIXTURE TRANSPORT ERRORS: '+repr(transport_errors),flush=True);print('STATIC ASSETS: '+repr(static_files),flush=True);print('PAGE ERRORS: '+repr(errors),flush=True);print('UNEXPECTED API MUTATIONS: '+repr(unexpected),flush=True);print('FAILED REQUESTS: '+repr(failed_requests[-30:]),flush=True)
+      prefix=out/f'failure-{lang}-{theme}'
+      try:page.screenshot(path=str(prefix)+'.png',full_page=True,timeout=5000)
+      except Exception as diag:print('SCREENSHOT DIAGNOSTIC: '+str(diag),flush=True)
+      try:Path(str(prefix)+'.html').write_text(page.content(),encoding='utf-8')
+      except Exception as diag:print('DOM DIAGNOSTIC: '+str(diag),flush=True)
+      Path(str(prefix)+'.json').write_text(json.dumps({'case':lang+'/'+theme,'step':step,'static_assets':static_files,'transport_errors':transport_errors,'error':str(e),'page_errors':errors,'console':console[-80:],'failed_requests':failed_requests[-30:],'unexpected_api':unexpected,'timeline_queries':timeline_queries},ensure_ascii=False,indent=2),encoding='utf-8')
+      raise
+     context.close();print('BROWSER PASS / '+lang+' / '+theme,flush=True)
+   finally:browser.close()
+if __name__=='__main__':main()

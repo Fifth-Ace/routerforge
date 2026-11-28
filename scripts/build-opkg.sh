@@ -69,6 +69,11 @@ core_telemetry.go
 telemetry_api.go
 platform_events.go
 platform_event_producers.go
+alert_delivery.go
+dns_alert_source.go
+incident_history.go
+legacy_alert_rules.go
+managed_alerts.go
 foundation.go
 foundation_binding_native.go
 foundation_bindings.go

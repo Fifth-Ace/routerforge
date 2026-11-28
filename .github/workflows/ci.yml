@@ -223,6 +223,13 @@ jobs:
                   RELEASE=true
                   ;;
 
+                scripts/build-opkg.sh)
+                  CORE_FRONTEND=true
+                  DNS_FRONTEND=true
+                  GO=true
+                  CROSS=true
+                  ;;
+
                 components/core/frontend/*)
                   CORE_FRONTEND=true
                   ;;

@@ -68,6 +68,9 @@ async function deleteRequest(path, timeoutMs = WRITE_TIMEOUT_MS) {
 export const getSnapshot = (signal) => request('/api/snapshot', READ_TIMEOUT_MS, signal);
 export const getPlatform = () => request('/api/platform');
 export const getPlatformAlerts = (signal) => request('/api/platform/alerts', READ_TIMEOUT_MS, signal);
+export const getAutomation = () => request('/api/platform/automation');
+export const changeAutomation = (body) => postJSON('/api/platform/automation', body);
+export const previewAutomation = (body) => postJSON('/api/platform/automation/preview', body);
 export const getManagedAlertRules = (signal) => request('/api/platform/alert-rules', READ_TIMEOUT_MS, signal);
 export const saveManagedAlertRules = (body) => postJSON('/api/platform/alert-rules', body);
 export const acknowledgeManagedAlert = (id) => postJSON('/api/platform/alert-rules/ack', {id});

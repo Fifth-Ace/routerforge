@@ -35,6 +35,7 @@
   import RecoveryCenter from './RecoveryCenter.svelte';
   import SupportBundlePane from './SupportBundlePane.svelte';
   import ServiceObservationPane from './ServiceObservationPane.svelte';
+  import AutomationPane from './AutomationPane.svelte';
 
   const adminQuery = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams();
   const terminalEmbed = adminQuery.get('embed') === 'terminal';
@@ -42,7 +43,7 @@
     ? '/opt/bin/dpi-detector'
     : '';
 
-  let tab = terminalEmbed || adminQuery.get('view') === 'terminal' ? 'terminal' : 'processes';
+  let tab = terminalEmbed || adminQuery.get('view') === 'terminal' ? 'terminal' : adminQuery.get('view') === 'maintenance' ? 'maintenance' : 'processes';
   let processes = [];
   let ports = [];
   let services = [];
@@ -952,6 +953,7 @@
     <TerminalPane locale={locale} autoCommand={terminalAutoCommand} />
   {:else if tab === 'maintenance'}
     <section class="maintenance-shell">
+      <AutomationPane {locale} />
       <div class="maintenance-commandbar">
         <div class="maintenance-command-copy">
           <span class="maintenance-kicker mono">ROUTERFORGE / {t(locale, 'manage.maintenanceLabels.systemCare')}</span>

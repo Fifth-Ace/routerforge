@@ -74,6 +74,7 @@ dns_alert_source.go
 incident_history.go
 legacy_alert_rules.go
 managed_alerts.go
+automation.go
 foundation.go
 foundation_binding_native.go
 foundation_bindings.go

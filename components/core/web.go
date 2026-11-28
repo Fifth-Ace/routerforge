@@ -261,6 +261,7 @@ func startWeb(listen string, version string) error {
 	registerManagedAlerts(mux, auth)
 	registerLegacyAlertRules(mux, auth)
 	registerAlertDelivery(mux, auth)
+	registerAutomation(mux, auth)
 	registerEventEngineHandlers(mux, version)
 	registerFoundationHandlers(mux, func(r *http.Request) bool {
 		if !auth.authRequired() {

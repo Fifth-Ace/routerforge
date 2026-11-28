@@ -237,7 +237,7 @@ jobs:
                 modules/dns/frontend/*|modules/admin/frontend/*|modules/monitoring/frontend/*|modules/crowdsec-manager/frontend/*|modules/network-tools/frontend/*|modules/antiscan-manager/frontend/*)
                   DNS_FRONTEND=true
                   ;;
-                scripts/verify-standalone-svelte-parity.py|scripts/verify-wave3-monitoring-browser.py|scripts/wave3_browser_fixture.py|scripts/test_wave3_browser_fixture.py)
+                scripts/verify-standalone-svelte-parity.py|scripts/verify-wave3-monitoring-browser.py|scripts/wave3_browser_fixture.py|scripts/test_wave3_browser_fixture.py|scripts/verify-f09-automation-browser.py)
                   DNS_FRONTEND=true
                   ;;
 
@@ -476,6 +476,27 @@ jobs:
             done
           done
           echo 'WAVE3_MONITORING_BROWSER=PASS / RU EN DARK LIGHT'
+
+      - name: F09 Automation browser acceptance
+        if: steps.scope.outputs.dns_frontend == 'true' || steps.scope.outputs.full_release == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          PY="$RUNNER_TEMP/rf-wave3-browser-venv/bin/python"
+          OUT="$RUNNER_TEMP/rf-wave3-browser"
+          CHROME="$(command -v google-chrome || command -v chromium || true)"
+          if [ -n "$CHROME" ]; then
+            "$PY" -B -u scripts/verify-f09-automation-browser.py modules/admin/frontend/build "$OUT" "$CHROME" | tee "$OUT/f09-acceptance.log"
+          else
+            export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/rf-wave3-browsers"
+            "$PY" -B -u scripts/verify-f09-automation-browser.py modules/admin/frontend/build "$OUT" | tee "$OUT/f09-acceptance.log"
+          fi
+          for lang in ru en; do
+            for theme in forge custom; do
+              grep -Fxq "F09 BROWSER PASS / $lang / $theme" "$OUT/f09-acceptance.log"
+              test -s "$OUT/f09-$lang-$theme.png"
+            done
+          done
 
       - name: Preserve Wave III browser diagnostics
         if: failure() && (steps.scope.outputs.dns_frontend == 'true' || steps.scope.outputs.full_release == 'true')

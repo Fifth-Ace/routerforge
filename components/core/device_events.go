@@ -126,6 +126,7 @@ func startDeviceEventObserver() {
 		for now := range ticker.C {
 			tick++
 			deviceObserver.observeCadence(now.UTC(), deviceObserverCadenceForTick(tick))
+			coreAutomation.tick(now.UTC())
 		}
 	}()
 }

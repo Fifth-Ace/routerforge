@@ -198,6 +198,7 @@
       return { title: locale === 'ru' ? translated[0] : translated[1], text: locale === 'ru' ? rfUi('Устройство: ',"Device:") + (object || rfUi('накопитель',"storage device")) + rfUi('. Подробности — в карточке события.',". See the event card for details.") : 'Device: ' + (object || 'drive') + '. Technical details are available below.' };
     }
     if (type === 'module.health.escalated') return {title:locale==='ru'?'Модуль остаётся недоступен':'Module remains unavailable',text:name};
+    if (type === 'automation.notification') return { title: locale === 'ru' ? 'Автоматизация: запрос уведомления' : 'Automation: notification requested', text: locale === 'ru' ? 'Критическое условие подтверждено свежими данными. Доставка зависит от правил F03.' : 'Critical condition confirmed by fresh observations. Delivery depends on F03 rules.' };
     if (type === 'module.health.down') return result('healthDown', { name });
     if (type === 'module.health.recovered') return result('healthRecovered', { name });
     if (type === 'module.health.up') return result('healthUp', { name });

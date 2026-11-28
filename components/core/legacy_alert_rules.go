@@ -105,6 +105,8 @@ func newLegacyAlertRules(c legacyAlertConfig, ok bool) *legacyAlertRules {
 }
 func alertSource(component, typ string) string {
 	switch {
+	case typ == "automation.notification":
+		return component
 	case strings.HasPrefix(typ, "module.health."):
 		return "module"
 	case strings.HasPrefix(typ, "dns.upstream."):

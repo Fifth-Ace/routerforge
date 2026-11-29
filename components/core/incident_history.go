@@ -44,14 +44,14 @@ func (h *incidentHistory) state() (string, time.Time) {
 }
 func historyComponent(c string) bool {
 	switch c {
-	case "core", "cpu", "ram", "storage", "thermal", "network", "watchdog", "admin-service", "policy", "dns", "dns-router", "dns-router-lite", "admin", "monitoring", "network-tools", "nfqws-manager", "profiling", "antiscan-manager", "crowdsec-manager", "port-access-manager":
+	case "tls", "core", "cpu", "ram", "storage", "thermal", "network", "watchdog", "admin-service", "policy", "dns", "dns-router", "dns-router-lite", "admin", "monitoring", "network-tools", "nfqws-manager", "profiling", "antiscan-manager", "crowdsec-manager", "port-access-manager":
 		return true
 	}
 	return false
 }
 func historyType(t string) bool {
 	switch t {
-	case "automation.restart-verified", "automation.restart-rejected", "automation.restart-unverified", "automation.notification", "core.ready", "module.health.up", "module.health.down", "module.health.escalated", "module.health.recovered", "device.network.down", "device.network.missing", "device.network.recovered", "device.storage.warning", "device.storage.critical", "device.storage.recovered", "device.thermal.warning", "device.thermal.critical", "device.thermal.recovered", "device.watchdog.failed", "device.watchdog.recovered", "service.action.rejected", "service.action.failed", "service.action.committed", "transaction.committed", "transaction.failed", "transaction.ambiguous", "transaction.rolled_back", "alert.opened", "alert.severity_changed", "alert.acknowledged", "alert.resolved", "alert.retired", "dns.upstream.down", "dns.upstream.severity_changed", "dns.upstream.recovered", "dns.upstream.retired":
+	case "tls.problem", "tls.changed", "tls.key-changed", "tls.recovered", "automation.restart-verified", "automation.restart-rejected", "automation.restart-unverified", "automation.notification", "core.ready", "module.health.up", "module.health.down", "module.health.escalated", "module.health.recovered", "device.network.down", "device.network.missing", "device.network.recovered", "device.storage.warning", "device.storage.critical", "device.storage.recovered", "device.thermal.warning", "device.thermal.critical", "device.thermal.recovered", "device.watchdog.failed", "device.watchdog.recovered", "service.action.rejected", "service.action.failed", "service.action.committed", "transaction.committed", "transaction.failed", "transaction.ambiguous", "transaction.rolled_back", "alert.opened", "alert.severity_changed", "alert.acknowledged", "alert.resolved", "alert.retired", "dns.upstream.down", "dns.upstream.severity_changed", "dns.upstream.recovered", "dns.upstream.retired":
 		return true
 	}
 	return false

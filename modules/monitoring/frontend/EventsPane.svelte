@@ -7,6 +7,7 @@
   import ManagedAlertsPane from './ManagedAlertsPane.svelte';
   import AlertDeliveryPane from './AlertDeliveryPane.svelte';
   import AlertSourcesPane from './AlertSourcesPane.svelte';
+  import TLSMonitorPane from './TLSMonitorPane.svelte';
   import { alertSourcePath } from './alert-source-path.js';
   import { createReadSessions } from '$lib/readSessions.js';
 
@@ -111,6 +112,7 @@
 
   function humanAlert(alert) {
     const component = String(alert?.component || '');
+    if (component === 'tls') return `${alert?.context?.target || ''} · ${alert?.context?.reason==='trust' ? (locale==='ru'?'Ошибка доверия TLS':'TLS trust error') : (locale==='ru'?'Истекает сертификат':'Certificate expiring')}`;
     if (alert?.context?.source === 'dns-upstream') return `${alert.context.upstream || ''} · ${locale==='ru'?'Проблема DNS upstream':'DNS upstream unhealthy'}`;
     if (component === 'storage') return t(locale, 'monitoring.events.alerts.storage', {
       target: alert?.context?.mount || alert?.id || t(locale, 'monitoring.events.alerts.storageFallback')
@@ -163,6 +165,7 @@
   function humanEvent(event) {
     const type = String(event?.type || '');
     const name = componentName(event?.component);
+    if (type.startsWith('tls.')) {const labels=locale==='ru'?{problem:'Проблема сертификата',changed:'Сертификат изменился','key-changed':'Изменился публичный ключ',recovered:'Сертификат в норме'}:{problem:'Certificate problem',changed:'Certificate changed','key-changed':'Public key changed',recovered:'Certificate recovered'};return {title:labels[type.slice(4)]||type,text:`TLS · ${event.object_id||''}`};}
     if (type.startsWith('dns.upstream.')) {const labels=locale==='ru'?{down:'Проблема DNS upstream',severity_changed:'Изменена критичность DNS',recovered:'DNS upstream восстановлен',retired:'Наблюдение DNS устарело'}:{down:'DNS upstream unhealthy',severity_changed:'DNS severity changed',recovered:'DNS upstream recovered',retired:'DNS observation expired'};return {title:labels[type.slice(13)]||type,text:`${name} · ${event.object_id||''}`};}
     if (type.startsWith('alert.')) {
       const labels = locale==='ru' ? {opened:'Предупреждение открыто',severity_changed:'Изменена критичность',acknowledged:'Предупреждение подтверждено',resolved:'Восстановление',retired:'Правило изменено'} : {opened:'Alert opened',severity_changed:'Severity changed',acknowledged:'Alert acknowledged',resolved:'Recovered',retired:'Rule changed'};
@@ -440,6 +443,7 @@
   {:else}
 
     <AlertSourcesPane {locale}/>
+    <TLSMonitorPane {locale}/>
     <AlertDeliveryPane {locale}/>
     {#if ackError}<p role="alert">{ackError}</p>{/if}
     <section class="panel"><strong>{locale==='ru'?'Источники DNS':'DNS sources'}</strong>
@@ -486,7 +490,7 @@
                   <button class="events-refresh" onclick={()=>selectIncident(alert.context.incident_id)}>{locale==='ru'?'Хронология':'Timeline'}</button>
                 {/if}
                 {#if alert.context?.notification_muted}<small>{locale==='ru'?'Доставка отключена':'Notifications muted'}</small>{/if}
-                {#if alertSourcePath(alert.component)}<a class="events-refresh" href={alertSourcePath(alert.component)} target="_top">{locale==='ru'?'Открыть источник':'Open source'}</a>{/if}
+                {#if alert.component === 'tls'}<a class="events-refresh" href="#tls-certificates">{locale==='ru'?'Открыть источник':'Open source'}</a>{:else if alertSourcePath(alert.component)}<a class="events-refresh" href={alertSourcePath(alert.component)} target="_top">{locale==='ru'?'Открыть источник':'Open source'}</a>{/if}
                 <small>{copy.since} {formatTime(alert.since)}{#if alert.context?.freshness === 'stale'} · {locale==='ru'?'Данные устарели':'Stale data'}{:else if alert.context?.freshness === 'unknown'} · {locale==='ru'?'Свежесть неизвестна':'Freshness unknown'}{/if}</small>
 
             </article>
@@ -590,7 +594,7 @@
                 {#if event.context?.archived_metadata}<small>{locale==='ru'?'Архивные метаданные · без исходных подробностей':'Archived metadata · original details excluded'}</small>{/if}
 
                 <p>{human.text}</p>
-                {#if alertSourcePath(event.component)}<a class="events-refresh" href={alertSourcePath(event.component)} target="_top">{locale==='ru'?'Открыть источник':'Open source'}</a>{/if}
+                {#if event.component === 'tls'}<a class="events-refresh" href="#tls-certificates">{locale==='ru'?'Открыть источник':'Open source'}</a>{:else if alertSourcePath(event.component)}<a class="events-refresh" href={alertSourcePath(event.component)} target="_top">{locale==='ru'?'Открыть источник':'Open source'}</a>{/if}
 
                 <details class="event-details">
 

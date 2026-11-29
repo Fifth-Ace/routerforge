@@ -19,11 +19,12 @@ def main():
    try:
     for lang,theme in [('ru','forge'),('en','forge'),('ru','custom'),('en','custom')]:
      cfg={'revision':1,'notify':dict.fromkeys(keys,True)};ack=False
+     tls_cfg={'schema_version':1,'revision':1,'targets':[]};tls_mutations=[]
      context=browser.new_context(viewport={'width':1365,'height':1000},accept_downloads=True,service_workers='block')
      context.add_init_script('localStorage.setItem("routerforge.settings",'+json.dumps(json.dumps({'locale':lang,'theme':theme,'background':'#f5f5f5' if theme=='custom' else '#0b0d10','text':'#161616' if theme=='custom' else '#f5f7fa'}))+')')
      page=context.new_page();errors=[];unexpected=[];timeline_queries=[];console=[];failed_requests=[];static_files=[];transport_errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('console',lambda msg:console.append(msg.type+': '+msg.text));page.on('requestfailed',lambda req:failed_requests.append(req.url+' / '+str(req.failure)))
      def route(r):
-      nonlocal cfg,ack
+      nonlocal cfg,ack,tls_cfg
       u=urllib.parse.urlsplit(r.request.url);path=u.path
       if not r.request.url.startswith(base+'/'):
        transport_errors.append('OUTSIDE_FIXTURE_ORIGIN '+r.request.url);r.abort();return
@@ -39,6 +40,13 @@ def main():
       elif path=='/api/platform/alerts':v={'alerts':[{'id':'dns:test','component':'dns','severity':'critical','state':'active','since':stamp,'context':{'incident_id':incident,'source':'dns-upstream','upstream':'DNS :40500','freshness':'fresh','notification_muted':not cfg['notify']['dns'],**({'acknowledged_at':stamp} if ack else {})}}],'dns_sources':{'dns':'observed','dns-router':'inactive'}}
       elif path=='/api/platform/alert-rules':v={'config':{'schema_version':1,'revision':1,'rules':rules},'episodes':[],'coverage':{k:'fresh' for k in rules},'overflow':False}
       elif path=='/api/platform/alert-delivery':v={'available':True,'revision':1,'telegram':False,'webhook':False,'critical_only':True,'recovery':False,'sent':0,'failed':0,'dropped':0,'last_status':'idle'}
+      elif path=='/api/platform/tls-monitor':
+       if method=='POST':
+        data=r.request.post_data_json;tls_mutations.append(data)
+        if data.get('revision')!=tls_cfg['revision'] or len(data.get('targets',[]))>1 or any(t.get('host')!='example.com' or t.get('port')!=443 or t.get('enabled') or t.get('notify') for t in data.get('targets',[])):status=409
+        else:tls_cfg={'schema_version':1,'revision':tls_cfg['revision']+1,'targets':data['targets']}
+       elif method!='GET':status=405;unexpected.append(method+' '+path)
+       v={'available':True,'config':tls_cfg,'observations':{},'max_targets':8,'interval_seconds':1800,'min_spacing_seconds':60,'source':'routerforge-core','baseline_scope':'core-process'}
       elif path=='/api/platform/alert-sources':
        if method=='POST':
         data=r.request.post_data_json
@@ -79,6 +87,11 @@ def main():
       export=out/f'export-{lang}-{theme}.json';dl.value.save_as(str(export));data=json.loads(export.read_text(encoding='utf-8'));assert len(data)==1 and data[0]['incident_id']==incident and 'context' not in data[0],'incident export contract'
       step='delivery off by default';print('BROWSER STEP / '+step,flush=True)
       page.locator('.delivery summary').click();checks=page.locator('.delivery input[type=checkbox]');expect(checks).to_have_count(4,timeout=15000);expect(checks.nth(0)).not_to_be_checked();expect(checks.nth(1)).not_to_be_checked()
+      step='TLS registry create disabled and delete';print('BROWSER STEP / '+step,flush=True)
+      tls=page.locator('.tls-monitor');expect(tls).to_be_visible(timeout=15000)
+      tls.locator('input[placeholder="example.com"]').fill('example.com');tls.get_by_role('button',name='Добавить выключенным' if lang=='ru' else 'Add disabled',exact=True).click()
+      expect(tls.locator('.tls-target')).to_have_count(1,timeout=15000);assert len(tls_cfg['targets'])==1 and not tls_cfg['targets'][0]['enabled'] and not tls_cfg['targets'][0]['notify']
+      tls.get_by_role('button',name='Удалить' if lang=='ru' else 'Delete',exact=True).click();expect(tls.locator('.tls-target')).to_have_count(0,timeout=15000);assert not tls_cfg['targets'] and len(tls_mutations)==2
       step='screenshot and browser error gates';page.screenshot(path=str(out/f'{lang}-{theme}.png'),full_page=True);assert not errors,errors;assert not unexpected,unexpected;assert not transport_errors,transport_errors
      except Exception as e:
       print('BROWSER FAIL / '+lang+' / '+theme+' / '+step+' / '+type(e).__name__+' / '+str(e),flush=True)

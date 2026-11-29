@@ -189,11 +189,14 @@ func newAlertDelivery(c alertDeliveryConfig, available bool) *alertDelivery {
 	return &alertDelivery{config: c, available: available, queue: make(chan alertDeliveryJob, 32), last: map[string]time.Time{}, seen: map[string]time.Time{}, lastStatus: "idle"}
 }
 func deliveryMessage(e platformevents.Event) (alertDeliveryMessage, bool) {
+	if e.Component == "tls" && e.Context["notify"] != true {
+		return alertDeliveryMessage{}, false
+	}
 	if !historyComponent(e.Component) || !historyType(e.Type) || !incidentHistoryID.MatchString(e.IncidentID) || e.Time.IsZero() {
 		return alertDeliveryMessage{}, false
 	}
 	switch e.Type {
-	case "automation.notification", "alert.opened", "alert.severity_changed", "alert.resolved", "device.storage.warning", "device.storage.critical", "device.storage.recovered", "device.thermal.warning", "device.thermal.critical", "device.thermal.recovered", "module.health.down", "module.health.escalated", "module.health.recovered", "device.network.down", "device.network.missing", "device.network.recovered", "device.watchdog.failed", "device.watchdog.recovered", "dns.upstream.down", "dns.upstream.severity_changed", "dns.upstream.recovered":
+	case "tls.problem", "tls.changed", "tls.key-changed", "tls.recovered", "automation.notification", "alert.opened", "alert.severity_changed", "alert.resolved", "device.storage.warning", "device.storage.critical", "device.storage.recovered", "device.thermal.warning", "device.thermal.critical", "device.thermal.recovered", "module.health.down", "module.health.escalated", "module.health.recovered", "device.network.down", "device.network.missing", "device.network.recovered", "device.watchdog.failed", "device.watchdog.recovered", "dns.upstream.down", "dns.upstream.severity_changed", "dns.upstream.recovered":
 	default:
 		return alertDeliveryMessage{}, false
 	}

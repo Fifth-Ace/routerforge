@@ -76,6 +76,7 @@ legacy_alert_rules.go
 managed_alerts.go
 automation.go
 automation_recovery.go
+tls_monitor.go
 foundation.go
 foundation_binding_native.go
 foundation_bindings.go

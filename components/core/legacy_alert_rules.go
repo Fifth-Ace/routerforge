@@ -234,6 +234,7 @@ func snapshotUnifiedHealth(now time.Time) ([]healthAlert, map[string]string) {
 	a = append(a, snapshotDeviceHealthAlerts(now)...)
 	dns, sources := coreDNSAlerts.snapshot(now)
 	a = append(a, dns...)
+	a = append(a, coreTLSMonitor.alerts(now)...)
 	return coreLegacyAlertRules.decorate(a), sources
 }
 func registerLegacyAlertRules(mux *http.ServeMux, auth *authManager) {

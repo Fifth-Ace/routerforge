@@ -183,8 +183,36 @@ func TestW4DevTransition(t *testing.T) {
 		t.Fatalf("remaining plan: %+v / %v", p, e)
 	}
 	f = snapshot(full, targetVersion, true)
-	if _, e := buildCoreTransactionPreview("server", appTransactionPreviewRequest{ExpectedCommit: full.Commit, Packages: []string{server}}, full, status, f.Modules); e == nil {
-		t.Fatal("hardware bulk admission expanded")
+	serverReq := appTransactionPreviewRequest{ExpectedCommit: full.Commit, Packages: []string{server}}
+	if side == "bridge" {
+		if _, e := buildCoreTransactionPreview("server", serverReq, full, status, f.Modules); e == nil {
+			t.Fatal("pinned bridge unexpectedly admitted Server Module")
+		}
+		t.Log("BRIDGE / 12 INDEX / SERVER BULK GUARD: PASS")
+		return
 	}
-	t.Log("NEW CORE / 12 INDEX / 10 LEGACY UPDATES / INDIVIDUAL SERVER INSTALL / BULK GUARD: PASS")
+	if p, e := buildCoreTransactionPreview("server", serverReq, full, status, f.Modules); e != nil || len(p.Plan.Packages) != 1 || p.Plan.Packages[0].Name != server {
+		t.Fatalf("installed Server Module not admitted: %+v / %v", p, e)
+	}
+	if _, rows := coreTransactionEligibleSelection(full, status, f.Modules); len(rows) != 11 {
+		t.Fatalf("remaining 11 installed module updates: %+v", rows)
+	}
+	f = snapshot(full, previous, true)
+	commit, rows = coreTransactionEligibleSelection(full, status, f.Modules)
+	if commit != full.Commit || len(rows) != 12 {
+		t.Fatalf("all installed updates: %+v", rows)
+	}
+	all := appTransactionPreviewRequest{ExpectedCommit: full.Commit}
+	for _, row := range rows {
+		all.Packages = append(all.Packages, row.Package)
+	}
+	id := strings.Repeat("b", 32)
+	plan, e := buildCoreTransactionPreview(id, all, full, status, f.Modules)
+	if e != nil || len(plan.Plan.Packages) != 12 || plan.Plan.Packages[11].Name != core || plan.Plan.Packages[10].Name != "routerforge-profiling" {
+		t.Fatalf("full twelve-package plan: %+v / %v", plan, e)
+	}
+	if _, e := confirmedTransactionPlan(appTransactionStartRequest{ID: id, ExpectedCommit: full.Commit, Packages: all.Packages, PlanSHA256: plan.PlanSHA256, Confirm: "EXECUTE:" + plan.PlanSHA256}, full, status, f.Modules); e != nil {
+		t.Fatal(e)
+	}
+	t.Log("NEW CORE / FULL INDEX / 12 INSTALLED UPDATES / OPTIONAL ABSENT NOT SELECTED / CORE LAST: PASS")
 }

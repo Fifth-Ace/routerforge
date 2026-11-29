@@ -4,11 +4,14 @@ package apptransaction
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -93,7 +96,34 @@ esac
 	if mode == "server-disabled" {
 		labWrite(t, disabled, nil, 0644)
 	}
-	labOPKG(t, "install", "/lab/server-2.ipk")
+	// Execute the actual Server IPK through the production simple Worker hooks,
+	// including the shared mutation lease, exact staged SHA and installed-version
+	// verification. No network or host /opt is used by this isolated fixture.
+	data := labRead(t, "/lab/server-2.ipk")
+	hash := sha256.Sum256(data)
+	v := "1~dev.r2." + sha[:12]
+	pkg := Package{Name: "routerforge-server-manager", Version: v, SHA256: hex.EncodeToString(hash[:]), Asset: "routerforge-server-manager_" + strings.ReplaceAll(v, "~", "-") + "_aarch64-3.10.ipk", Size: int64(len(data))}
+	plan := Plan{ID: "server-worker-acceptance", Channel: "dev", Target: "aarch64-3.10", Commit: sha, Packages: []Package{pkg}}
+	lockDir := filepath.Join(labRoot, "server-coordinator")
+	dir := filepath.Join(lockDir, "active")
+	labMust(t, os.MkdirAll(dir, 0700))
+	lease, err := AcquireMutationLease(lockDir)
+	labMust(t, err)
+	stage, err := NewStaging(dir, plan)
+	labMust(t, err)
+	labWrite(t, filepath.Join(dir, pkg.Asset), data, 0600)
+	adapter, err := NewVerifiedOPKG(stage, lockDir, lease, func(context.Context, Package) error { return nil })
+	labMust(t, err)
+	journal, err := stage.store.Execute(context.Background(), plan, &simpleUpdateHooks{VerifiedOPKG: adapter, dir: dir, plan: plan})
+	labMust(t, err)
+	if journal.Phase != Completed || journal.Next != 1 {
+		t.Fatal("worker did not complete Server Module update", journal)
+	}
+	labMust(t, lease.Close())
+	lease, err = AcquireMutationLease(lockDir)
+	labMust(t, err)
+	labMust(t, lease.Close())
+	t.Log("SERVER_MANAGER_SIMPLE_WORKER: PASS / exact staged IPK / OPKG / lease audit / version verified")
 	if labVersion(t, "routerforge-server-manager") != "1~dev.r2."+sha[:12] || labExists(marker) != (mode != "server-off" && mode != "server-legacy-off") || labExists(disabled) != (mode == "server-disabled") {
 		t.Fatal("upgrade lost activation intent")
 	}

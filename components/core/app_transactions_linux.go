@@ -120,9 +120,6 @@ func buildCoreTransactionPreview(id string, req appTransactionPreviewRequest, do
 		return out, err
 	}
 	for _, p := range plan.Packages {
-		if p.Name == "routerforge-server-manager" {
-			return out, errors.New("Server Module requires individual package action until hardware acceptance")
-		}
 		count := 0
 		for _, item := range items {
 			if routerForgePackageForItem(item) != p.Name {
@@ -170,10 +167,6 @@ func coreTransactionEligibleSelection(doc routerForgeReleaseIndex, status router
 		return "", rows
 	}
 	for _, component := range doc.Components {
-		// The new optional module is not admitted to hardware-approved bulk execution yet.
-		if component.Package == "routerforge-server-manager" {
-			continue
-		}
 		req := appTransactionPreviewRequest{ExpectedCommit: doc.Commit, Packages: []string{component.Package}}
 		if _, err := buildCoreTransactionPreview("selection", req, doc, status, items); err != nil {
 			continue

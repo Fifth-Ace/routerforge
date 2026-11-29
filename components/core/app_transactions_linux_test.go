@@ -158,3 +158,69 @@ func TestCoreTransactionLegacyAdmission(t *testing.T) {
 	}
 	release()
 }
+
+// Server Manager is optional, but once installed it follows the same exact
+// release/forward-upgrade/authorization checks as every other official package.
+func TestCoreTransactionAllTwelveInstalled(t *testing.T) {
+	req, doc, status, items := coreTransactionFixture()
+	const name = "routerforge-server-manager"
+	server := items[1]
+	server.ID = "server-manager"
+	server.Detection.Packages = []string{name}
+	server.Update.Packages = []string{name}
+	server.Release.Package = name
+	server.Release.Asset = name + "_" + strings.ReplaceAll(server.Release.Version, "~", "-") + "_" + doc.Target + ".ipk"
+	server.Release.URL = "https://github.com/Fifth-Ace/dns-monitor/releases/download/routerforge-dev/" + server.Release.Asset
+	server.Release.CanonicalURL = "https://github.com/Fifth-Ace/routerforge/releases/download/routerforge-dev/" + server.Release.Asset
+	doc.Components = append(doc.Components, server.Release)
+	items = append(items, server)
+	req.Packages = nil
+	for _, component := range doc.Components {
+		req.Packages = append(req.Packages, component.Package)
+	}
+	commit, rows := coreTransactionEligibleSelection(doc, status, items)
+	if commit != doc.Commit || len(rows) != 12 {
+		t.Fatal(commit, rows)
+	}
+	id := strings.Repeat("a", 32)
+	preview, err := buildCoreTransactionPreview(id, req, doc, status, items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(preview.Plan.Packages) != 12 || preview.Plan.Packages[11].Name != "routerforge-core" || preview.Plan.Packages[10].Name != "routerforge-profiling" {
+		t.Fatal(preview.Plan)
+	}
+	if _, err := confirmedTransactionPlan(appTransactionStartRequest{ID: id, ExpectedCommit: doc.Commit, Packages: req.Packages, PlanSHA256: preview.PlanSHA256, Confirm: "EXECUTE:" + preview.PlanSHA256}, doc, status, items); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"absent", "denied", "same-version", "hash-drift", "untrusted"} {
+		t.Run(mode, func(t *testing.T) {
+			bad := append([]catalogItem(nil), items...)
+			s := &bad[len(bad)-1]
+			switch mode {
+			case "absent":
+				s.Installed = false
+			case "denied":
+				s.Actions.Update = false
+			case "same-version":
+				s.Version = s.Release.Version
+			case "hash-drift":
+				s.Release.SHA256 = strings.Repeat("c", 64)
+			case "untrusted":
+				s.Trust.Status = "unverified"
+			}
+			_, rows := coreTransactionEligibleSelection(doc, status, bad)
+			if len(rows) != 11 {
+				t.Fatal(mode, rows)
+			}
+			for _, row := range rows {
+				if row.Package == name {
+					t.Fatal("unsafe Server Module admission", mode)
+				}
+			}
+			if _, err := buildCoreTransactionPreview(id, req, doc, status, bad); err == nil {
+				t.Fatal("accepted unsafe full plan", mode)
+			}
+		})
+	}
+}

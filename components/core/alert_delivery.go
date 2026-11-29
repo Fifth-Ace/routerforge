@@ -196,7 +196,7 @@ func deliveryMessage(e platformevents.Event) (alertDeliveryMessage, bool) {
 		return alertDeliveryMessage{}, false
 	}
 	switch e.Type {
-	case "tls.problem", "tls.changed", "tls.key-changed", "tls.recovered", "automation.notification", "alert.opened", "alert.severity_changed", "alert.resolved", "device.storage.warning", "device.storage.critical", "device.storage.recovered", "device.thermal.warning", "device.thermal.critical", "device.thermal.recovered", "module.health.down", "module.health.escalated", "module.health.recovered", "device.network.down", "device.network.missing", "device.network.recovered", "device.watchdog.failed", "device.watchdog.recovered", "dns.upstream.down", "dns.upstream.severity_changed", "dns.upstream.recovered":
+	case "tls.problem", "tls.changed", "tls.key-changed", "tls.recovered", "automation.notification", "alert.opened", "alert.severity_changed", "alert.resolved", "device.storage.warning", "device.storage.critical", "device.storage.recovered", "device.thermal.warning", "device.thermal.critical", "device.thermal.recovered", "module.health.down", "module.health.escalated", "module.health.recovered", "device.network.down", "device.network.missing", "device.network.recovered", "device.watchdog.failed", "device.watchdog.recovered", "dns.upstream.down", "dns.upstream.pin-mismatch", "dns.upstream.severity_changed", "dns.upstream.recovered":
 	default:
 		return alertDeliveryMessage{}, false
 	}

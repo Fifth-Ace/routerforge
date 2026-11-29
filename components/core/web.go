@@ -263,6 +263,7 @@ func startWeb(listen string, version string) error {
 	registerAlertDelivery(mux, auth)
 	registerAutomation(mux, auth)
 	registerTLSMonitor(mux, auth)
+	registerDNSCertificatePreview(mux, auth)
 	registerEventEngineHandlers(mux, version)
 	registerFoundationHandlers(mux, func(r *http.Request) bool {
 		if !auth.authRequired() {

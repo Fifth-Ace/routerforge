@@ -72,6 +72,10 @@
     {#if ['doh','dot','doq'].includes(form.protocol)}
       <label class="field"><span>{rfUi("Дополнительные Bootstrap IP (до 4, по одному в строке)","Additional bootstrap IPs (up to 4, one per line)")}</span><textarea id="p32Bootstrap" rows="2" value={form.bootstrapIPs||''} oninput={event=>send('dns-draft-change',{bootstrapIPs:event.currentTarget.value})} placeholder="1.1.1.1"></textarea></label>
     {/if}
+    {#if ['dot','doh'].includes(form.protocol)}
+      <label class="check"><input type="checkbox" id="dnsSPKIPin" checked={Boolean(form.pin)} onchange={event=>send('dns-draft-change',{pin:event.currentTarget.checked})}/> {rfUi('Закрепить публичный ключ (CA + SPKI)','Pin public key (CA + SPKI)')}</label>
+      {#if form.pin}<p class="muted">{rfUi('HTTP/3 должен быть выключен. Все резервные DNS в этой цепочке должны иметь SPKI. При смене ключа потребуется подтверждение; сравни отпечаток с независимым источником.','HTTP/3 must be off. Every backup DNS in this chain must use SPKI. Key changes require confirmation; compare the fingerprint with an independent source.')}</p>{/if}
+    {/if}
     {#if form.protocol==='stamp'}<p class="muted">{rfUi("Вставь sdns:// с явным публичным IP. Импорт не использует системный DNS.","Paste sdns:// with an explicit public IP. Import does not use system DNS.")}</p>{/if}
     <div class="actions"><button type="button" class="button" id="inspectDNS" disabled={busy} onclick={() => send('dns-inspect')}>{rfUi("Проверить DNS","Test DNS")}</button><button type="button" class="button primary" id="commitDNS" disabled={busy || !form.ready} onclick={() => send('dns-commit')}>{form.button||'Добавить DNS'}</button></div>
     <div class="draft-check-grid" aria-label={rfUi("Результаты проверки чернового DNS","DNS draft test results")}>

@@ -52,6 +52,7 @@ function upstreamDraft(config,values,editId) {
     // Changing the protocol or endpoint invalidates the previous certificate identity.
     // Preserve unrelated endpoint metadata, but never stale trust pinning.
     const existing = config.upstreams[idx];
+    if(existing.spki_pin_sha256)fail('Pinned DNS: change identity or rotate the key using the main DNS editor');
     delete existing.certificate_pem;
     delete existing.certificate_sha256;
   }

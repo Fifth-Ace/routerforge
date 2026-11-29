@@ -36,7 +36,8 @@ type Upstream struct {
 	ServerName     string   `json:"server_name,omitempty"`     // required TLS identity for dot/doh/doq
 	Path           string   `json:"path,omitempty"`            // DoH endpoint, defaults to /dns-query
 	Fallbacks      []string `json:"fallbacks,omitempty"`       // explicit same-rule failover, never default DNS
-	CertificatePEM string   `json:"certificate_pem,omitempty"` // public snapshot only; NOT a CA/trust override
+	CertificatePEM string   `json:"certificate_pem,omitempty"` // public certificate; never a CA/trust override
+	SPKIPin        string   `json:"spki_pin_sha256,omitempty"` // opt-in leaf SPKI, lowercase hex
 	HTTP3Mode      string   `json:"http3_mode,omitempty"`      // off, auto, only; DoH only
 	BootstrapIPs   []string `json:"bootstrap_ips,omitempty"`   // optional explicit IPs; never system DNS
 	Stamp          string   `json:"stamp,omitempty"`           // DNSCrypt / DoH / DoT / DoQ stamp, pinned IP required
@@ -156,6 +157,9 @@ func Compile(cfg Config) (*Engine, error) {
 		if err := validateSavedCertificateP90(u.Transport, u.ServerName, u.CertificatePEM); err != nil {
 			return nil, fmt.Errorf("upstream %q: %w", u.ID, err)
 		}
+		if _, err := UpstreamPinVerifier(u); err != nil {
+			return nil, fmt.Errorf("upstream %q: %w", u.ID, err)
+		}
 		if u.Transport == "native" {
 			if _, err := parseNativeSelectorP83(u); err != nil {
 				return nil, fmt.Errorf("upstream %q: %w", u.ID, err)
@@ -214,6 +218,9 @@ func Compile(cfg Config) (*Engine, error) {
 			fallback, ok := e.upstreams[id]
 			if !ok {
 				return nil, fmt.Errorf("upstream %q references unknown fallback %q", u.ID, id)
+			}
+			if !samePinPolicy(u, fallback) {
+				return nil, fmt.Errorf("upstream %q fallback %q must use the same SPKI policy", u.ID, id)
 			}
 			if len(fallback.Fallbacks) != 0 {
 				return nil, fmt.Errorf("upstream %q fallback %q must be terminal", u.ID, id)

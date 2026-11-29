@@ -83,9 +83,9 @@ if(page==='logs')refreshLogs().catch(e=>show('Журнал: '+e.message,'bad'));
           const rules=used(u.id);
           const namedLists=(state.config.lists||[]).filter(l=>l.upstream===u.id).length;
           const listCount=namedLists+(rules.some(r=>!r.list_id)||!namedLists?1:0);
-          const fallbackOptions=list.filter(t=>t.id!==u.id&&t.transport!=='native'&&!(t.fallbacks||[]).length)
+          const fallbackOptions=list.filter(t=>t.id!==u.id&&t.transport!=='native'&&!(t.fallbacks||[]).length&&Boolean(t.spki_pin_sha256)===Boolean(u.spki_pin_sha256))
             .map(t=>({id:t.id,label:displayName(t)}));
-          return {id:u.id,title:hostName(u),transport:u.transport,native:u.transport==='native',
+          return {id:u.id,title:hostName(u),transport:u.transport,native:u.transport==='native',pinConfigured:Boolean(u.spki_pin_sha256),
             address:u.address,path:u.path||'',listCount,domainCount:rules.length,
             domains:rules.map(r=>r.domain),fallback:(u.fallbacks||[])[0]||'',fallbackOptions};
         });
@@ -272,6 +272,7 @@ if(page==='logs')refreshLogs().catch(e=>show('Журнал: '+e.message,'bad'));
         ui.dnsForm.button=u?'Сохранить DNS (черновик)':rfUi('Добавить DNS',"Add DNS");
         ui.dnsForm.protocol=u?u.transport:'doh';
         ui.dnsForm.http3Mode=u?.http3_mode||'off';ui.dnsForm.bootstrapIPs=(u?.bootstrap_ips||[]).join('\n');
+        ui.dnsForm.pin=Boolean(u?.spki_pin_sha256);
         ui.dnsForm.address=!u?'':u.transport==='stamp'?u.stamp:u.transport==='doh'?'https://'+u.server_name+(u.path||'/dns-query'):
           isEncrypted(u.transport)?u.server_name:u.address.replace(/:53$/,'');
         resetDraftInspection();
@@ -294,8 +295,11 @@ if(page==='logs')refreshLogs().catch(e=>show('Журнал: '+e.message,'bad'));
         const bootstrapIPs=String(ui.dnsForm.bootstrapIPs||'').split(/[\n,;]/).map(x=>x.trim()).filter(Boolean);
         if(bootstrapIPs.length>4||new Set(bootstrapIPs).size!==bootstrapIPs.length)throw Error(rfUi('Допустимо не более 4 уникальных Bootstrap IP',"Up to four unique bootstrap IP addresses are allowed"));
         const http3Mode=transport==='doh'?(ui.dnsForm.http3Mode||'off'):'off';
-        return {transport,host,path,http3Mode,bootstrapIPs};
+        const pin=Boolean(ui.dnsForm.pin)&&['dot','doh'].includes(transport);
+        if(pin&&http3Mode!=='off')throw Error(rfUi('Для SPKI отключи HTTP/3.','Disable HTTP/3 for SPKI pinning.'));
+        return {transport,host,path,http3Mode,bootstrapIPs,pin};
       }
+      function inspectionKey(){return JSON.stringify([ui.dnsForm.protocol,ui.dnsForm.address.trim(),ui.dnsForm.http3Mode,ui.dnsForm.bootstrapIPs,Boolean(ui.dnsForm.pin)]);}
       function draftStatus(id,text,state='') {ui.dnsForm.checks[id]={text,state};}
       function resetDraftInspection(){
         for(const id of ['draftAddressState','draftIPState','draftTLSState','draftCertificateState','draftDNSState','draftRTTState'])draftStatus(id,rfUi('Не проверено',"Not checked"));
@@ -306,14 +310,14 @@ if(page==='logs')refreshLogs().catch(e=>show('Журнал: '+e.message,'bad'));
         let f;
         try {f=newFormData();}
         catch(e){draftStatus('draftAddressState',rfUi('Ошибка',"Error"),'bad');ui.dnsForm.error=e.message;return;}
-        const key=ui.dnsForm.protocol+'|'+ui.dnsForm.address.trim(),editId=state.editingDNSId;
+        const key=inspectionKey(),editId=state.editingDNSId;
         draftStatus('draftAddressState',f.host,'ok');draftStatus('draftIPState',rfUi('Получение…',"Fetching…"),'pending');
         draftStatus('draftTLSState',isEncrypted(f.transport)?rfUi('Ожидание…',"Waiting…"):rfUi('Не используется',"Not in use"),isEncrypted(f.transport)?'pending':'neutral');
         draftStatus('draftCertificateState',(f.transport==='udp'||f.transport==='tcp')?rfUi('Не требуется',"Not required"):rfUi('Ожидание…',"Waiting…"),(f.transport==='udp'||f.transport==='tcp')?'neutral':'pending');
         let r;
         try {r=f.transport==='stamp'?{selected_ip:f.host,address:f.address}:f.transport==='tcp'?{selected_ip:f.host,address:f.host+':53'}:await api('certificates/lookup',opts('certificate-lookup',{transport:f.transport,server_name:f.host}));}
         catch(e){
-          if(key!==ui.dnsForm.protocol+'|'+ui.dnsForm.address.trim()||editId!==state.editingDNSId)return;
+          if(key!==inspectionKey()||editId!==state.editingDNSId)return;
           draftStatus('draftIPState',rfUi('Не получен',"Not received"),'bad');
           if(isEncrypted(f.transport))draftStatus('draftTLSState',rfUi('Не подтверждён',"Not verified"),'bad');
           draftStatus('draftCertificateState',isEncrypted(f.transport)?rfUi('Не получен',"Not received"):rfUi('Не требуется',"Not required"),isEncrypted(f.transport)?'bad':'neutral');
@@ -321,7 +325,7 @@ if(page==='logs')refreshLogs().catch(e=>show('Журнал: '+e.message,'bad'));
           ui.dnsForm.error=e.message;
           ui.dnsForm.certificateInfo='Адрес / TLS: '+e.message;reportHeight();return;
         }
-        if(key!==ui.dnsForm.protocol+'|'+ui.dnsForm.address.trim()||editId!==state.editingDNSId)return;
+        if(key!==inspectionKey()||editId!==state.editingDNSId)return;
         if(!r.address||!r.selected_ip){draftStatus('draftIPState',rfUi('Не получен',"Not received"),'bad');ui.dnsForm.error=rfUi('Не найден IP DNS-сервера',"DNS server IP not found");return;}
         draftStatus('draftIPState',r.address,'ok');
         const preverified=!!r.certificate?.verified;
@@ -334,11 +338,16 @@ if(page==='logs')refreshLogs().catch(e=>show('Журнал: '+e.message,'bad'));
         if(f.bootstrapIPs?.length)candidate.bootstrap_ips=f.bootstrapIPs;
         if(isEncrypted(f.transport)&&f.transport!=='stamp')candidate.server_name=f.host;
         if(f.transport==='doh')candidate.path=f.path;
+        if(f.pin){
+          const cert=r.certificate;
+          if(!cert?.verified||!cert.pem||!/^[a-f0-9]{64}$/.test(cert.spki_sha256||'')){ui.dnsForm.error=rfUi('Проверенный SPKI не получен','Verified SPKI not received');return;}
+          candidate.certificate_pem=cert.pem;candidate.spki_pin_sha256=cert.spki_sha256;
+        }
         draftStatus('draftDNSState',rfUi('Проверка…',"Checking…"),'pending');
         let probe;
         try {probe=await api('service/upstreams/inspect',opts('service-control',{operation:'inspect',upstream:candidate}));}
         catch(e){probe={dns_available:false,status:'DOWN',last_error:e.message,tls_status:'UNCONFIRMED'};}
-        if(key!==ui.dnsForm.protocol+'|'+ui.dnsForm.address.trim()||editId!==state.editingDNSId)return;
+        if(key!==inspectionKey()||editId!==state.editingDNSId)return;
         const available=probe.dns_available===true;
         draftStatus('draftDNSState',available?rfUi('Доступен',"Available"):rfUi('Недоступен',"Unavailable"),available?'ok':'bad');
         draftStatus('draftRTTState',available?String(probe.probe_latency_ms)+rfUi(' мс',"ms"):'—',available?'ok':'neutral');
@@ -351,11 +360,12 @@ if(page==='logs')refreshLogs().catch(e=>show('Журнал: '+e.message,'bad'));
         ui.dnsForm.certificateInfo=(available?rfUi('✓ DNS доступен',"✓ DNS available"):rfUi('⚠ DNS недоступен',"⚠ DNS unavailable"))+' · IP '+r.selected_ip+' · '+(preverified?rfUi('TLS проверен',"TLS verified"):f.transport==='doq'?rfUi('DoQ TLS при запросе',"DoQ TLS checked on request"):rfUi('Без TLS',"Without TLS"));
         ui.dnsForm.certificateVisible=Boolean(r.certificate);
         ui.dnsForm.certificateText=r.certificate?[rfUi('Имя: ',"Name:")+r.certificate.server_name,rfUi('Кому: ',"Assigned to:")+r.certificate.subject,rfUi('Выдан: ',"Issued:")+r.certificate.issuer,rfUi('Действителен до: ',"Valid until:")+r.certificate.not_after,'SHA256: '+r.certificate.fingerprint_sha256].join('\n'):'';
-        ui.dnsForm.ready=true;reportHeight();
+        if(f.pin){ui.dnsForm.certificateInfo+=' · SPKI '+(available?rfUi('подтверждён запросом','verified by DNS query'):rfUi('не подтверждён','not confirmed'));ui.dnsForm.certificateText+='\nSPKI SHA256: '+r.certificate.spki_sha256;}
+        ui.dnsForm.ready=!f.pin||available;reportHeight();
       }
       function addDNS(){
         if(editorPending())throw Error(rfUi('Сначала сохрани изменённый список доменов справа.',"Save the edited domain list on the right first."));
-        const c=state.checked,key=ui.dnsForm.protocol+'|'+ui.dnsForm.address.trim();
+        const c=state.checked,key=inspectionKey();
         if(!c||c.key!==key||c.editId!==state.editingDNSId)throw Error(rfUi('Сначала проверь именно этот адрес DNS и TLS',"Verify this DNS address and TLS first"));
         if(c.available!==true&&!confirm(rfUi('DNS недоступен. Сохранить его в черновик всё равно? Работающий DNS не изменится до применения.',"DNS unavailable. Save it to the draft anyway? Active DNS will not change until you apply.")))return;
         const f=c.form,r=c.lookup;
@@ -363,15 +373,22 @@ if(page==='logs')refreshLogs().catch(e=>show('Журнал: '+e.message,'bad'));
         const prev=state.editingDNSId?state.config.upstreams.find(u=>u.id===state.editingDNSId):null;
         if(state.editingDNSId&&!prev)throw Error(rfUi('Редактируемый DNS не найден',"The DNS entry being edited was not found"));
         if(state.config.upstreams.some(u=>u.id!==prev?.id&&u.transport===f.transport&&u.address===r.address&&u.server_name===(isEncrypted(f.transport)?f.host:'')&&(u.path||'')===f.path))throw Error(rfUi('Такой DNS уже добавлен',"This DNS server has already been added"));
+        const nextPin=f.pin?r.certificate?.spki_sha256||'':'';
+        if(f.pin&&(!c.available||!/^[a-f0-9]{64}$/.test(nextPin)))throw Error(rfUi('SPKI не подтверждён DNS-запросом','SPKI was not confirmed by the DNS query'));
+        if(prev?.spki_pin_sha256&&prev.spki_pin_sha256!==nextPin){
+          const text=nextPin?rfUi('Изменился публичный ключ DNS. Сверь его по независимому доверенному источнику. Подтверждаешь замену?','DNS public key changed. Compare it with an independent trusted source. Confirm replacement?')+'\nOLD: '+prev.spki_pin_sha256+'\nNEW: '+nextPin:rfUi('Отключить дополнительную SPKI-защиту для этого DNS?','Disable extra SPKI protection for this DNS?');
+          if(!confirm(text))return;
+        }
         const u=prev||{id:newId('dns',state.config.upstreams)};
         u.transport=f.transport;u.address=r.address;
-        delete u.server_name;delete u.path;delete u.certificate_pem;delete u.http3_mode;delete u.bootstrap_ips;delete u.stamp;
+        delete u.server_name;delete u.path;delete u.certificate_pem;delete u.spki_pin_sha256;delete u.http3_mode;delete u.bootstrap_ips;delete u.stamp;
         if(isEncrypted(f.transport)&&f.transport!=='stamp')u.server_name=f.host;
         if(f.transport==='doh')u.path=f.path;
         if(f.transport==='doh'&&f.http3Mode!=='off')u.http3_mode=f.http3Mode;
         if(f.bootstrapIPs?.length)u.bootstrap_ips=f.bootstrapIPs;
         if(f.transport==='stamp')u.stamp=f.stamp;
         if(r.certificate?.verified)u.certificate_pem=r.certificate.pem;
+        if(nextPin)u.spki_pin_sha256=nextPin;
         if(!prev)state.config.upstreams.push(u);
         state.editingDNSId=null;state.checked=null;ui.dnsForm.opened=false;ui.dnsForm.ready=false;
         resetDraftInspection();ui.dnsForm.certificateInfo=rfUi('Проверка ещё не выполнялась.',"No test has been run yet.");ui.dnsForm.address='';
@@ -516,6 +533,7 @@ if(page==='logs')refreshLogs().catch(e=>show('Журнал: '+e.message,'bad'));
           if(payload?.address!==undefined)ui.dnsForm.address=String(payload.address);
           if(payload?.http3Mode!==undefined)ui.dnsForm.http3Mode=String(payload.http3Mode);
           if(payload?.bootstrapIPs!==undefined)ui.dnsForm.bootstrapIPs=String(payload.bootstrapIPs);
+          if(payload?.pin!==undefined)ui.dnsForm.pin=Boolean(payload.pin);
           state.checked=null;ui.dnsForm.ready=false;ui.dnsForm.certificateInfo=rfUi('Адрес изменён. Нажми «Проверить». ',"Address changed. Choose “Check”.");
           resetDraftInspection();ui.dnsForm.certificateVisible=false;ui.dnsForm.certificateText='';
         },

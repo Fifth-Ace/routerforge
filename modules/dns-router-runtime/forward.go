@@ -460,11 +460,15 @@ func (f *ShadowForwarder) exchange(ctx context.Context, upstream Upstream, query
 		}
 		return exchangeDNSConn(conn, upstream.Transport, query)
 	case "dot":
+		verify, err := UpstreamPinVerifier(upstream)
+		if err != nil {
+			return nil, err
+		}
 		conn, err := f.opts.Dial(ctx, "tcp", upstream.Address)
 		if err != nil {
 			return nil, err
 		}
-		tlsConn := tls.Client(conn, &tls.Config{ServerName: upstream.ServerName, RootCAs: f.opts.RootCAs, MinVersion: tls.VersionTLS12})
+		tlsConn := tls.Client(conn, &tls.Config{ServerName: upstream.ServerName, RootCAs: f.opts.RootCAs, MinVersion: tls.VersionTLS12, VerifyConnection: verify})
 		defer tlsConn.Close()
 		if err = tlsConn.HandshakeContext(ctx); err != nil {
 			return nil, fmt.Errorf("DoT TLS handshake: %w", err)
@@ -514,10 +518,14 @@ func exchangeDNSConn(conn net.Conn, transport string, query []byte) ([]byte, err
 }
 
 func (f *ShadowForwarder) exchangeDoH(ctx context.Context, upstream Upstream, query []byte) ([]byte, error) {
+	verify, err := UpstreamPinVerifier(upstream)
+	if err != nil {
+		return nil, err
+	}
 	endpoint := &url.URL{Scheme: "https", Host: upstream.ServerName, Path: upstream.Path}
 	transport := &http.Transport{
 		Proxy: nil, ForceAttemptHTTP2: true, DisableKeepAlives: true,
-		TLSClientConfig: &tls.Config{ServerName: upstream.ServerName, RootCAs: f.opts.RootCAs, MinVersion: tls.VersionTLS12},
+		TLSClientConfig: &tls.Config{ServerName: upstream.ServerName, RootCAs: f.opts.RootCAs, MinVersion: tls.VersionTLS12, VerifyConnection: verify},
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			// Ignore URI hostname for dialing: it is only used for SNI and
 			// certificate validation; the explicit configured IP prevents

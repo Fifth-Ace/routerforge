@@ -1366,6 +1366,31 @@
       format:form.protocol === 'DoH' ? form.format.trim() : ''
     };
   }
+  async function previewNativeSPKI() {
+    if(saving)return;
+    const before=JSON.stringify(payloadFromForm());
+    const previous=payloadFromForm();
+    let host,address,port;
+    try {
+      if(previous.protocol==='DoH'){
+        const url=new URL(previous.uri);
+        if(url.protocol!=='https:'||url.username||url.password||url.hash)throw Error('Invalid HTTPS endpoint');
+        host=url.hostname.toLowerCase();address=host;port=Number(url.port||443);
+      }else if(previous.protocol==='DoT'){
+        host=previous.sni.toLowerCase();address=previous.address.toLowerCase();port=Number(previous.port||853);
+        if(!host)throw Error(locale==='en'?'Set TLS SNI first':'Сначала укажи SNI / FQDN');
+      }else return;
+      saving=true;error='';success='';
+      const response=await fetch('/api/platform/dns-tls-preview',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(12000),headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({transport:previous.protocol.toLowerCase(),host,address,port})});
+      if(!response.ok)throw Error('TLS preview HTTP '+response.status);
+      const result=await response.json();
+      if(!editorOpen||editorClosing||before!==JSON.stringify(payloadFromForm()))throw Error(locale==='en'?'DNS draft changed; preview again':'Черновик DNS изменён; повтори проверку');
+      if(result.verified!==true||result.changes_applied!==false||result.host!==host||result.port!==port||!/^[A-Za-z0-9+/]{43}=$/.test(result.spki||''))throw Error('TLS preview not verified');
+      const msg=(locale==='en'?'Certificate verified by Core. Compare the pin with an independent trusted source. Native firmware determines runtime authentication; it may not combine CA and SPKI. Copy into draft?':'Core проверил сертификат. Сверь SPKI с независимым источником. Правила проверки рабочего TLS определяет прошивка; CA и SPKI могут быть альтернативами. Поместить pin в черновик?')+'\nIP: '+result.address+'\n'+(result.certificate?.subject||'')+'\n'+(result.certificate?.issuer||'')+'\n'+(result.certificate?.not_after||'')+'\nOLD: '+(previous.spki||'—')+'\nNEW: '+result.spki;
+      if(confirm(msg)){form={...form,spki:result.spki};success=locale==='en'?'Pin copied to draft; not applied':'SPKI помещён в черновик; не применён';}
+    }catch(e){error=String(e?.message||e);}
+    finally{saving=false;}
+  }
   async function saveEditor() {
     saving = true; error = ''; success = '';
     try {
@@ -2174,6 +2199,7 @@
             {#if form.protocol === 'DoH'}<label class="span-2">{L.uri}<input class="mono" placeholder="https://dns.example/dns-query" bind:value={form.uri}/></label>{:else}<label class="span-2">{L.address}<input class="mono" placeholder={form.protocol === 'DNS' ? '1.1.1.1' : '1.1.1.1 / dns.example'} bind:value={form.address}/></label>{/if}
             {#if form.protocol === 'DoT'}<label>{L.sni}<input class="mono" placeholder="cloudflare-dns.com" bind:value={form.sni}/></label><label>{L.spki}<input class="mono" bind:value={form.spki}/></label>{/if}
             {#if form.protocol === 'DoH'}<label>{L.format}<input class="mono" placeholder="dnsm / json" bind:value={form.format}/></label><label>{L.spki}<input class="mono" bind:value={form.spki}/></label>{/if}
+             {#if ['DoT','DoH'].includes(form.protocol)}<div class="span-2"><button type="button" class="button" disabled={saving} onclick={previewNativeSPKI}>{locale==='en'?'Fetch verified SPKI':'Получить проверенный SPKI'}</button><small>{locale==='en'?'Public IPv4, standard port only. No native changes until Save.':'Публичный IPv4, только стандартный порт. До сохранения настройки Keenetic не меняются.'}</small></div>{/if}
             <label>{L.iface}
               <select class="protocol-select mono" bind:value={form.interface}>
                 <option value="">{locale === 'en' ? 'Automatic / system route' : 'Автоматически / системный маршрут'}</option>

@@ -47,6 +47,9 @@ func compileDNSGroups(cfg Config, upstreams map[string]Upstream) (map[string]DNS
 			if g.EncryptedOnly && u.Transport != "dot" && u.Transport != "doh" && u.Transport != "doq" {
 				return nil, fmt.Errorf("encrypted-only DNS group %q cannot contain plaintext upstream %q", g.ID, id)
 			}
+			if !samePinPolicy(upstreams[g.Servers[0]], u) {
+				return nil, fmt.Errorf("DNS group %q cannot mix pinned and unpinned servers", g.ID)
+			}
 			if seen[id] {
 				return nil, fmt.Errorf("DNS group %q repeats upstream %q", g.ID, id)
 			}

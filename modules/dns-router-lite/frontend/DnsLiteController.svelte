@@ -23,7 +23,7 @@
     editorView:{opened:false,generation:0}, modeView:'basic', statusView:null,
     logView:{rows:[],upstreams:[],paused:false,updated:'',error:'',filter:'',type:'',errorsOnly:false},
     logCriteria:{filter:'',type:'',errorsOnly:false},
-    dnsForm:{opened:false,title:rfUi('Добавить DNS',"Add DNS"),button:rfUi('Добавить DNS',"Add DNS"),protocol:'doh',address:'',http3Mode:'off',bootstrapIPs:'',
+    dnsForm:{opened:false,title:rfUi('Добавить DNS',"Add DNS"),button:rfUi('Добавить DNS',"Add DNS"),protocol:'doh',address:'',http3Mode:'off',bootstrapIPs:'',pin:false,
       ready:false,checks:{},error:'',certificateInfo:rfUi('Проверка ещё не выполнялась.',"No test has been run yet."),certificateText:'',certificateVisible:false},
 
     initialized:false, p21Rows:{devices:[],groups:[],rules:[]}, p21Section:'devices',

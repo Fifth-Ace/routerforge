@@ -1305,7 +1305,7 @@ func canonicalProtocolEntries(protocol string, entries []map[string]any) []strin
 		case "DNS":
 			parts = append(parts, strings.ToLower(spec.Address), strconv.Itoa(spec.Port))
 		}
-		parts = append(parts, strings.ToLower(spec.Interface), strings.ToLower(spec.SPKI), domain)
+		parts = append(parts, strings.ToLower(spec.Interface), spec.SPKI, domain)
 		out = append(out, strings.Join(parts, "|"))
 	}
 	sort.Strings(out)

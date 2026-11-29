@@ -58,6 +58,7 @@ func parseDNSAlertRows(module string, b []byte, now time.Time) ([]dnsAlertRow, s
 			Status      string `json:"status"`
 			LastHealth  string `json:"last_health_check"`
 			LastChecked string `json:"last_checked"`
+			LastError   string `json:"last_error"`
 		} `json:"upstreams"`
 	}
 	if json.Unmarshal(b, &envelope) != nil || len(envelope.Upstreams) > dnsAlertMaxRows {
@@ -106,6 +107,9 @@ func parseDNSAlertRows(module string, b []byte, now time.Time) ([]dnsAlertRow, s
 		if !dnsAlertFresh(at, now) || (status != "UP" && status != "DOWN" && status != "DEGRADED") {
 			status = "UNKNOWN"
 		}
+		if module == "dns-router" && status == "DOWN" && strings.Contains(u.LastError, "DNS_TLS_PIN_MISMATCH") {
+			status = "PIN_MISMATCH"
+		}
 		out = append(out, dnsAlertRow{key, label, status, at})
 	}
 	return out, "observed"
@@ -144,7 +148,7 @@ func (s *dnsAlertStore) observe(module string, rows []dnsAlertRow, status string
 			continue
 		}
 		sev := platformevents.Warning
-		if r.Status == "DOWN" {
+		if r.Status == "DOWN" || r.Status == "PIN_MISMATCH" {
 			sev = platformevents.Critical
 		}
 		typ := "dns.upstream.severity_changed"
@@ -157,7 +161,10 @@ func (s *dnsAlertStore) observe(module string, rows []dnsAlertRow, status string
 			e.Since = now
 			typ = "dns.upstream.down"
 		}
-		changed := !exists || sev != e.Severity
+		changed := !exists || sev != e.Severity || (r.Status == "PIN_MISMATCH" && e.Row.Status != r.Status)
+		if r.Status == "PIN_MISMATCH" {
+			typ = "dns.upstream.pin-mismatch"
+		}
 		e.Row = r
 		e.Severity = sev
 		e.Fresh = true
@@ -193,7 +200,7 @@ func (s *dnsAlertStore) snapshot(now time.Time) ([]healthAlert, map[string]strin
 		if age < 0 {
 			age = 0
 		}
-		out = append(out, healthAlert{ID: k, Component: module, Severity: e.Severity, State: "active", Message: "DNS upstream unhealthy", Since: e.Since, AgeSeconds: age, Context: map[string]any{"incident_id": e.ID, "freshness": fresh, "upstream": e.Row.Label, "source": "dns-upstream"}})
+		out = append(out, healthAlert{ID: k, Component: module, Severity: e.Severity, State: "active", Message: "DNS upstream unhealthy", Since: e.Since, AgeSeconds: age, Context: map[string]any{"incident_id": e.ID, "freshness": fresh, "upstream": e.Row.Label, "source": "dns-upstream", "tls_pin_mismatch": e.Row.Status == "PIN_MISMATCH"}})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, states

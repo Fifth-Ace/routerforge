@@ -98,7 +98,15 @@ func transportFactory(roots *x509.CertPool) Factory {
 		if err != nil {
 			return nil, err
 		}
+		verify, err := dr.UpstreamPinVerifier(u)
+		if err != nil {
+			return nil, err
+		}
+		if verify != nil && u.Transport == "doh" {
+			return newPinnedDoH(u, roots)
+		}
 		opts := &upstream.Options{Timeout: 3 * time.Second, RootCAs: roots, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+		opts.VerifyConnection = verify
 		// A direct pinned IP always leads. Extra bootstrap IPs are explicit and
 		// never resolved via Keenetic or the host's default resolver.
 		if u.Transport == "doh" || u.Transport == "dot" || u.Transport == "doq" || u.Transport == "stamp" {

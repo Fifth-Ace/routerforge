@@ -38,6 +38,7 @@ type CertificateInspectResultP90 struct {
 	NotBefore         string   `json:"not_before"`
 	NotAfter          string   `json:"not_after"`
 	FingerprintSHA256 string   `json:"fingerprint_sha256"`
+	SPKISHA256        string   `json:"spki_sha256"`
 	PEM               string   `json:"pem"`
 	TLSVersion        string   `json:"tls_version"`
 	ChangesApplied    bool     `json:"changes_applied"`
@@ -128,6 +129,8 @@ func InspectCertificateP90(parent context.Context, req CertificateInspectRequest
 	out.NotBefore = leaf.NotBefore.UTC().Format(time.RFC3339)
 	out.NotAfter = leaf.NotAfter.UTC().Format(time.RFC3339)
 	out.FingerprintSHA256 = hex.EncodeToString(sum[:])
+	spki := sha256.Sum256(leaf.RawSubjectPublicKeyInfo)
+	out.SPKISHA256 = hex.EncodeToString(spki[:])
 	out.PEM = string(pemBytes)
 	out.TLSVersion = tls.VersionName(state.Version)
 	return out, nil

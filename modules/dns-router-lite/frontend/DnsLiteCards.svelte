@@ -25,6 +25,7 @@
       <span class="dns-count" title={rfUi(`${card.listCount} списков, ${card.domainCount} доменов`,`${card.listCount} lists, ${card.domainCount} domains`)}>{card.listCount} {rfUi("сп. ·","lists ·")} {card.domainCount} {rfUi("дом.","domains")}</span>
     </div>
     <div class="dns-health">
+      {#if card.pinConfigured}<span class="dns-health-status" title={rfUi('SPKI в черновике/сохранённой конфигурации; применяется после Save и Apply','SPKI in draft/saved configuration; takes effect after Save and Apply')}>SPKI · {rfUi('настроен','configured')}</span>{/if}
       <span class="dns-health-status" data-state={(h?.status || '').toLowerCase()} title={h?.last_error || ''}>{stateText(h)}</span>
       <span class="dns-rtt">{h?.status === 'UP' ? 'DNS RTT: '+h.probe_latency_ms+rfUi(' мс',' ms') : 'DNS RTT: —'}</span>
       <span class="dns-p95">{h?.requests_5m > h?.failures_5m ? 'p95: '+h.p95_latency_5m_ms+rfUi(' мс',' ms') : 'p95: —'}</span>

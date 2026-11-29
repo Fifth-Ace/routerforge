@@ -77,6 +77,7 @@ managed_alerts.go
 automation.go
 automation_recovery.go
 tls_monitor.go
+dns_tls_preview_f14.go
 foundation.go
 foundation_binding_native.go
 foundation_bindings.go

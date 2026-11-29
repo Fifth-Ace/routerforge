@@ -25,7 +25,7 @@ def run_script(script, lock, env):
 
 def fixtures():
     services = sorted(p for pattern in ("components/*/packaging/S*routerforge*", "modules/*/packaging/S*routerforge*") for p in ROOT.glob(pattern) if p.is_file())
-    require(len(services) == 11, f"unexpected RouterForge init script count: {len(services)}")
+    require(len(services) == 12, f"unexpected RouterForge init script count: {len(services)}")
     with tempfile.TemporaryDirectory(prefix="rf-c7-") as tmp:
         d = Path(tmp)
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), LEASE: "3", INTENT: "off"}

@@ -28,6 +28,12 @@ for side in old new; do
     ROUTERFORGE_TARGET=aarch64-3.10 sh "$WORK/$side/scripts/build-module-opkg.sh" profiling "$version"
     cp "$WORK/$side/dist/routerforge-profiling_${version}_aarch64-3.10.ipk" "$LAB/$side.ipk"
 done
+# Server Module uses the same production packager and existing isolated OPKG lab.
+for rev in 1 2; do
+    version="1~dev.r${rev}.${SHA:0:12}"
+    ROUTERFORGE_CHANNEL=dev ROUTERFORGE_UPX=0 ROUTERFORGE_TARGET=aarch64-3.10 sh scripts/build-module-opkg.sh server-manager "$version"
+    cp "dist/routerforge-server-manager_${version}_aarch64-3.10.ipk" "$LAB/server-$rev.ipk"
+done
 python3 - "$LAB" <<'PY'
 from pathlib import Path
 import io, tarfile, sys
@@ -96,8 +102,10 @@ chmod 0755 "$LAB/acceptance.test"
 # mounted in the execution container. All writable state is ephemeral tmpfs.
 docker pull ubuntu:24.04
 docker image inspect --format '{{.Id}} {{json .RepoDigests}}' ubuntu:24.04
-for mode in on off worker-crash corrupt failed-start; do
+for mode in on off worker-crash corrupt failed-start server-off server-on server-disabled; do
     echo "=== REAL OPKG ACCEPTANCE / $mode ==="
+    test_name=TestRealOPKGAcceptance
+    case "$mode" in server-*) test_name=TestRealServerManagerOPKGAcceptance;; esac
     docker run --rm --name "$NAME" --init --pull never --network none \
         --read-only --cap-drop ALL --security-opt no-new-privileges \
         --pids-limit 128 --memory 512m --cpus 2 \
@@ -107,6 +115,6 @@ for mode in on off worker-crash corrupt failed-start; do
         --mount "type=bind,src=$LAB,dst=/lab,readonly" \
         -e RF_OPKG_ACCEPTANCE=isolated-ci-v1 -e "RF_LAB_COMMIT=$SHA" -e "RF_LAB_CASE=$mode" \
         -e PATH=/opt/bin:/usr/bin:/bin ubuntu:24.04 \
-        /usr/bin/timeout -k 10s 140s /lab/acceptance.test -test.run='^TestRealOPKGAcceptance$' -test.v -test.timeout=120s
+        /usr/bin/timeout -k 10s 140s /lab/acceptance.test -test.run="^${test_name}$" -test.v -test.timeout=120s
 done
-echo 'REAL_ENTWARE_OPKG_ACCEPTANCE=PASS / AMD64 CONTAINER / ACTUAL PROFILING IPKS / FIXTURE CORE'
+echo 'REAL_ENTWARE_OPKG_ACCEPTANCE=PASS / AMD64 CONTAINER / ACTUAL PROFILING AND SERVER MANAGER IPKS / FIXTURE CORE AND SERVICE'

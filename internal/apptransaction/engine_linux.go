@@ -31,6 +31,11 @@ var digest = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var commit = regexp.MustCompile(`^[a-f0-9]{40}$`)
 var official = map[string]bool{"routerforge-core": true, "routerforge-dns": true, "routerforge-admin": true, "routerforge-monitoring": true, "routerforge-network-tools": true, "routerforge-nfqws-manager": true, "routerforge-antiscan-manager": true, "routerforge-port-access-manager": true, "routerforge-crowdsec-manager": true, "routerforge-dns-router": true, "routerforge-profiling": true}
 
+// Release admission is distinct from the hardware-approved Worker inventory.
+func releasePackageAllowed(name string) bool {
+	return official[name] || name == "routerforge-server-manager"
+}
+
 type Package struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
@@ -47,7 +52,7 @@ type Plan struct {
 }
 
 func (p Plan) validate() error {
-	if !token.MatchString(p.ID) || !commit.MatchString(p.Commit) || p.Channel != "dev" || p.Target != "aarch64-3.10" || len(p.Packages) == 0 || len(p.Packages) > 11 {
+	if !token.MatchString(p.ID) || !commit.MatchString(p.Commit) || p.Channel != "dev" || p.Target != "aarch64-3.10" || len(p.Packages) == 0 || len(p.Packages) > 12 {
 		return errors.New("invalid dev plan identity")
 	}
 	seen := map[string]bool{}
@@ -66,7 +71,7 @@ func (p Plan) validate() error {
 			priority = 2
 		}
 		expected := v.Name + "_" + strings.ReplaceAll(version, "~", "-") + "_" + p.Target + ".ipk"
-		if !official[v.Name] || seen[v.Name] || v.Version != version || v.Asset != expected || !digest.MatchString(v.SHA256) || v.Size <= 0 || v.Size > 64<<20 || priority < last {
+		if !releasePackageAllowed(v.Name) || seen[v.Name] || v.Version != version || v.Asset != expected || !digest.MatchString(v.SHA256) || v.Size <= 0 || v.Size > 64<<20 || priority < last {
 			return fmt.Errorf("invalid package plan: %s", v.Name)
 		}
 		seen[v.Name] = true

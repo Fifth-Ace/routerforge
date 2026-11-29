@@ -318,6 +318,44 @@ CONTROL
     chmod 0755 "$WORK/control/postinst" "$WORK/control/prerm"
     pack_ipk "$WORK" "$DIST/$PKGFILE"
 }
+build_server_manager() {
+    PACKAGE=routerforge-server-manager
+    WORK="$DIST/${PACKAGE}-channel-work"
+    PKGFILE="${PACKAGE}_${VERSION}_${ARCH}.ipk"
+    rm -rf "$WORK"
+    mkdir -p "$WORK/data/opt/bin" "$WORK/data/opt/etc/init.d" \
+        "$WORK/data/opt/share/routerforge/modules/server-manager" \
+        "$WORK/data/opt/share/licenses/$PACKAGE" "$WORK/control"
+    (cd "$ROOT"; routerforge_go build -trimpath \
+        -ldflags="-s -w -X main.version=$VERSION" \
+        -o "$WORK/data/opt/bin/$PACKAGE" ./modules/server-manager/runtime)
+    chmod 0755 "$WORK/data/opt/bin/$PACKAGE"
+    sh "$ROOT/scripts/upx-pack.sh" "$TARGET" "$WORK/data/opt/bin/$PACKAGE"
+    cp "$ROOT/modules/server-manager/packaging/S99routerforge-server-manager" "$WORK/data/opt/etc/init.d/"
+    chmod 0755 "$WORK/data/opt/etc/init.d/S99routerforge-server-manager"
+    cat > "$WORK/data/opt/share/routerforge/modules/server-manager/manifest.json" <<MANIFEST
+{"schema_version":1,"id":"server-manager","version":"$VERSION","api_version":1,"socket":"/opt/var/run/routerforge-server-manager.sock","api_base":"/api/modules/server-manager","ui_entry":"/server-hub","mode":"catalog-read-only"}
+MANIFEST
+    cp "$ROOT/LICENSE" "$WORK/data/opt/share/licenses/$PACKAGE/LICENSE"
+    cat > "$WORK/control/control" <<CONTROL
+Package: $PACKAGE
+Version: $VERSION
+Section: admin
+Priority: optional
+Architecture: $ARCH
+Depends: routerforge-core
+Maintainer: Fifth-Ace
+Source: https://github.com/Fifth-Ace/routerforge
+Homepage: https://github.com/Fifth-Ace/routerforge
+License: MIT
+Description: Optional read-only RouterForge infrastructure catalogue.
+CONTROL
+    cp "$ROOT/modules/server-manager/packaging/postinst" "$WORK/control/postinst"
+    cp "$ROOT/modules/server-manager/packaging/prerm" "$WORK/control/prerm"
+    chmod 0755 "$WORK/control/postinst" "$WORK/control/prerm"
+    pack_ipk "$WORK" "$DIST/$PKGFILE"
+}
+
 build_profiling() {
     PACKAGE="routerforge-profiling"; LEGACY="dns-monitor-profiling"
     WORK="$DIST/${PACKAGE}-channel-work"; PKGFILE="${PACKAGE}_${VERSION}_${ARCH}.ipk"
@@ -365,6 +403,7 @@ case "$ID" in
     monitoring) build_monitoring ;;
     nfqws-manager) build_nfqws_manager ;;
     antiscan-manager) build_antiscan_manager ;;
+    server-manager) build_server_manager ;;
     profiling) build_profiling ;;
     *) echo "unsupported RouterForge module id: $ID" >&2; exit 2 ;;
 esac

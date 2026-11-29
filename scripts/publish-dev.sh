@@ -143,7 +143,22 @@ verify_plain "dist/routerforge-nfqws-manager_${ASSET_VERSION}_${TARGET}.ipk" rou
 verify_plain "dist/routerforge-antiscan-manager_${ASSET_VERSION}_${TARGET}.ipk" routerforge-antiscan-manager
 verify_plain "dist/routerforge-crowdsec-manager_${ASSET_VERSION}_${TARGET}.ipk" routerforge-crowdsec-manager
 
+verify_plain "dist/routerforge-server-manager_${ASSET_VERSION}_${TARGET}.ipk" routerforge-server-manager
+
 echo "DEV_PLAIN_BINARY_GATE=PASS"
+
+if [ "${1:-}" = "--validate-only" ]; then
+    [ "$#" -eq 1 ]
+    [ "${GITHUB_ACTIONS:-}" = true ]
+    [ "${GITHUB_EVENT_NAME:-}" = push ]
+    [ "${GITHUB_REF:-}" = refs/heads/dev ]
+    python3 scripts/verify-server-manager-ipk.py --contract
+    [ "$(wc -l < "$SUMS")" -eq 12 ]
+    (cd dist && sha256sum -c routerforge-dev-SHA256SUMS)
+    echo 'W4_DEV_RELEASE_BUILD: PASS / 12 IPK / NO PUBLISH'
+    exit 0
+fi
+[ "$#" -eq 0 ]
 
 upload_release_asset() {
     path="$1"

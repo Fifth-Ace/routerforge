@@ -123,6 +123,7 @@
   $: releaseChannel = data.release?.channel || 'beta';
   $: releaseTarget = data.release?.target || '—';
   $: modules = data.modules || [];
+  $: serverModuleRegistered = modules.some(item => item.id === 'server-manager');
   $: integrations = data.integrations || [];
   $: routerForgeUpdates = modules.filter(hasCatalogUpdate);
   $: officialRouterForgeUpdates = routerForgeUpdates.filter(isOfficialRouterForgeUpdate);
@@ -462,6 +463,7 @@
     return true;
   }
   function moduleURL(item) {
+    if (item.id === 'server-manager') return '/server-hub';
     if (item.id === 'admin') return '/manage';
     if (item.id === 'dns') return '/dns';
     if (item.id === 'monitoring') return '/monitoring';
@@ -1568,7 +1570,7 @@
             </div>          </article>
           {/if}
         {/each}
-        {#if tab === 'routerforge' && routerForgeServerPreviewMatches(search)}
+        {#if tab === 'routerforge' && !serverModuleRegistered && routerForgeServerPreviewMatches(search)}
           <article class="catalog-card catalog-card-compact rf-compact-card rf-server-preview-card" aria-label="RouterForge Server">
             <div class="catalog-card-main">
               <div class="catalog-card-head">

@@ -47,14 +47,14 @@ type releaseIndex struct {
 // HTTP request body. expectedCommit is the release commit, not the dev head.
 func FreezeDevPlan(data []byte, id, expectedCommit string, selected []string) (Plan, error) {
 	var empty Plan
-	if len(data) > indexLimit || len(selected) == 0 || len(selected) > 11 {
+	if len(data) > indexLimit || len(selected) == 0 || len(selected) > 12 {
 		return empty, errors.New("invalid release selection")
 	}
 	var idx releaseIndex
 	if err := json.Unmarshal(data, &idx); err != nil {
 		return empty, err
 	}
-	if idx.Schema != 1 || idx.Channel != "dev" || idx.Target != "aarch64-3.10" || idx.Commit != expectedCommit || len(idx.Components) != 11 {
+	if idx.Schema != 1 || idx.Channel != "dev" || idx.Target != "aarch64-3.10" || idx.Commit != expectedCommit || (len(idx.Components) != 11 && len(idx.Components) != 12) {
 		return empty, errors.New("unexpected official release snapshot")
 	}
 	all := Plan{ID: id, Channel: idx.Channel, Target: idx.Target, Commit: idx.Commit}
@@ -69,6 +69,11 @@ func FreezeDevPlan(data []byte, id, expectedCommit string, selected []string) (P
 		}
 		entries[p.Name] = p
 		all.Packages = append(all.Packages, p)
+	}
+	for name := range official {
+		if _, ok := entries[name]; !ok {
+			return empty, errors.New("missing required release package")
+		}
 	}
 	orderPackages(all.Packages)
 	if _, err := all.Hash(); err != nil {

@@ -578,7 +578,14 @@ func ensureBundledRouterForgeModules(snapshot *catalogSnapshot, installed map[st
 		if incoming.Kind != "module" || incoming.Publisher.ID != "routerforge" || incoming.ID == "" {
 			continue
 		}
-		if findCatalogItem(snapshot, incoming.ID, "module") != nil {
+		if existing := findCatalogItem(snapshot, incoming.ID, "module"); existing != nil {
+			// The installed-only Server Module seed must gain the bundled
+			// approved package plan even while the remote registry is older.
+			if incoming.ID == "server-manager" {
+				mergeRegistryCatalogItem(existing, incoming)
+				resetCatalogRuntime(existing)
+				finalizeCatalogItem(existing, installed, processes, exists)
+			}
 			continue
 		}
 		incoming.RegistrySource = "bundled-fallback"

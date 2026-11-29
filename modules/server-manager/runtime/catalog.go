@@ -1,0 +1,125 @@
+// Package main implements the read-only first stage of the Server Module.
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"sort"
+
+	"github.com/Fifth-Ace/routerforge/internal/platform/contract"
+)
+
+var version = "dev"
+
+type catalogueReader interface {
+	Get() (contract.State, error)
+}
+
+type device struct {
+	ID          string       `json:"id"`
+	Name        string       `json:"name"`
+	Kind        string       `json:"kind"`
+	Tags        []string     `json:"tags"`
+	Enabled     bool         `json:"enabled"`
+	Revision    int64        `json:"revision"`
+	Connections []connection `json:"connections"`
+}
+type connection struct {
+	ID        string `json:"id"`
+	DeviceID  string `json:"-"`
+	Protocol  string `json:"protocol"`
+	AdapterID string `json:"adapterId"`
+	Transport string `json:"transport"`
+	Purpose   string `json:"purpose"`
+	Enabled   bool   `json:"enabled"`
+}
+type response struct {
+	SchemaVersion int      `json:"schemaVersion"`
+	Generation    int64    `json:"generation"`
+	Devices       []device `json:"devices"`
+}
+
+// Only project safe metadata from the existing validated Core store. No endpoint,
+// credential reference, raw catalogue, history, or policy contents cross the API.
+func project(s contract.State) (response, error) {
+	var raw struct {
+		Devices     []device `json:"devices"`
+		Connections []struct {
+			ID        string `json:"id"`
+			DeviceID  string `json:"deviceId"`
+			Protocol  string `json:"protocol"`
+			AdapterID string `json:"adapterId"`
+			Transport string `json:"transport"`
+			Purpose   string `json:"purpose"`
+			Enabled   bool   `json:"enabled"`
+		} `json:"connections"`
+	}
+	if err := contract.ValidateCatalog(s.Current.Catalog); err != nil {
+		return response{}, err
+	}
+	if err := json.Unmarshal(s.Current.Catalog, &raw); err != nil {
+		return response{}, err
+	}
+	out := response{1, s.Current.Generation, make([]device, 0, len(raw.Devices))}
+	byDevice := make(map[string][]connection)
+	for _, c := range raw.Connections {
+		byDevice[c.DeviceID] = append(byDevice[c.DeviceID], connection{c.ID, c.DeviceID, c.Protocol, c.AdapterID, c.Transport, c.Purpose, c.Enabled})
+	}
+	for _, d := range raw.Devices {
+		d.Connections = append([]connection{}, byDevice[d.ID]...)
+		if d.Tags == nil {
+			d.Tags = []string{}
+		}
+		sort.Slice(d.Connections, func(i, j int) bool { return d.Connections[i].ID < d.Connections[j].ID })
+		out.Devices = append(out.Devices, d)
+	}
+	sort.Slice(out.Devices, func(i, j int) bool {
+		if out.Devices[i].Name == out.Devices[j].Name {
+			return out.Devices[i].ID < out.Devices[j].ID
+		}
+		return out.Devices[i].Name < out.Devices[j].Name
+	})
+	return out, nil
+}
+
+func reply(w http.ResponseWriter, r *http.Request, status int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	if r.Method != http.MethodHead {
+		_ = json.NewEncoder(w).Encode(value)
+	}
+}
+
+func handler(store catalogueReader) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			reply(w, r, 405, map[string]string{"error": "METHOD_NOT_ALLOWED"})
+			return
+		}
+		if r.URL.RawQuery != "" {
+			reply(w, r, 400, map[string]string{"error": "QUERY_NOT_SUPPORTED"})
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/health":
+			reply(w, r, 200, map[string]any{"schema_version": 1, "api_version": 1, "id": "server-manager", "version": version, "status": "ok", "mode": "catalog-read-only", "monitoring": false, "ssh": false, "sftp": false})
+		case "/v1/devices":
+			s, err := store.Get()
+			if err != nil {
+				reply(w, r, 503, map[string]string{"error": "CATALOG_UNAVAILABLE"})
+				return
+			}
+			p, err := project(s)
+			if err != nil {
+				reply(w, r, 503, map[string]string{"error": "CATALOG_UNAVAILABLE"})
+				return
+			}
+			reply(w, r, 200, p)
+		default:
+			reply(w, r, 404, map[string]string{"error": "NOT_FOUND"})
+		}
+	})
+}

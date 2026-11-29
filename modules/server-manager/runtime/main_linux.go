@@ -1,0 +1,72 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/Fifth-Ace/routerforge/internal/platform/contract"
+)
+
+// Socket is owner-only from creation. Never unlink a pre-existing path; a stale
+// socket needs deliberate recovery rather than risking another running daemon.
+func listen(socket string) (*net.UnixListener, error) {
+	if _, err := os.Lstat(socket); err == nil {
+		return nil, errors.New("socket path already exists")
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+	old := syscall.Umask(0077)
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	syscall.Umask(old)
+	if err != nil {
+		return nil, err
+	}
+	if err = os.Chmod(socket, 0600); err != nil {
+		_ = l.Close()
+		return nil, err
+	}
+	return l, nil
+}
+func run(socket, catalog string) error {
+	l, err := listen(socket)
+	if err != nil {
+		return err
+	}
+	defer l.Close()
+	srv := &http.Server{Handler: handler(contract.NewStore(catalog)), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 16 << 10}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_ = srv.Shutdown(c)
+		case <-done:
+		}
+	}()
+	err = srv.Serve(l)
+	close(done)
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
+func main() {
+	socket := flag.String("socket", "/opt/var/run/routerforge-server-manager.sock", "Unix socket")
+	catalogue := flag.String("catalog", "/opt/etc/routerforge/policy-catalog-v1.json", "existing Core catalogue")
+	flag.Parse()
+	if err := run(*socket, *catalogue); err != nil {
+		fmt.Fprintln(os.Stderr, "server-manager:", err)
+		os.Exit(1)
+	}
+}

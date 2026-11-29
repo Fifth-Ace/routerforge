@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "id": "server-manager",
+  "kind": "module",
+  "name": "RouterForge Server Module",
+  "category": "Monitoring",
+  "description": "Опциональный каталог инфраструктуры RouterForge. Только чтение; сетевой мониторинг и удалённые действия недоступны.",
+  "publisher": {
+    "id": "routerforge",
+    "name": "RouterForge",
+    "url": "https://github.com/Fifth-Ace/routerforge"
+  },
+  "project_url": "https://github.com/Fifth-Ace/routerforge",
+  "source": "routerforge-official",
+  "managed": true,
+  "package_authoritative": true,
+  "detection": {
+    "packages": [
+      "routerforge-server-manager"
+    ],
+    "services": [
+      "/opt/etc/init.d/S99routerforge-server-manager"
+    ]
+  },
+  "compatibility": {
+    "status": "requirements",
+    "hints": [
+      "RouterForge Core",
+      "Entware",
+      "Dev ARM64"
+    ]
+  },
+  "install": {
+    "method": "routerforge-release",
+    "repository": "routerforge-dev",
+    "repository_url": "https://github.com/Fifth-Ace/routerforge/releases/download/routerforge-dev",
+    "checksum_url": "https://github.com/Fifth-Ace/routerforge/releases/download/routerforge-dev/routerforge-dev-SHA256SUMS",
+    "asset_template": "{package}_{version}_aarch64-3.10.ipk",
+    "packages": [
+      "routerforge-server-manager"
+    ],
+    "notes": [
+      "Опциональный модуль. Запуск требует явной активации."
+    ],
+    "preview_only": false
+  },
+  "update": {
+    "method": "routerforge-release",
+    "repository": "routerforge-dev",
+    "repository_url": "https://github.com/Fifth-Ace/routerforge/releases/download/routerforge-dev",
+    "checksum_url": "https://github.com/Fifth-Ace/routerforge/releases/download/routerforge-dev/routerforge-dev-SHA256SUMS",
+    "asset_template": "{package}_{version}_aarch64-3.10.ipk",
+    "packages": [
+      "routerforge-server-manager"
+    ],
+    "notes": [
+      "Опциональный модуль. Запуск требует явной активации."
+    ],
+    "preview_only": false
+  },
+  "remove": {
+    "method": "structured",
+    "packages": [
+      "routerforge-server-manager"
+    ],
+    "notes": [
+      "Удаляется только Server Module; общий каталог сохраняется."
+    ],
+    "preview_only": false,
+    "steps": [
+      {
+        "type": "opkg-remove",
+        "packages": [
+          "routerforge-server-manager"
+        ]
+      }
+    ]
+  },
+  "capabilities": [
+    "device-catalog-read-only"
+  ],
+  "process_names": [
+    "routerforge-server-manager"
+  ],
+  "presentation": {
+    "dashboard": {
+      "enabled": false,
+      "priority": 99
+    }
+  }
+}

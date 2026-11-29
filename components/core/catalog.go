@@ -221,6 +221,11 @@ func refreshCatalog() catalogSnapshot {
 
 func buildCatalog(installed map[string]string, processes map[string]bool, exists func(string) bool) catalogSnapshot {
 	modules := append(append(append(append(builtinModuleCatalog(), networkToolsSeedModules()...), integrationManagerSeedModules()...), portAccessSeedModules()...), crowdsecSeedModules()...)
+	// The local Server Module candidate is discoverable only when OPKG has
+	// already installed it. No remote package action until release integration.
+	if _, ok := installed["routerforge-server-manager"]; ok {
+		modules = append(modules, serverManagerLocalCatalogItem())
+	}
 	integrations := append(bundledRegistryIntegrations(), crowdsecBouncerIntegration()...)
 
 	for i := range modules {
@@ -260,6 +265,7 @@ func moduleOrder(id string) int {
 		"antiscan-manager":    7,
 		"port-access-manager": 8,
 		"crowdsec-manager":    9,
+		"server-manager":      10,
 		// Profiling is intentionally pinned last in the official module list.
 		"profiling": 1000,
 		// Legacy logical IDs remain sortable while cached pre-consolidation

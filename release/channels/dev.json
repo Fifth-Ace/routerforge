@@ -1,72 +1,78 @@
 {
-    "schema_version":  1,
-    "channel":  "dev",
-    "release_version":  "1~dev",
-    "components":  [
-                       {
-                           "id":  "routerforge-core",
-                           "package":  "routerforge-core",
-                           "version":  "1~dev"
-                       },
-                       {
-                           "id":  "dns",
-                           "package":  "routerforge-dns",
-                           "version":  "1~dev",
-                           "min_core_version":  "1~dev"
-                       },
-                       {
-                           "id":  "admin",
-                           "package":  "routerforge-admin",
-                           "version":  "1~dev",
-                           "min_core_version":  "1~dev"
-                       },
-                       {
-                           "id":  "monitoring",
-                           "package":  "routerforge-monitoring",
-                           "version":  "1~dev",
-                           "min_core_version":  "1~dev"
-                       },
-                       {
-                           "id":  "network-tools",
-                           "package":  "routerforge-network-tools",
-                           "version":  "1~dev",
-                           "min_core_version":  "1~dev"
-                       },
-                       {
-                           "id":  "nfqws-manager",
-                           "package":  "routerforge-nfqws-manager",
-                           "version":  "1~dev",
-                           "min_core_version":  "1~dev"
-                       },
-                       {
-                           "id":  "antiscan-manager",
-                           "package":  "routerforge-antiscan-manager",
-                           "version":  "1~dev",
-                           "min_core_version":  "1~dev"
-                       },
-                       {
-                           "id":  "port-access-manager",
-                           "package":  "routerforge-port-access-manager",
-                           "version":  "1~dev",
-                           "min_core_version":  "1~dev"
-                       },
-                       {
-                           "id":  "crowdsec-manager",
-                           "package":  "routerforge-crowdsec-manager",
-                           "version":  "1~dev",
-                           "min_core_version":  "1~dev"
-                       },
-                       {
-                           "id":  "dns-router",
-                           "package":  "routerforge-dns-router",
-                           "version":  "1~dev",
-                           "min_core_version":  "1~dev"
-                       },
-                       {
-                           "id":  "profiling",
-                           "package":  "routerforge-profiling",
-                           "version":  "1~dev",
-                           "min_core_version":  "1~dev"
-                       }
-                   ]
+    "schema_version": 1,
+    "channel": "dev",
+    "release_version": "1~dev",
+    "components": [
+        {
+            "id": "routerforge-core",
+            "package": "routerforge-core",
+            "version": "1~dev"
+        },
+        {
+            "id": "dns",
+            "package": "routerforge-dns",
+            "version": "1~dev",
+            "min_core_version": "1~dev"
+        },
+        {
+            "id": "admin",
+            "package": "routerforge-admin",
+            "version": "1~dev",
+            "min_core_version": "1~dev"
+        },
+        {
+            "id": "monitoring",
+            "package": "routerforge-monitoring",
+            "version": "1~dev",
+            "min_core_version": "1~dev"
+        },
+        {
+            "id": "network-tools",
+            "package": "routerforge-network-tools",
+            "version": "1~dev",
+            "min_core_version": "1~dev"
+        },
+        {
+            "id": "nfqws-manager",
+            "package": "routerforge-nfqws-manager",
+            "version": "1~dev",
+            "min_core_version": "1~dev"
+        },
+        {
+            "id": "antiscan-manager",
+            "package": "routerforge-antiscan-manager",
+            "version": "1~dev",
+            "min_core_version": "1~dev"
+        },
+        {
+            "id": "port-access-manager",
+            "package": "routerforge-port-access-manager",
+            "version": "1~dev",
+            "min_core_version": "1~dev"
+        },
+        {
+            "id": "crowdsec-manager",
+            "package": "routerforge-crowdsec-manager",
+            "version": "1~dev",
+            "min_core_version": "1~dev"
+        },
+        {
+            "id": "dns-router",
+            "package": "routerforge-dns-router",
+            "version": "1~dev",
+            "min_core_version": "1~dev"
+        },
+        {
+            "id": "profiling",
+            "package": "routerforge-profiling",
+            "version": "1~dev",
+            "min_core_version": "1~dev"
+        },
+        {
+            "id": "server-manager",
+            "package": "routerforge-server-manager",
+            "version": "1~dev",
+            "min_core_version": "1~dev"
+        }
+    ]
 }

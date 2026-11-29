@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+# Preserve prior explicit boot opt-in across upgrades. Never create it here.
+# A fresh installation has no marker and stays stopped.
+if [ "${RF_APP_TRANSACTION_LEASE_FD:-}" = 3 ]; then
+    exec 3>&-
+    unset RF_APP_TRANSACTION_LEASE_FD RF_APP_TRANSACTION_PROFILING_INTENT
+fi
+[ -f /opt/etc/routerforge/server-manager.enabled ] || exit 0
+[ ! -f /opt/etc/routerforge/modules-disabled/server-manager ] || exit 0
+[ -f /opt/etc/routerforge/module-abi-v1 ] || exit 1
+[ -x /opt/etc/init.d/S99routerforge-server-manager ] || exit 1
+/opt/etc/init.d/S99routerforge-server-manager start

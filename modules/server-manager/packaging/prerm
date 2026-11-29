@@ -1,0 +1,7 @@
+#!/bin/sh
+# Stop via the normal lifecycle helper before OPKG replacement or removal.
+# Stop via the normal service helper, without removing catalogue or socket paths.
+if [ -x /opt/etc/init.d/S99routerforge-server-manager ]; then
+    /opt/etc/init.d/S99routerforge-server-manager stop || exit 1
+fi
+exit 0

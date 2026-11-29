@@ -120,6 +120,9 @@ func buildCoreTransactionPreview(id string, req appTransactionPreviewRequest, do
 		return out, err
 	}
 	for _, p := range plan.Packages {
+		if p.Name == "routerforge-server-manager" {
+			return out, errors.New("Server Module requires individual package action until hardware acceptance")
+		}
 		count := 0
 		for _, item := range items {
 			if routerForgePackageForItem(item) != p.Name {
@@ -163,10 +166,14 @@ type coreTransactionEligiblePackage struct {
 // for a user selection. The browser never guesses package IDs or release SHA.
 func coreTransactionEligibleSelection(doc routerForgeReleaseIndex, status routerForgeReleaseStatus, items []catalogItem) (string, []coreTransactionEligiblePackage) {
 	rows := make([]coreTransactionEligiblePackage, 0)
-	if len(doc.Components) != 11 {
+	if len(doc.Components) != 11 && len(doc.Components) != 12 {
 		return "", rows
 	}
 	for _, component := range doc.Components {
+		// The new optional module is not admitted to hardware-approved bulk execution yet.
+		if component.Package == "routerforge-server-manager" {
+			continue
+		}
 		req := appTransactionPreviewRequest{ExpectedCommit: doc.Commit, Packages: []string{component.Package}}
 		if _, err := buildCoreTransactionPreview("selection", req, doc, status, items); err != nil {
 			continue
@@ -263,7 +270,7 @@ func decodeTransactionStart(w http.ResponseWriter, r *http.Request) (appTransact
 	if _, err = d.Token(); err != io.EOF {
 		return out, errors.New("trailing request data")
 	}
-	if len(seen) != 5 || !exactLowerHex(out.ID, 32) || !exactLowerHex(out.ExpectedCommit, 40) || !exactLowerHex(out.PlanSHA256, 64) || out.Confirm != "EXECUTE:"+out.PlanSHA256 || len(out.Packages) < 1 || len(out.Packages) > 11 {
+	if len(seen) != 5 || !exactLowerHex(out.ID, 32) || !exactLowerHex(out.ExpectedCommit, 40) || !exactLowerHex(out.PlanSHA256, 64) || out.Confirm != "EXECUTE:"+out.PlanSHA256 || len(out.Packages) < 1 || len(out.Packages) > 12 {
 		return out, errors.New("invalid confirmed plan identity")
 	}
 	packages := map[string]bool{}

@@ -201,6 +201,7 @@ def main():
             "crowdsec-manager",
             "dns-router",
             "profiling",
+            "server-manager",
         ]
     elif channel == "beta":
         required = [

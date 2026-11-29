@@ -18,7 +18,7 @@ EXECUTABLE_PACKAGES = {
     'routerforge-monitoring', 'routerforge-network-tools',
     'routerforge-nfqws-manager', 'routerforge-antiscan-manager',
     'routerforge-port-access-manager', 'routerforge-crowdsec-manager',
-    'routerforge-dns-router',
+    'routerforge-dns-router', 'routerforge-server-manager',
 }
 
 

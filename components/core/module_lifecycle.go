@@ -23,6 +23,12 @@ type moduleLifecycleSpec struct {
 }
 
 var moduleLifecycleSpecs = map[string]moduleLifecycleSpec{
+	"server-manager": {
+		ID:            "server-manager",
+		Services:      []string{"/opt/etc/init.d/S99routerforge-server-manager"},
+		ProcessNames:  []string{"routerforge-server-manager"},
+		EnableMarkers: []string{"/opt/etc/routerforge/server-manager.enabled"},
+	},
 	"admin": {
 		ID: "admin",
 		Services: []string{

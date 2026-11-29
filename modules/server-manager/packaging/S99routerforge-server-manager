@@ -1,0 +1,16 @@
+#!/bin/sh
+# RF cooperative OPKG: close inherited lease before service work.
+# No implicit start; local IPC only.
+if [ "${RF_APP_TRANSACTION_LEASE_FD:-}" = 3 ]; then
+    exec 3>&-
+    unset RF_APP_TRANSACTION_LEASE_FD RF_APP_TRANSACTION_PROFILING_INTENT
+fi
+ENABLED=no
+PROCS=routerforge-server-manager
+ARGS=""
+PREARGS=""
+DESC="RouterForge Server Module"
+PATH=/opt/sbin:/opt/bin:/sbin:/bin:/usr/sbin:/usr/bin
+[ -f /opt/etc/routerforge/module-abi-v1 ] && [ -f /opt/etc/routerforge/server-manager.enabled ] && ENABLED=yes
+[ -f /opt/etc/routerforge/modules-disabled/server-manager ] && ENABLED=no
+. /opt/etc/init.d/rc.func

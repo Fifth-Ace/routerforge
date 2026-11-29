@@ -2,7 +2,7 @@
   "schema_version": 1,
   "registry_id": "routerforge-community",
   "brand": "RouterForge",
-  "revision": "4b30e63edac5a6f8a56cf367c05eae980df9e0500dcd8dee3dcb49e011ef77dd",
+  "revision": "2b2e92a0f5be041e3b6bddce13e7a7e9c802ab64ee25bea9c1dab1e0a60314c2",
   "entries": [
     {
       "id": "adguardhome-keenetic",
@@ -1712,6 +1712,105 @@
       "trust": {
         "status": "unverified",
         "note": "Manifest прошёл schema validation, но проект ещё не прошёл verification RouterForge."
+      }
+    },
+    {
+      "id": "server-manager",
+      "kind": "module",
+      "name": "RouterForge Server Module",
+      "category": "Monitoring",
+      "description": "Опциональный каталог инфраструктуры RouterForge. Только чтение; сетевой мониторинг и удалённые действия недоступны.",
+      "publisher": {
+        "id": "routerforge",
+        "name": "RouterForge",
+        "url": "https://github.com/Fifth-Ace/routerforge"
+      },
+      "project_url": "https://github.com/Fifth-Ace/routerforge",
+      "source": "routerforge-official",
+      "managed": true,
+      "package_authoritative": true,
+      "detection": {
+        "packages": [
+          "routerforge-server-manager"
+        ],
+        "services": [
+          "/opt/etc/init.d/S99routerforge-server-manager"
+        ]
+      },
+      "compatibility": {
+        "status": "requirements",
+        "hints": [
+          "RouterForge Core",
+          "Entware",
+          "Dev ARM64"
+        ]
+      },
+      "install": {
+        "method": "routerforge-release",
+        "repository": "routerforge-dev",
+        "repository_url": "https://github.com/Fifth-Ace/routerforge/releases/download/routerforge-dev",
+        "checksum_url": "https://github.com/Fifth-Ace/routerforge/releases/download/routerforge-dev/routerforge-dev-SHA256SUMS",
+        "asset_template": "{package}_{version}_aarch64-3.10.ipk",
+        "packages": [
+          "routerforge-server-manager"
+        ],
+        "notes": [
+          "Опциональный модуль. Запуск требует явной активации."
+        ],
+        "preview_only": false
+      },
+      "update": {
+        "method": "routerforge-release",
+        "repository": "routerforge-dev",
+        "repository_url": "https://github.com/Fifth-Ace/routerforge/releases/download/routerforge-dev",
+        "checksum_url": "https://github.com/Fifth-Ace/routerforge/releases/download/routerforge-dev/routerforge-dev-SHA256SUMS",
+        "asset_template": "{package}_{version}_aarch64-3.10.ipk",
+        "packages": [
+          "routerforge-server-manager"
+        ],
+        "notes": [
+          "Опциональный модуль. Запуск требует явной активации."
+        ],
+        "preview_only": false
+      },
+      "remove": {
+        "method": "structured",
+        "packages": [
+          "routerforge-server-manager"
+        ],
+        "notes": [
+          "Удаляется только Server Module; общий каталог сохраняется."
+        ],
+        "preview_only": false,
+        "steps": [
+          {
+            "type": "opkg-remove",
+            "packages": [
+              "routerforge-server-manager"
+            ]
+          }
+        ]
+      },
+      "capabilities": [
+        "device-catalog-read-only"
+      ],
+      "process_names": [
+        "routerforge-server-manager"
+      ],
+      "presentation": {
+        "dashboard": {
+          "enabled": false,
+          "priority": 99
+        }
+      },
+      "manifest_id": "server-manager",
+      "manifest_sha256": "0804d76c0cffd23538107cf646d0d76de77349f16022ad060a215ad3b9437694",
+      "manifest_source": "marketplace/submissions/server-manager.json",
+      "registry_source": "routerforge-community",
+      "trust": {
+        "status": "official",
+        "reviewed_by": "routerforge",
+        "note": "Official optional Dev module."
       }
     },
     {

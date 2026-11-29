@@ -230,7 +230,7 @@ jobs:
                   CROSS=true
                   ;;
 
-                components/core/frontend/*)
+                components/core/frontend/*|modules/server-manager/*|scripts/verify-server-manager-browser.py)
                   CORE_FRONTEND=true
                   ;;
 
@@ -419,6 +419,34 @@ jobs:
           test -d components/core/frontend/build/_app
           test -f components/core/frontend/build/favicon.ico
           test -f components/core/frontend/build/routerforge-mark.png
+
+      - name: W4 Server Module browser acceptance
+        if: steps.scope.outputs.core_frontend == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/rf-server-browser-venv"
+          PY="$RUNNER_TEMP/rf-server-browser-venv/bin/python"
+          "$PY" -m pip install --disable-pip-version-check --no-input 'playwright==1.56.0'
+          OUT="$RUNNER_TEMP/rf-server-browser"
+          mkdir -p "$OUT"
+          CHROME="$(command -v google-chrome || command -v chromium || true)"
+          if [ -n "$CHROME" ]; then
+            "$PY" -B -u scripts/verify-server-manager-browser.py components/core/frontend/build "$OUT" "$CHROME" | tee "$OUT/acceptance.log"
+          else
+            export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/rf-server-browsers"
+            "$PY" -m playwright install --with-deps chromium
+            "$PY" -B -u scripts/verify-server-manager-browser.py components/core/frontend/build "$OUT" | tee "$OUT/acceptance.log"
+          fi
+          grep -Fq 'W42B_BROWSER_FIXTURE: PASS / RU EN' "$OUT/acceptance.log"
+          test -s "$OUT/ru.png" && test -s "$OUT/en.png"
+      - name: Preserve Server Module browser diagnostics
+        if: failure() && steps.scope.outputs.core_frontend == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-manager-browser-${{ github.run_id }}
+          path: ${{ runner.temp }}/rf-server-browser/
+          if-no-files-found: ignore
 
       - name: Build DNS, Admin and Monitoring frontends in parallel
         if: steps.scope.outputs.dns_frontend == 'true'
@@ -728,6 +756,16 @@ jobs:
             ROUTERFORGE_CHANNEL=dev ROUTERFORGE_UPX=0 ROUTERFORGE_TARGET="$target" sh scripts/build-module-opkg.sh profiling 0.0.0-c7ci
             python3 scripts/verify-app-transaction-packaging.py --ipk-target "$target"
           done
+
+      - name: W4 Server Module IPK matrix (no publish)
+        if: steps.scope.outputs.go == 'true' || steps.scope.outputs.shell == 'true' || steps.scope.outputs.full_release == 'true'
+        run: |
+          set -eu
+          for target in aarch64-3.10 mips-3.4 mipsel-3.4; do
+            ROUTERFORGE_CHANNEL=dev ROUTERFORGE_UPX=0 ROUTERFORGE_TARGET="$target" sh scripts/build-module-opkg.sh server-manager 0.0.0-w4ci
+            python3 scripts/verify-server-manager-ipk.py "dist/routerforge-server-manager_0.0.0-w4ci_${target}.ipk" "$target" 0.0.0-w4ci
+          done
+          python3 scripts/verify-server-manager-ipk.py --contract
 
       - name: R7 DNS Router experimental IPK matrix (no publish)
         if: steps.scope.outputs.go == 'true'
@@ -1388,6 +1426,12 @@ jobs:
             dist/routerforge-stable-candidate-index*.json
           retention-days: 14
 
+      - name: W4 Dev release build (no publish)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev' && contains(github.event.head_commit.message, '[rf-ci-only]') && steps.scope.outputs.release == 'true' && steps.scope.outputs.go == 'true'
+        env:
+          ROUTERFORGE_UPX: '0'
+        run: sh scripts/publish-dev.sh --validate-only
+
   beta_build:
     name: Beta package build (${{ matrix.target }})
     needs: [preflight, test]
@@ -1541,7 +1585,7 @@ jobs:
     name: Execution acceptance (isolated Entware OPKG)
     if: github.event_name == 'push' && github.ref == 'refs/heads/dev' && contains(github.event.head_commit.message, '[rf-ci-only]')
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: read
     steps:

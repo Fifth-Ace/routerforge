@@ -613,6 +613,15 @@ func applyRouterForgeReleaseIndex(snapshot *catalogSnapshot) {
 		}
 	}
 
+	// Server Module is Dev-only; do not show an uninstalled package absent from the selected release.
+	filtered := snapshot.Modules[:0]
+	for _, item := range snapshot.Modules {
+		if item.ID == "server-manager" && !item.Installed && (status.Channel != "dev" || item.Release.Version == "") {
+			continue
+		}
+		filtered = append(filtered, item)
+	}
+	snapshot.Modules = filtered
 	for i := range snapshot.Modules {
 		snapshot.Modules[i].Actions = deriveCatalogActions(snapshot.Modules[i])
 		if !status.Supported && routerForgePackageForItem(snapshot.Modules[i]) != "" {

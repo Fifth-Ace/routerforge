@@ -15,7 +15,15 @@
   let previewID = '';
   let confirmEnable = false;
   let mounted = false;
-  $: if (trigger === 'interval' && action === 'notify') action = 'inspect';
+  const serviceIDs = ['S51nfqws2','S99adguardhome','S99AdGuardHome'];
+  $: if (trigger === 'service-down') {
+    if (!serviceIDs.includes(source)) source = serviceIDs[0];
+    if (action !== 'restart') action = 'restart';
+    if (minutes < 30) minutes = 30;
+  } else {
+    if (serviceIDs.includes(source)) source = 'dns';
+    if (action === 'restart' || (trigger === 'interval' && action === 'notify')) action = 'inspect';
+  }
   $: rules = view?.state?.rules || [];
   $: journal = view?.state?.journal || [];
   $: labels = {cpu:'CPU',ram:'RAM',storage:tr('Накопители','Storage'),thermal:tr('Температура','Temperature'),dns:'DNS Manager','dns-router':'DNS Router'};
@@ -35,29 +43,31 @@
   {#if !view}<p>{busy?tr('Загрузка…','Loading…'):tr('Нет данных','No data')}</p>
   {:else if !view.available}<p role="alert">{tr('Автоматизация недоступна: состояние или накопитель требуют проверки.','Automation unavailable: check state or storage.')}</p>
   {:else}
+    {#if view.restart_in_flight}<p>{tr('Восстановление зарезервировано. Дождитесь результата.','Recovery reserved. Wait for its outcome.')}</p>{/if}
     <p>{tr('Новые правила выключены. Перед включением выполните dry-run. При критическом условии учитываются только свежие наблюдения; повтор — не чаще заданного интервала.','New rules are disabled. Preview before enabling. Critical conditions require fresh observations; repeat at most once per interval.')}</p>
     <div class="automation-form">
-      <label>{tr('Триггер','Trigger')}<select bind:value={trigger}><option value="interval">{tr('По интервалу','Interval')}</option><option value="critical">{tr('Критический инцидент','Critical incident')}</option></select></label>
-      <label>{tr('Источник','Source')}<select bind:value={source}>{#each Object.entries(labels) as [id,label]}<option value={id}>{label}</option>{/each}</select></label>
-      <label>{tr('Действие','Action')}<select bind:value={action}><option value="inspect">{tr('Проверка состояния','Inspect state')}</option>{#if trigger==='critical'}<option value="notify">{tr('Уведомление F03','F03 notification')}</option>{/if}</select></label>
-      <label>{tr('Интервал / мин.','Interval / min')}<input type="number" min="5" max="1440" step="1" bind:value={minutes}/></label>
-      <button onclick={save} disabled={busy||(!editID&&rules.length>=view.max_rules)||!Number.isInteger(minutes)||minutes<5||minutes>1440}>{editID?tr('Сохранить','Save'):tr('Создать выключенным','Create disabled')}</button>
+      <label>{tr('Триггер','Trigger')}<select bind:value={trigger}><option value="interval">{tr('По интервалу','Interval')}</option><option value="critical">{tr('Критический инцидент','Critical incident')}</option>{#if view.restart_available}<option value="service-down">{tr('Остановка службы','Service stopped')}</option>{/if}</select></label>
+      <label>{tr('Источник','Source')}<select bind:value={source}>{#if trigger==='service-down'}{#each serviceIDs as id}<option value={id}>{id}</option>{/each}{:else}{#each Object.entries(labels) as [id,label]}<option value={id}>{label}</option>{/each}{/if}</select></label>
+      <label>{tr('Действие','Action')}<select bind:value={action}>{#if trigger==='service-down'}<option value="restart">{tr('Однократный restart','One-shot restart')}</option>{:else}<option value="inspect">{tr('Проверка состояния','Inspect state')}</option>{#if trigger==='critical'}<option value="notify">{tr('Уведомление F03','F03 notification')}</option>{/if}{/if}</select></label>
+      <label>{tr('Интервал / мин.','Interval / min')}<input type="number" min={trigger==='service-down'?30:5} max="1440" step="1" bind:value={minutes}/></label>
+      <button onclick={save} disabled={busy||(!editID&&rules.length>=view.max_rules)||!Number.isInteger(minutes)||minutes<(trigger==='service-down'?30:5)||minutes>1440||view.restart_in_flight}>{editID?tr('Сохранить','Save'):tr('Создать выключенным','Create disabled')}</button>
       {#if editID}<button onclick={()=>editID=''}>{tr('Отмена','Cancel')}</button>{/if}
     </div>
     {#each rules as rule (rule.id)}
-      <article class="automation-rule"><div><strong>{labels[rule.source]||rule.source} · {rule.trigger==='critical'?tr('Критический','Critical'):tr('Интервал','Interval')} · {rule.action==='notify'?tr('Уведомление','Notify'):tr('Проверка','Inspect')}</strong><small>{rule.minutes} min · {rule.enabled?tr('Включено','Enabled'):tr('Выключено','Disabled')} · {tr('Последний запуск','Last run')}: {format(rule.last_run)}{#if rule.enabled} · {tr('Следующая проверка не ранее','Next check no earlier than')}: {format(rule.next_due)}{/if}</small></div><div class="automation-actions"><button onclick={()=>dryRun(rule)} disabled={busy}>Dry-run</button>{#if rule.enabled}<button onclick={()=>change('disable',rule.id)} disabled={busy}>{tr('Выключить','Disable')}</button>{:else}<button onclick={()=>edit(rule)} disabled={busy}>{tr('Изменить','Edit')}</button><button onclick={()=>change('delete',rule.id)} disabled={busy}>{tr('Удалить','Delete')}</button>{/if}</div></article>
+      <article class="automation-rule"><div><strong>{labels[rule.source]||rule.source} · {rule.trigger==='service-down'?tr('Остановка службы','Service stopped'):rule.trigger==='critical'?tr('Критический','Critical'):tr('Интервал','Interval')} · {rule.action==='restart'?tr('Однократный restart','One-shot restart'):rule.action==='notify'?tr('Уведомление','Notify'):tr('Проверка','Inspect')}</strong><small>{rule.minutes} min · {rule.enabled?tr('Включено','Enabled'):tr('Выключено','Disabled')} · {tr('Последний запуск','Last run')}: {format(rule.last_run)}{#if rule.enabled} · {tr('Следующая проверка не ранее','Next check no earlier than')}: {format(rule.next_due)}{/if}</small></div><div class="automation-actions"><button onclick={()=>dryRun(rule)} disabled={busy}>Dry-run</button>{#if rule.enabled}<button onclick={()=>change('disable',rule.id)} disabled={busy||view.restart_in_flight}>{tr('Выключить','Disable')}</button>{:else}<button onclick={()=>edit(rule)} disabled={busy||view.restart_in_flight}>{tr('Изменить','Edit')}</button><button onclick={()=>change('delete',rule.id)} disabled={busy||view.restart_in_flight}>{tr('Удалить','Delete')}</button>{/if}</div></article>
       {#if previewID===rule.id&&preview}
         <div class="automation-preview"><strong>Dry-run · {preview.would_run?tr('Условие выполнено','Condition met'):tr('Условие не выполнено','Condition not met')}</strong><small>{tr('Свежие критические инциденты','Fresh critical incidents')}: {preview.fresh_critical} · {tr('Ничего не выполнено','Nothing executed')}</small>
           {#if rule.action==='notify'}<small>{tr('Уведомления используют включённые каналы и правила F03; доставка не гарантируется.','Notifications use enabled F03 channels and routing; delivery is not guaranteed.')}</small>{/if}
-          {#if !rule.enabled}<label><input type="checkbox" bind:checked={confirmEnable}/> {tr('Разрешаю автоматическое действие по этому правилу','I authorize this rule to run automatically')}</label><button disabled={busy||!confirmEnable} onclick={()=>change('enable',rule.id,{preview:preview.preview})}>{tr('Включить правило','Enable rule')}</button>{/if}
+          {#if rule.action==='restart'}<small>{tr('Состояние службы','Service state')}: {preview.service_state==='running'?tr('Работает','Running'):preview.service_state==='stopped'?tr('Остановлена','Stopped'):tr('Не подтверждено','Unconfirmed')} · {tr('Активация только при подтверждённой работающей службе. После попытки правило выключится.','Activation requires a confirmed running service. The rule disables after one attempt.')}</small>{/if}
+          {#if !rule.enabled&&(rule.action!=='restart'||preview.can_enable===true)}<label><input type="checkbox" bind:checked={confirmEnable}/> {tr('Разрешаю автоматическое действие по этому правилу','I authorize this rule to run automatically')}</label><button disabled={busy||!confirmEnable||view.restart_in_flight} onclick={()=>change('enable',rule.id,{preview:preview.preview})}>{tr('Включить правило','Enable rule')}</button>{/if}
         </div>
       {/if}
     {/each}
     {#if !rules.length}<p>{tr('Нет правил. Автоматических действий нет.','No rules. No automatic actions.')}</p>{/if}
     <h4>{tr('Журнал выполнения','Execution journal')}</h4>
-    {#each journal as item}<div class="automation-log"><time>{format(item.at)}</time><span>{labels[item.source]||item.source}</span><span>{item.status==='notification-requested'?tr('Запрошено уведомление','Notification requested'):tr('Проверено','Inspected')} · {item.fresh_critical}</span></div>{/each}
+    {#each journal as item}<div class="automation-log"><time>{format(item.at)}</time><span>{labels[item.source]||item.source}</span><span>{item.action==='restart'?({ 'restart-reserved':tr('Попытка зарезервирована / исход неизвестен','Attempt reserved / outcome unknown'),'restart-verified':tr('Процесс запущен','Process running'),'restart-rejected':tr('Действие отклонено','Action rejected'),'restart-unverified':tr('Результат не подтверждён','Outcome unverified')})[item.status]:item.status==='notification-requested'?tr('Запрошено уведомление','Notification requested'):tr('Проверено','Inspected')} {#if item.action!=='restart'}· {item.fresh_critical}{/if}</span></div>{/each}
     {#if !journal.length}<small>{tr('Нет выполнений','No executions')}</small>{/if}
-    <small>{tr('Автоматический restart недоступен в этой версии. Watchdog и штатные операции служб не изменены.','Automatic restart is not available in this version. Watchdogs and existing service operations are unchanged.')}</small>
+    <small>{view.restart_available?tr('Restart: только точные поддерживаемые службы, от 30 минут до проверки, две свежие остановки, одна попытка. После перезапуска Core требуется новое разрешение. Активный Watchdog блокирует действие.','Restart: exact supported services only, checks after at least 30 minutes, two fresh stopped observations, one attempt. Core restart requires new authorization. An enabled watchdog blocks recovery.'):tr('Автоматический restart доступен только в DEV ARM64.','Automatic restart is available only on DEV ARM64.')}</small>
   {/if}
 </section>
 <style>

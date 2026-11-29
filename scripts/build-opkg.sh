@@ -75,6 +75,7 @@ incident_history.go
 legacy_alert_rules.go
 managed_alerts.go
 automation.go
+automation_recovery.go
 foundation.go
 foundation_binding_native.go
 foundation_bindings.go

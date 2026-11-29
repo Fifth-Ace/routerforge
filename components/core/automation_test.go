@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	platformevents "github.com/Fifth-Ace/routerforge/internal/platform/events"
+	so "github.com/Fifth-Ace/routerforge/internal/platform/serviceobserve"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -179,5 +180,131 @@ func TestAutomationDNSModuleHealthExcluded(t *testing.T) {
 	delete(rows[0].Context, "source")
 	if len(automationMatches(rows, "dns")) != 0 {
 		t.Fatal("DNS module health must not bypass module source mute")
+	}
+}
+
+func recoveryTestRuntime() (*automationRuntime, *so.RecoveryObservation, *int) {
+	a := autoTestRuntime()
+	o := &so.RecoveryObservation{ID: "S51nfqws2", State: "running", Pin: strings.Repeat("a", 64)}
+	calls := new(int)
+	a.recovery = &automationRecovery{probe: func(string) so.RecoveryObservation { return *o }, run: func(string, string) string { *calls++; return "restart-verified" }, evidence: map[string]recoveryEvidence{}}
+	return a, o, calls
+}
+func recoveryCreate(t *testing.T, a *automationRuntime, now time.Time) string {
+	t.Helper()
+	if a.change(automationInput{Operation: "create", Revision: a.state.Revision, Source: "S51nfqws2", Trigger: "service-down", Action: "restart", Minutes: 30}, now) != 200 {
+		t.Fatal("create restart")
+	}
+	return a.state.Rules[0].ID
+}
+func recoveryStepTest(a *automationRuntime, now time.Time) {
+	a.recovery.busy = true
+	a.recoveryStep(now, a.state.Rules[0], a.state.Revision)
+}
+func TestAutomationRecoveryAuthorizationOneShot(t *testing.T) {
+	a, o, calls := recoveryTestRuntime()
+	now := time.Now().UTC()
+	id := recoveryCreate(t, a, now)
+	if a.change(automationInput{Operation: "enable", ID: id, Revision: a.state.Revision}, now) != 409 {
+		t.Fatal("enabled without dry-run")
+	}
+	o.State = "stopped"
+	p, n := a.preview(automationInput{ID: id, Revision: a.state.Revision}, now)
+	if n != 200 || p["can_enable"] != false || p["preview"] != "" {
+		t.Fatal("stopped service arm")
+	}
+	o.State = "running"
+	p, n = a.preview(automationInput{ID: id, Revision: a.state.Revision}, now)
+	if n != 200 || p["can_enable"] != true || p["executed"] != false {
+		t.Fatal("running preview")
+	}
+	o.Pin = strings.Repeat("b", 64)
+	if a.change(automationInput{Operation: "enable", ID: id, Revision: a.state.Revision, Preview: p["preview"].(string)}, now) != 409 {
+		t.Fatal("changed pin accepted")
+	}
+	autoEnable(t, a, id, now)
+	o.State = "stopped"
+	due := now.Add(30 * time.Minute)
+	recoveryStepTest(a, due.Add(-time.Second))
+	if *calls != 0 || len(a.recovery.evidence) != 0 {
+		t.Fatal("early attempt")
+	}
+	recoveryStepTest(a, due)
+	if *calls != 0 {
+		t.Fatal("one observation triggered")
+	}
+	o.State = "unknown"
+	recoveryStepTest(a, due.Add(30*time.Second))
+	o.State = "stopped"
+	recoveryStepTest(a, due.Add(time.Minute))
+	if *calls != 0 {
+		t.Fatal("unknown counted")
+	}
+	a.recovery.run = func(id, pin string) string {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		*calls++
+		if a.state.Rules[0].Enabled || a.state.Journal[0].Status != "restart-reserved" || a.recovery.reserved == "" || pin != o.Pin {
+			t.Fatal("not reserved before action")
+		}
+		return "restart-verified"
+	}
+	recoveryStepTest(a, due.Add(90*time.Second))
+	if *calls != 1 || a.state.Rules[0].Enabled || a.state.Journal[0].Status != "restart-verified" {
+		t.Fatal("one-shot result")
+	}
+	recoveryStepTest(a, due.Add(time.Hour))
+	if *calls != 1 {
+		t.Fatal("automatic repeat")
+	}
+}
+func TestAutomationRecoveryDiskFailureAndDisarm(t *testing.T) {
+	a, o, calls := recoveryTestRuntime()
+	now := time.Now().UTC()
+	id := recoveryCreate(t, a, now)
+	autoEnable(t, a, id, now)
+	o.State = "stopped"
+	due := now.Add(30 * time.Minute)
+	recoveryStepTest(a, due)
+	state := automationClone(a.state)
+	a.save = func(automationState) error { return errors.New("disk") }
+	recoveryStepTest(a, due.Add(30*time.Second))
+	if *calls != 0 || a.available {
+		t.Fatal("ran without durable reservation")
+	}
+	resumed := newAutomation(state, true, func(automationState) error { return nil }, a.snapshot, nil)
+	resumed.configureRecovery("1~dev.r1.test")
+	if resumed.state.Rules[0].Enabled || resumed.state.Rules[0].Pin != "" || resumed.state.Revision != state.Revision+1 {
+		t.Fatal("restart authorization survived Core restart")
+	}
+}
+func TestAutomationRecoveryAmbiguousAndRevision(t *testing.T) {
+	a, o, calls := recoveryTestRuntime()
+	now := time.Now().UTC()
+	id := recoveryCreate(t, a, now)
+	autoEnable(t, a, id, now)
+	o.State = "stopped"
+	due := now.Add(30 * time.Minute)
+	recoveryStepTest(a, due)
+	a.recoveryStep(due.Add(30*time.Second), a.state.Rules[0], a.state.Revision-1)
+	if *calls != 0 {
+		t.Fatal("stale revision executed")
+	}
+	a.recovery.run = func(string, string) string { *calls++; return "restart-unverified" }
+	recoveryStepTest(a, due.Add(time.Minute))
+	if *calls != 1 || a.state.Rules[0].Enabled || a.state.Journal[0].Status != "restart-unverified" {
+		t.Fatal("uncertain action was not disarmed")
+	}
+}
+func TestAutomationRecoveryTargetLimits(t *testing.T) {
+	a, _, _ := recoveryTestRuntime()
+	now := time.Now()
+	for _, s := range []string{"S90routerforge", "S99awg-manager", "S51nfqws2/../x", "S99dropbear", "dns-router"} {
+		if a.change(automationInput{Operation: "create", Revision: 1, Trigger: "service-down", Source: s, Action: "restart", Minutes: 30}, now) != 400 {
+			t.Fatalf("allowed %s", s)
+		}
+	}
+	if a.change(automationInput{Operation: "create", Revision: 1, Trigger: "service-down", Source: "S51nfqws2", Action: "restart", Minutes: 5}, now) != 400 {
+		t.Fatal("short interval")
 	}
 }

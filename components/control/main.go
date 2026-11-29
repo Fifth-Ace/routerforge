@@ -220,6 +220,7 @@ func main() {
 	}))
 	mux.HandleFunc("/v1/processes/", mutationOnly(handleProcessSignal))
 	mux.HandleFunc("/v1/services/", mutationOnly(handleServiceAction))
+	mux.HandleFunc("/v1/automation-recovery", handleAdminRecovery)
 	mux.HandleFunc("/v1/packages", getOnly(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"packages": readPackages()})
 	}))
@@ -581,6 +582,17 @@ func handleServiceAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Automation is a private, narrower admission path. Manual actions retain
+	// their existing semantics. The same package lease is already held here.
+	recoveryPin, automated := r.Context().Value(recoveryContextKey{}).(string)
+	if automated {
+		adminWatchdogs.mu.Lock()
+		defer adminWatchdogs.mu.Unlock()
+		if action != "restart" || before.Path != filepath.Join(serviceInitDir, id) || before.Running || !adminRecoveryPrecheck(id, recoveryPin) {
+			writeJSON(w, http.StatusConflict, map[string]any{"error": "automation recovery precheck denied"})
+			return
+		}
+	}
 	tx := transaction.New("", "admin-service", before.Path)
 	transaction.Record(&tx, "target-precheck", transaction.EvidencePassed, "service action target accepted", map[string]string{
 		"id":             before.ID,
@@ -645,6 +657,16 @@ func handleServiceAction(w http.ResponseWriter, r *http.Request) {
 	})
 
 	after, existsAfter := readServiceByID(id)
+	if automated {
+		if !adminRecoveryReadback(r.Context(), id, recoveryPin) || !existsAfter {
+			transaction.RecordFailure(&tx, "automation-readback", errors.New("exact executable identity not confirmed"), nil)
+			_ = transaction.Advance(&tx, transaction.Failed)
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "automation recovery not verified", "action": action, "id": id, "transaction": tx})
+			return
+		}
+		after.Running = true
+		after.RunningSource = "automation-executable-identity"
+	}
 	readback := map[string]string{
 		"id":           id,
 		"exists_after": strconv.FormatBool(existsAfter),

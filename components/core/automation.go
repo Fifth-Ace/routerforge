@@ -14,6 +14,7 @@ import (
 	"time"
 
 	platformevents "github.com/Fifth-Ace/routerforge/internal/platform/events"
+	so "github.com/Fifth-Ace/routerforge/internal/platform/serviceobserve"
 	"github.com/Fifth-Ace/routerforge/internal/safety"
 )
 
@@ -32,6 +33,7 @@ type automationRule struct {
 	Minutes int       `json:"minutes"`
 	LastRun time.Time `json:"last_run"`
 	NextDue time.Time `json:"next_due"`
+	Pin     string    `json:"service_pin,omitempty"`
 }
 type automationExecution struct {
 	ID            string    `json:"id"`
@@ -62,6 +64,7 @@ type automationPreview struct {
 	Revision int64
 	Token    string
 	Expires  time.Time
+	Pin      string
 }
 type automationRuntime struct {
 	mu        sync.Mutex
@@ -71,6 +74,7 @@ type automationRuntime struct {
 	save      func(automationState) error
 	snapshot  func(time.Time) []healthAlert
 	emit      func(platformevents.Event)
+	recovery  *automationRecovery
 }
 
 var coreAutomation *automationRuntime
@@ -86,6 +90,12 @@ func automationSource(s string) bool {
 	return false
 }
 func (r automationRule) valid() bool {
+	if r.Action == "restart" {
+		return incidentHistoryID.MatchString(r.ID) && so.RecoveryIntegration(r.Source) != "" && r.Trigger == "service-down" && r.Minutes >= 30 && r.Minutes <= 1440 && ((r.Enabled && so.RecoveryPinOK(r.Pin)) || (!r.Enabled && r.Pin == ""))
+	}
+	if r.Pin != "" {
+		return false
+	}
 	return incidentHistoryID.MatchString(r.ID) && automationSource(r.Source) && r.Minutes >= 5 && r.Minutes <= 1440 && (r.Trigger == "interval" || r.Trigger == "critical") && (r.Action == "inspect" || r.Action == "notify" && r.Trigger == "critical")
 }
 func automationValid(s automationState) bool {
@@ -103,6 +113,17 @@ func automationValid(s automationState) bool {
 		combos[k] = true
 	}
 	for _, j := range s.Journal {
+		if j.Action == "restart" {
+			if !incidentHistoryID.MatchString(j.ID) || j.At.IsZero() || so.RecoveryIntegration(j.Source) == "" || j.FreshCritical != 0 {
+				return false
+			}
+			switch j.Status {
+			case "restart-reserved", "restart-verified", "restart-rejected", "restart-unverified":
+				continue
+			default:
+				return false
+			}
+		}
 		if !incidentHistoryID.MatchString(j.ID) || j.At.IsZero() || !automationSource(j.Source) || (j.Action != "inspect" && j.Action != "notify") || (j.Status != "observed" && j.Status != "notification-requested") || j.FreshCritical < 0 || j.FreshCritical > 1024 {
 			return false
 		}
@@ -185,7 +206,7 @@ func newAutomation(s automationState, available bool, save func(automationState)
 func (a *automationRuntime) view() map[string]any {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return map[string]any{"available": a.available, "state": automationClone(a.state), "max_rules": automationLimit, "restart_available": false}
+	return map[string]any{"available": a.available, "state": automationClone(a.state), "max_rules": automationLimit, "restart_available": a.recoveryAvailable(), "restart_in_flight": a.recoveryAvailable() && a.recovery.reserved != ""}
 }
 func automationMatches(rows []healthAlert, source string) []string {
 	// Only fresh evidence with a validated incident ID; no raw messages/targets.
@@ -224,12 +245,30 @@ func (a *automationRuntime) preview(in automationInput, now time.Time) (map[stri
 		if r.ID != in.ID {
 			continue
 		}
+		if r.Action == "restart" {
+			if !a.recoveryAvailable() || a.recovery.reserved != "" {
+				return nil, 503
+			}
+			o := a.recovery.probe(r.Source)
+			token, e := platformevents.NewEventID()
+			if e != nil {
+				return nil, 500
+			}
+			canEnable := o.ID == r.Source && o.State == "running" && so.RecoveryPinOK(o.Pin) && !r.Enabled
+			if canEnable {
+				a.previews[r.ID] = automationPreview{ID: r.ID, Revision: in.Revision, Token: token, Expires: now.Add(5 * time.Minute), Pin: o.Pin}
+			} else {
+				delete(a.previews, r.ID)
+				token = ""
+			}
+			return map[string]any{"preview": token, "action": r.Action, "source": r.Source, "trigger": r.Trigger, "minutes": r.Minutes, "fresh_critical": 0, "would_run": false, "can_enable": canEnable, "service_state": o.State, "external_delivery_possible": false, "executed": false}, 200
+		}
 		token, e := platformevents.NewEventID()
 		if e != nil {
 			return nil, 500
 		}
 		ids := automationMatches(a.snapshot(now), r.Source)
-		a.previews[r.ID] = automationPreview{r.ID, in.Revision, token, now.Add(5 * time.Minute)}
+		a.previews[r.ID] = automationPreview{ID: r.ID, Revision: in.Revision, Token: token, Expires: now.Add(5 * time.Minute)}
 		return map[string]any{"preview": token, "action": r.Action, "source": r.Source, "trigger": r.Trigger, "minutes": r.Minutes, "fresh_critical": len(ids), "would_run": r.Trigger == "interval" || len(ids) > 0, "external_delivery_possible": r.Action == "notify" && len(ids) > 0, "executed": false}, 200
 	}
 	return nil, 404
@@ -242,6 +281,12 @@ func (a *automationRuntime) change(in automationInput, now time.Time) int {
 	}
 	if in.Revision != a.state.Revision {
 		return 409
+	}
+	if a.recoveryAvailable() && a.recovery.reserved != "" {
+		return 409
+	}
+	if (in.Operation == "create" || in.Operation == "edit") && in.Action == "restart" && so.RecoveryIntegration(in.Source) != "" && !a.recoveryAvailable() {
+		return 503
 	}
 	n := automationClone(a.state)
 	idx := -1
@@ -279,6 +324,17 @@ func (a *automationRuntime) change(in automationInput, now time.Time) int {
 		if r.Enabled || !ok || p.Revision != in.Revision || p.Token != in.Preview || !now.Before(p.Expires) {
 			return 409
 		}
+		if r.Action == "restart" {
+			if !a.recoveryAvailable() || !so.RecoveryPinOK(p.Pin) {
+				return 409
+			}
+			o := a.recovery.probe(r.Source)
+			if o.ID != r.Source || o.State != "running" || o.Pin != p.Pin {
+				return 409
+			}
+			r.Pin = p.Pin
+			delete(a.recovery.evidence, r.ID)
+		}
 		r.Enabled = true
 		r.NextDue = now.UTC().Add(time.Duration(r.Minutes) * time.Minute) // no immediate execution on enable
 	case "disable":
@@ -286,6 +342,7 @@ func (a *automationRuntime) change(in automationInput, now time.Time) int {
 			return 404
 		}
 		n.Rules[idx].Enabled = false
+		n.Rules[idx].Pin = ""
 		n.Rules[idx].NextDue = time.Time{}
 	case "delete":
 		if idx < 0 {
@@ -307,6 +364,9 @@ func (a *automationRuntime) change(in automationInput, now time.Time) int {
 	}
 	a.state = n
 	a.previews = map[string]automationPreview{}
+	if a.recoveryAvailable() {
+		delete(a.recovery.evidence, in.ID)
+	}
 	return 200
 }
 func (a *automationRuntime) tick(now time.Time) {
@@ -318,12 +378,13 @@ func (a *automationRuntime) tick(now time.Time) {
 	if !a.available {
 		return
 	}
+	a.scheduleRecoveryLocked(now)
 	n := automationClone(a.state)
 	var rows []healthAlert
 	read := false
 	for i := range n.Rules {
 		r := &n.Rules[i]
-		if !r.Enabled || r.NextDue.IsZero() || now.Before(r.NextDue) {
+		if r.Action == "restart" || !r.Enabled || r.NextDue.IsZero() || now.Before(r.NextDue) {
 			continue
 		}
 		if !read {
@@ -360,6 +421,7 @@ func (a *automationRuntime) tick(now time.Time) {
 func registerAutomation(mux *http.ServeMux, auth *authManager) {
 	s, e := loadAutomation(automationPath)
 	coreAutomation = newAutomation(s, e == nil, func(s automationState) error { return saveAutomation(automationPath, s) }, func(now time.Time) []healthAlert { rows, _ := snapshotUnifiedHealth(now); return rows }, emitPlatformEvent)
+	coreAutomation.configureRecovery(version)
 	registerAutomationHandlers(mux, coreAutomation, func(r *http.Request) bool {
 		if !auth.authRequired() {
 			return true

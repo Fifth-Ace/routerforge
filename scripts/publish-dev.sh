@@ -77,7 +77,10 @@ python3 scripts/build_routerforge_channel.py \
     --target "$TARGET"
 
 test -s "$CANDIDATE"
-cp "$CANDIDATE" "$FINAL"
+# W4.2D: older deployed workers admit only the original exact 11-set.
+# Build and verify all 12, but keep the published index/bootstrap/assets on 11
+# until the bridge Core and an offline-client recovery route are accepted.
+python3 scripts/project-dev-bridge.py "$CANDIDATE" "$FINAL" "$GITHUB_SHA" "$VERSION"
 
 python3 scripts/render_bootstrap.py \
     --channel dev \
@@ -153,12 +156,16 @@ if [ "${1:-}" = "--validate-only" ]; then
     [ "${GITHUB_EVENT_NAME:-}" = push ]
     [ "${GITHUB_REF:-}" = refs/heads/dev ]
     python3 scripts/verify-server-manager-ipk.py --contract
-    [ "$(wc -l < "$SUMS")" -eq 12 ]
+    [ "$(wc -l < "$SUMS")" -eq 11 ]
     (cd dist && sha256sum -c routerforge-dev-SHA256SUMS)
-    echo 'W4_DEV_RELEASE_BUILD: PASS / 12 IPK / NO PUBLISH'
+    echo 'W4_DEV_RELEASE_BUILD: PASS / 12 BUILT / 11 BRIDGE / NO PUBLISH'
     exit 0
 fi
 [ "$#" -eq 0 ]
+# Actual publication must pass the same transition checks on its own artifacts.
+[ "$(wc -l < "$SUMS")" -eq 11 ]
+(cd dist && sha256sum -c routerforge-dev-SHA256SUMS)
+sh scripts/verify-dev-transition.sh
 
 upload_release_asset() {
     path="$1"

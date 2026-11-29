@@ -223,6 +223,15 @@ jobs:
                   RELEASE=true
                   ;;
 
+                scripts/project-dev-bridge.py|scripts/verify-dev-transition.sh|components/core/dev_transition_linux_test.go)
+                  CORE_FRONTEND=true
+                  GO=true
+                  CROSS=true
+                  SHELL=true
+                  REGISTRY=true
+                  RELEASE=true
+                  ;;
+
                 scripts/build-opkg.sh)
                   CORE_FRONTEND=true
                   DNS_FRONTEND=true
@@ -1433,6 +1442,10 @@ jobs:
         env:
           ROUTERFORGE_UPX: '0'
         run: sh scripts/publish-dev.sh --validate-only
+
+      - name: W4 Dev transition gate (no publish)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev' && contains(github.event.head_commit.message, '[rf-ci-only]') && steps.scope.outputs.release == 'true' && steps.scope.outputs.go == 'true'
+        run: sh scripts/verify-dev-transition.sh
 
   beta_build:
     name: Beta package build (${{ matrix.target }})

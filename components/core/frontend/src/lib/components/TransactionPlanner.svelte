@@ -3,7 +3,7 @@
   import { fade } from 'svelte/transition';
   import { catalog } from '$lib/stores/catalog.js';
   import { appUpdates, openUpdateProgress, closeUpdateProgress, refreshUpdateProgress } from '$lib/stores/app-updates.js';
-  import { progressRows, downloadStats, transactionProgress } from '$lib/transaction-preview.js';
+  import { progressRows, downloadStats, transactionProgress, opkgLockWaiting } from '$lib/transaction-preview.js';
   import { updateIndicatorState } from '$lib/app-center-ux.js';
   export let locale='ru';
   const words={
@@ -19,6 +19,8 @@
   $: downloading=phase==='preparing';
   $: installing=['applying','verifying','prepared'].includes(phase);
   $: currentPackage=rows.find(row=>['applying','verifying'].includes(row.state));
+  $: lockWaiting=$appUpdates.launching?'':opkgLockWaiting(slot,$appUpdates.snapshot?.log);
+  $: lockWaitLabel=locale==='ru'?'Ожидание освобождения OPKG':'Waiting for OPKG lock';
   $: phase=$appUpdates.launching?'loading':slot?.state || 'idle';
   let dismissed='';
   $: indicator=updateIndicatorState({running:$appUpdates.running,launching:$appUpdates.launching,slot,error:$appUpdates.error,now,dismissed});
@@ -84,7 +86,7 @@
         <div class="rf-progress-group">
           <div class="rf-progress-label"><strong>{w.install}</strong><strong>{progress.verified}/{progress.total} · {percent}%</strong></div>
           <div class="rf-track" role="progressbar" aria-label={w.install} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}><i style={`width:${percent}%`}></i>{#if installing && percent<100}<b style={`left:${percent}%;width:${Math.min(100-percent,100/progress.total)}%`}></b>{/if}</div>
-          <div class="rf-progress-caption"><span>{#if currentPackage}<span class="rf-spinner"></span> {title(currentPackage.name)} · {w[currentPackage.state]}{:else if downloading || $appUpdates.launching}{locale==='ru'?'Ожидает установки':'Waiting to install'}{:else}{w[phase] || phase}{/if}</span></div>
+          <div class="rf-progress-caption"><span>{#if currentPackage}<span class="rf-spinner"></span> {title(currentPackage.name)} · {lockWaiting===currentPackage.name?lockWaitLabel:w[currentPackage.state]}{:else if downloading || $appUpdates.launching}{locale==='ru'?'Ожидает установки':'Waiting to install'}{:else}{w[phase] || phase}{/if}</span></div>
         </div>
       {/if}
       <div class="rf-package-list">
@@ -94,7 +96,7 @@
             <div class="rf-package-copy"><div><strong>{title(row.name)}</strong> <small>{shortVersion(row.version)}</small></div>
               {#if row.state==='downloading' && rowPercent(row)<100}<div class="rf-track sub" role="progressbar" aria-label={title(row.name)} aria-valuemin={0} aria-valuemax={100} aria-valuenow={rowPercent(row)}><i class="flow" style={`width:${rowPercent(row)}%`}></i></div>{/if}
             </div>
-            <span class="rf-package-state" class:done={['completed','downloaded'].includes(row.state)} class:error={row.state==='failed'}>{#if row.state==='downloading'}{rowPercent(row)}% <small>{row.source || ''}</small>{:else}{row.state==='completed'?w.installed:w[row.state] || row.state}{/if}</span>
+            <span class="rf-package-state" class:done={['completed','downloaded'].includes(row.state)} class:error={row.state==='failed'}>{#if row.state==='downloading'}{rowPercent(row)}% <small>{row.source || ''}</small>{:else}{lockWaiting===row.name?lockWaitLabel:row.state==='completed'?w.installed:w[row.state] || row.state}{/if}</span>
           </div>
         {/each}
       </div>

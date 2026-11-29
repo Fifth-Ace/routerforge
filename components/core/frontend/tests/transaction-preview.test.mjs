@@ -112,3 +112,15 @@ test('full byte count is finalizing, not completed or still downloading',async()
   assert.equal(downloadStats(slot,partial).rate,500);
   assert.equal(progressRows(slot,partial)[0].state,'downloading');
 });
+
+import { opkgLockWaiting } from '../src/lib/transaction-preview.js';
+test('OPKG lock wait belongs to the current package and stops on retry or failure',()=>{
+  const slot={state:'applying',plan:{packages:[{name:'routerforge-profiling'},{name:'routerforge-core'}]},journal:{next:1}};
+  const log='INSTALL_DONE routerforge-profiling elapsed_ms=738 error=<nil>\nINSTALL routerforge-core\nOPKG_LOCK_WAIT routerforge-core retry=1/6\n';
+  assert.equal(opkgLockWaiting(slot,log),'routerforge-core');
+  assert.equal(opkgLockWaiting(slot,log+'OPKG_LOCK_RETRY routerforge-core retry=1/6\n'),'');
+  assert.equal(opkgLockWaiting(slot,log+'INSTALL_DONE routerforge-core elapsed_ms=900 error=<nil>\n'),'');
+  assert.equal(opkgLockWaiting({...slot,state:'recovery_required'},log),'');
+  assert.equal(opkgLockWaiting({...slot,journal:{next:0}},log),'');
+  assert.equal(opkgLockWaiting(slot,'prefix OPKG_LOCK_WAIT routerforge-core retry=1/6'),'');
+});

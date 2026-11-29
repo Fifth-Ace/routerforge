@@ -180,11 +180,17 @@ func refreshCatalog() catalogSnapshot {
 	applyRouterForgeRegistry(&snapshot, installed, processes, pathExists)
 	applyUserAppSources(&snapshot, installed, processes, pathExists)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-	if packages, err := catalogLoadOpkgCatalog(ctx, false); err == nil {
-		applyIntegrationPackageVersions(&snapshot, packages)
+	// OPKG read commands take its native lock too. Do not compete with
+	// the detached update worker. This optional enrichment can wait until
+	// the next catalog refresh; installed package file reads remain available.
+	if release, err := acquireCorePackageMutation(); err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		if packages, err := catalogLoadOpkgCatalog(ctx, false); err == nil {
+			applyIntegrationPackageVersions(&snapshot, packages)
+		}
+		cancel()
+		release()
 	}
-	cancel()
 
 	for i := range snapshot.Integrations {
 		snapshot.Integrations[i].Actions = deriveCatalogActions(snapshot.Integrations[i])

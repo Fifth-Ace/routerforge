@@ -279,6 +279,11 @@ func buildAppActionPreflight(ctx context.Context, request appActionStartRequest)
 			out.Reason = "unsupported Entware action"
 			return out, nil
 		}
+		release, err := acquireCorePackageMutation()
+		if err != nil {
+			return out, err
+		}
+		defer release()
 		preflight, err := buildEntwarePreflight(ctx, request.Target, action)
 		if err != nil {
 			return out, err

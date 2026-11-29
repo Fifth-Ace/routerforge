@@ -71,3 +71,18 @@ export function progressRows(slot,downloads) {
     return {...p,...d,state};
   });
 }
+
+// The worker log is bounded and scoped to the current plan. A completed or
+// superseded marker must never keep the UI in a lock-wait state.
+export function opkgLockWaiting(slot, log) {
+  if(slot?.state!=='applying' || !Number.isInteger(slot?.journal?.next)) return '';
+  const name=slot?.plan?.packages?.[slot.journal.next]?.name;
+  if(typeof name!=='string' || !/^routerforge-[a-z0-9-]+$/.test(name)) return '';
+  const lines=String(log||'').slice(-16384).split(/\r?\n/);
+  for(let i=lines.length-1;i>=0;i--){
+    const m=/^(OPKG_LOCK_WAIT|OPKG_LOCK_RETRY|INSTALL_DONE|INSTALL|VERIFY) (routerforge-[a-z0-9-]+)(?:\s|$)/.exec(lines[i]);
+    if(!m)continue;
+    return m[1]==='OPKG_LOCK_WAIT' && m[2]===name ? name : '';
+  }
+  return '';
+}

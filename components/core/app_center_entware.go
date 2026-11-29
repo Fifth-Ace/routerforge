@@ -138,6 +138,14 @@ func handleEntwareCatalog(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 
+	leaseRelease, leaseErr := acquireCorePackageMutation()
+	if leaseErr != nil {
+		w.Header().Set("Retry-After", "2")
+		writeCatalogJSON(w, coreMutationHTTPStatus(leaseErr), map[string]any{"error": "package manager busy; retry after update"})
+		return
+	}
+	defer leaseRelease()
+
 	items, err := loadEntwareCatalog(ctx, false)
 	if err != nil {
 		writeCatalogJSON(w, http.StatusServiceUnavailable, entwareCatalogResponse{
@@ -228,6 +236,14 @@ func handleEntwareDetail(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 
+	leaseRelease, leaseErr := acquireCorePackageMutation()
+	if leaseErr != nil {
+		w.Header().Set("Retry-After", "2")
+		writeCatalogJSON(w, coreMutationHTTPStatus(leaseErr), map[string]any{"error": "package manager busy; retry after update"})
+		return
+	}
+	defer leaseRelease()
+
 	detail, found, err := loadEntwarePackageDetail(ctx, name)
 	if err != nil {
 		writeCatalogJSON(w, http.StatusServiceUnavailable, map[string]any{"error": err.Error()})
@@ -268,6 +284,14 @@ func handleEntwarePreflight(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
+
+	leaseRelease, leaseErr := acquireCorePackageMutation()
+	if leaseErr != nil {
+		w.Header().Set("Retry-After", "2")
+		writeCatalogJSON(w, coreMutationHTTPStatus(leaseErr), map[string]any{"error": "package manager busy; retry after update"})
+		return
+	}
+	defer leaseRelease()
 
 	preflight, err := buildEntwarePreflight(ctx, request.Package, request.Action)
 	if err != nil {

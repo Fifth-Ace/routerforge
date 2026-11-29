@@ -241,10 +241,6 @@ func (a *VerifiedOPKG) Install(ctx context.Context, p Package) error {
 	// replacement. Root is trusted. Keep the cooperative lease in the child as
 	// well: if the worker dies, opkg retains it until its last inherited copy
 	// closes. Hardware acceptance must check lifecycle scripts for FD leaks.
-	cmd, err := safety.CommandContext(context.Background(), a.executable, "install", path)
-	if err != nil {
-		return err
-	}
 	intent := ""
 	if p.Name == "routerforge-profiling" {
 		intent, err = recordProfilingMigration(a.store, p, current, profilingMarkerPath, uint32(os.Geteuid()))
@@ -252,14 +248,47 @@ func (a *VerifiedOPKG) Install(ctx context.Context, p Package) error {
 			return err
 		}
 	}
-	cmd.Env, err = executionEnvironment(cmd.Environ(), intent)
-	if err != nil {
-		return err
+	attempt := func() (bool, error) {
+		cmd, e := safety.CommandContext(context.Background(), a.executable, "install", path)
+		if e != nil {
+			return false, e
+		}
+		cmd.Env, e = executionEnvironment(cmd.Environ(), intent)
+		if e != nil {
+			return false, e
+		}
+		cmd.ExtraFiles = []*os.File{a.lease}
+		return runOPKGInstallCommand(cmd, os.Stdout, os.Stderr)
 	}
-	cmd.ExtraFiles = []*os.File{a.lease}
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err = cmd.Run(); err != nil {
+	recheck := func(waitCtx context.Context) error {
+		if e := a.checkLease(); e != nil {
+			return e
+		}
+		v, e := a.status(waitCtx, p)
+		if e != nil {
+			return e
+		}
+		if v != current {
+			return errors.New("installed version changed during lock wait")
+		}
+		// Rehash the staged file and recheck the same inode before every
+		// admitted retry. Never download, force-reinstall or change the plan.
+		verified, e := a.OpenVerified(p)
+		if e != nil {
+			return e
+		}
+		defer verified.Close()
+		fresh, e := verified.Stat()
+		if e != nil {
+			return e
+		}
+		actual, e := os.Lstat(path)
+		if e != nil || !os.SameFile(st, fresh) || !os.SameFile(fresh, actual) {
+			return errors.New("staged path identity changed during lock wait")
+		}
+		return waitCtx.Err()
+	}
+	if err = retryOPKGLock(ctx, p.Name, opkgLockBudget, opkgLockPause, opkgLockRetries, attempt, recheck); err != nil {
 		return fmt.Errorf("opkg install %s: %w", p.Name, err)
 	}
 	// Only the fixed device adapter scans real process descriptors; fixture

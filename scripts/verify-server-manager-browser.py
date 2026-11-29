@@ -1,18 +1,20 @@
-import json, sys, urllib.parse
+import copy, json, sys, urllib.parse
 from wave3_browser_fixture import BASE_URL, fulfill_static
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
 def browser_test(build, chrome, work):
-    model={'mode':'ready','installed':True,'mutations':[],'calls':[]}
+    model={'mode':'ready','installed':True,'mutations':[],'calls':[],'running':True,'autostart':True,'polling':False,'generation':7}
     device={'id':'fixture-nas','name':'Fixture NAS','kind':'nas','tags':['storage'],'enabled':True,'revision':1,'connections':[{'id':'fixture-http','adapterId':'http','protocol':'https','transport':'direct','purpose':'monitor','enabled':True}]}
+    initial={'schemaVersion':1,'devices':[{k:v for k,v in device.items() if k!='connections'}],'connections':[{**device['connections'][0],'deviceId':device['id'],'endpoints':[{'id':'fixture-endpoint','host':'fixture.invalid','scheme':'https','scope':'external','port':443,'priority':0,'trustProfileRef':None}],'credentialRef':None,'timeoutMs':5000}],'checkPolicies':[],'policyObjects':[]}
+    model['foundation']=copy.deepcopy(initial)
     item={'id':'server-manager','kind':'module','name':'RouterForge Server Module','category':'Monitoring','description':'Fixture catalogue only','source':'routerforge-official','managed':True,'installed':True,'enabled':False,'service_running':False,'lifecycle_managed':True,'version':'0.0.0~w4.2.local','service':'/opt/etc/init.d/S99routerforge-server-manager','detection':{'packages':['routerforge-server-manager']},'compatibility':{'status':'requirements'},'publisher':{'id':'routerforge','name':'RouterForge'},'trust':{'status':'official'},'actions':{'install':False,'update':False,'remove':False}}
     origin=BASE_URL
     served=[];transport_errors=[]
     def catalogue():
         rows=[]
         if model['installed'] or model.get('available'):
-            row=dict(item,installed=model['installed'])
+            row=dict(item,installed=model['installed'],service_running=model['running'],autostart=model['autostart'])
             if model.get('available') and not model['installed']:
                 row.update(version='',actions={'install':True,'update':False,'remove':False},release={'version':'1~dev.r1.aaaaaaaaaaaa','channel':'dev'})
             rows=[row]
@@ -32,16 +34,31 @@ def browser_test(build, chrome, work):
         model['calls'].append(path)
         status=200;v={}
         if method=='POST' and path=='/api/catalog/refresh':v={'ok':True,'catalog':catalogue()}
+        elif method=='POST' and path=='/api/apps/modules/lifecycle':
+            body=json.loads(r.request.post_data);assert body['id']==body['confirm_id']=='server-manager';action=body['action'];model['mutations'].append(action)
+            if action=='stop':model['running']=False
+            elif action in ('start','restart'):model['running']=True
+            elif action in ('autostart-on','autostart-off'):model['autostart']=action.endswith('-on')
+            elif action in ('monitoring-on','monitoring-off'):model['polling']=action.endswith('-on')
+            else:raise AssertionError(action)
+            v={'ok':True}
+        elif method=='POST' and path in ('/api/platform/foundation/preview','/api/platform/foundation/save'):
+            body=json.loads(r.request.post_data);h=r.request.headers;assert h['if-match']=='"fixture-etag"' and h['x-rf-foundation']=='1';model['mutations'].append(path.rsplit('/',1)[1]);assert body['schemaVersion']==1
+            if path.endswith('/preview'):model['preview']=body;v={'candidate':{'etag':'fixture-preview'}}
+            else:
+                assert h['x-rf-confirm']=='SAVE_DRAFT' and h['x-rf-preview']=='fixture-preview' and model['preview']==body;model['foundation']=body;model['generation']+=1;v={'current':{'etag':'fixture-etag','catalog':body,'generation':model['generation']}}
         elif method!='GET':model['mutations'].append(method+' '+path);status=405;v={'error':'fixture read only'}
         elif path=='/api/auth/status':v={'required':False,'authenticated':True,'user':'root'}
         elif path=='/api/catalog':v=catalogue()
+        elif path=='/api/platform/foundation/catalog':v={'current':{'etag':'fixture-etag','catalog':model['foundation'],'generation':model['generation']}}
         elif path=='/api/modules/server-manager/health':
-            v={'id':'server-manager','api_version':1,'mode':'catalog-read-only','version':'0.0.0~w4.2.local'}
-            if model['mode']=='unavailable':status=503;v={}
+            v={'id':'server-manager','api_version':1,'mode':'catalog-read-only','version':'0.0.0~w4.2.local','monitoring':True,'polling_enabled':model['polling']}
+            if model['mode']=='unavailable' or not model['running']:status=503;v={'installed':model['installed'],'running':False}
         elif path=='/api/modules/server-manager/devices':
             if model['mode']=='error':status=503;v={'error':'CATALOG_UNAVAILABLE'}
             elif model['mode']=='bad-schema':v={'schemaVersion':99,'devices':[]}
-            else:v={'schemaVersion':1,'generation':7,'devices':[] if model['mode']=='empty' else [device]}
+            else:v={'schemaVersion':1,'generation':model['generation'],'devices':[] if model['mode']=='empty' else [{**d,'connections':[c for c in model['foundation']['connections'] if c['deviceId']==d['id']]} for d in model['foundation']['devices']]}
+        elif path=='/api/modules/server-manager/checks':v={'schemaVersion':1,'generation':model['generation'],'limited':False,'checks':[{'connectionId':'fixture-http','history':[{'status':'up','at':'2026-11-29T12:00:00Z','latencyMs':14,'httpStatus':200}]}] if model['polling'] else []}
         elif path=='/api/release-notes/catalog':v={'releases':[]}
         else:v={'items':[],'jobs':[],'total':0}
         r.fulfill(status=status,content_type='application/json',body=json.dumps(v))
@@ -50,8 +67,8 @@ def browser_test(build, chrome, work):
             b=p.chromium.launch(**({'executable_path':str(chrome)} if chrome else {}),headless=True,args=['--disable-background-networking','--disable-component-update','--no-first-run','--disable-default-apps'])
             try:
                 for locale in ('ru','en'):
-                    model.update(mode='ready',installed=True,available=False);ctx=b.new_context(viewport={'width':1280,'height':900},service_workers='block');ctx.route('**/*',route);ctx.add_init_script("localStorage.setItem('routerforge.settings', JSON.stringify({locale:"+json.dumps(locale)+"})); localStorage.setItem('routerforge:announcement:server-intro:v1','dismissed');")
-                    page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+                    model.update(mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7);start_mutations=len(model['mutations']);ctx=b.new_context(viewport={'width':1280,'height':900},service_workers='block');ctx.route('**/*',route);ctx.add_init_script("localStorage.setItem('routerforge.settings', JSON.stringify({locale:"+json.dumps(locale)+"})); localStorage.setItem('routerforge:announcement:server-intro:v1','dismissed');")
+                    page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept())
                     try:
                         page.goto(origin+'/server-hub',wait_until='domcontentloaded');pane=page.locator('.rf-server-hub-page');expect(pane.get_by_role('heading',name='Fixture NAS')).to_be_visible(timeout=15000)
                         expect(pane.get_by_text('Доступность не проверялась' if locale=='ru' else 'Availability not checked',exact=True)).to_be_visible()
@@ -60,6 +77,17 @@ def browser_test(build, chrome, work):
                         for mode,ru,en in [('empty','Каталог пуст. Добавьте устройство в общем каталоге.','Catalogue empty. Add a device in the shared catalogue.'),('error','Модуль отвечает, каталог недоступен.','Module responds, catalogue unavailable.'),('bad-schema','Модуль отвечает, каталог недоступен.','Module responds, catalogue unavailable.'),('unavailable','Server Module не отвечает или не установлен.','Server Module is unavailable or not installed.')]:
                             model['mode']=mode;refresh.click();expect(pane.get_by_text(ru if locale=='ru' else en,exact=True)).to_be_visible(timeout=15000);expect(refresh).to_be_enabled();expect(pane.get_by_role('heading',name='Fixture NAS')).to_have_count(0)
                         model['mode']='ready';refresh.click();expect(pane.get_by_role('heading',name='Fixture NAS')).to_be_visible(timeout=15000)
+                        assert len(model['mutations'])==start_mutations,model['mutations']
+                        def click(ru,en):pane.get_by_role('button',name=ru if locale=='ru' else en,exact=True).click()
+                        click('Включить опрос','Enable polling');expect(pane.get_by_text('Доступен · 14 ms · HTTP 200' if locale=='ru' else 'Reachable · 14 ms · HTTP 200',exact=True)).to_be_visible(timeout=15000)
+                        click('Выключить опрос','Disable polling');expect(pane.get_by_text('Доступность не проверялась' if locale=='ru' else 'Availability not checked',exact=True)).to_be_visible(timeout=15000)
+                        click('Выключить автозапуск','Disable autostart');expect(pane.get_by_role('button',name='Включить автозапуск' if locale=='ru' else 'Enable autostart')).to_be_visible(timeout=15000)
+                        click('Остановить','Stop');expect(pane.get_by_text('Модуль остановлен' if locale=='ru' else 'Module stopped',exact=True)).to_be_visible(timeout=15000)
+                        click('Запустить','Start');expect(pane.get_by_role('heading',name='Fixture NAS')).to_be_visible(timeout=15000);assert not model['autostart']
+                        click('Добавить устройство','Add device');pane.get_by_label('Название' if locale=='ru' else 'Name',exact=True).fill('Fixture VPS');click('Проверить и сохранить','Preview and save');expect(pane.get_by_role('heading',name='Fixture VPS')).to_be_visible(timeout=15000)
+                        vps=pane.locator('.rf-device').filter(has=pane.get_by_role('heading',name='Fixture VPS'));vps.get_by_role('button',name='Добавить подключение' if locale=='ru' else 'Add connection',exact=True).click();pane.get_by_label('Адрес или домен' if locale=='ru' else 'Address or hostname',exact=True).fill('fixture.invalid');expect(pane.get_by_role('checkbox',name='Разрешить автоматические проверки доступности' if locale=='ru' else 'Allow automatic availability checks')).not_to_be_checked();click('Проверить и сохранить','Preview and save');expect(vps.get_by_text('http',exact=True)).to_be_visible(timeout=15000);assert model['foundation']['checkPolicies'][-1]['enabled'] is False
+                        vps.get_by_role('button',name='Удалить' if locale=='ru' else 'Delete',exact=True).click();click('Проверить и сохранить','Preview and save');expect(vps).to_have_count(0,timeout=15000)
+                        assert model['mutations'][start_mutations:]==['monitoring-on','monitoring-off','autostart-off','stop','start','preview','save','preview','save','preview','save'],model['mutations']
                         page.set_viewport_size({'width':390,'height':844});expect(pane.get_by_role('heading',name='Fixture NAS')).to_be_visible();assert pane.evaluate('(x)=>x.scrollWidth<=x.clientWidth+2'), 'horizontal overflow in Server Module'
                         page.set_viewport_size({'width':1280,'height':900});page.goto(origin+'/apps?tab=routerforge',wait_until='domcontentloaded');card=page.locator('.catalog-card').filter(has=page.get_by_role('heading',name='RouterForge Server Module',exact=True));expect(card).to_be_visible(timeout=15000);expect(card.locator('a[href="/server-hub"]')).to_be_visible();expect(page.locator('.rf-server-preview-card')).to_have_count(0)
                         model['installed']=False;page.reload(wait_until='domcontentloaded');expect(page.locator('.rf-server-preview-card')).to_be_visible(timeout=15000);expect(card).to_have_count(0)
@@ -77,7 +105,7 @@ def browser_test(build, chrome, work):
                         raise
                     finally:ctx.close()
             finally:b.close()
-        assert not model['mutations'],model['mutations'];assert '/api/modules/server-manager/devices' in model['calls'];print('W42B_BROWSER_FIXTURE: PASS / RU EN / NO PACKAGE OR SERVICE MUTATIONS',flush=True)
+        assert len(model['mutations'])==22,model['mutations'];assert '/api/modules/server-manager/devices' in model['calls'];print('W43_BROWSER_FIXTURE: PASS / RU EN / EXPLICIT LIFECYCLE + OPT-IN + CATALOG PREVIEW/SAVE',flush=True)
     finally:pass
 
 if __name__=="__main__":

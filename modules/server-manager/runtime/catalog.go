@@ -92,7 +92,11 @@ func reply(w http.ResponseWriter, r *http.Request, status int, value any) {
 	}
 }
 
-func handler(store catalogueReader) http.Handler {
+func handler(store catalogueReader, monitors ...*monitor) http.Handler {
+	var m *monitor
+	if len(monitors) == 1 {
+		m = monitors[0]
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
@@ -105,7 +109,23 @@ func handler(store catalogueReader) http.Handler {
 		}
 		switch r.URL.Path {
 		case "/v1/health":
-			reply(w, r, 200, map[string]any{"schema_version": 1, "api_version": 1, "id": "server-manager", "version": version, "status": "ok", "mode": "catalog-read-only", "monitoring": false, "ssh": false, "sftp": false})
+			reply(w, r, 200, map[string]any{"schema_version": 1, "api_version": 1, "id": "server-manager", "version": version, "status": "ok", "mode": "catalog-read-only", "monitoring": m != nil, "polling_enabled": m != nil && pollingEnabled(), "ssh": false, "sftp": false})
+		case "/v1/checks":
+			if m == nil {
+				reply(w, r, 503, map[string]string{"error": "MONITOR_UNAVAILABLE"})
+				return
+			}
+			s, err := store.Get()
+			if err != nil {
+				reply(w, r, 503, map[string]string{"error": "CATALOG_UNAVAILABLE"})
+				return
+			}
+			if !pollingEnabled() {
+				m.clear()
+			}
+			checks := m.snapshot(s.Current.ETag)
+			checks["generation"] = s.Current.Generation
+			reply(w, r, 200, checks)
 		case "/v1/devices":
 			s, err := store.Get()
 			if err != nil {

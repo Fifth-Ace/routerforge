@@ -334,7 +334,7 @@ build_server_manager() {
     cp "$ROOT/modules/server-manager/packaging/S99routerforge-server-manager" "$WORK/data/opt/etc/init.d/"
     chmod 0755 "$WORK/data/opt/etc/init.d/S99routerforge-server-manager"
     cat > "$WORK/data/opt/share/routerforge/modules/server-manager/manifest.json" <<MANIFEST
-{"schema_version":1,"id":"server-manager","version":"$VERSION","api_version":1,"socket":"/opt/var/run/routerforge-server-manager.sock","api_base":"/api/modules/server-manager","ui_entry":"/server-hub","mode":"catalog-read-only"}
+{"schema_version":1,"id":"server-manager","version":"$VERSION","api_version":1,"socket":"/opt/var/run/routerforge-server-manager.sock","api_base":"/api/modules/server-manager","ui_entry":"/server-hub","mode":"catalog-read-only","lifecycle_version":2}
 MANIFEST
     cp "$ROOT/LICENSE" "$WORK/data/opt/share/licenses/$PACKAGE/LICENSE"
     cat > "$WORK/control/control" <<CONTROL
@@ -348,11 +348,12 @@ Maintainer: Fifth-Ace
 Source: https://github.com/Fifth-Ace/routerforge
 Homepage: https://github.com/Fifth-Ace/routerforge
 License: MIT
-Description: Optional read-only RouterForge infrastructure catalogue.
+Description: Optional RouterForge infrastructure catalogue and opt-in availability monitoring.
 CONTROL
+    cp "$ROOT/modules/server-manager/packaging/preinst" "$WORK/control/preinst"
     cp "$ROOT/modules/server-manager/packaging/postinst" "$WORK/control/postinst"
     cp "$ROOT/modules/server-manager/packaging/prerm" "$WORK/control/prerm"
-    chmod 0755 "$WORK/control/postinst" "$WORK/control/prerm"
+    chmod 0755 "$WORK/control/preinst" "$WORK/control/postinst" "$WORK/control/prerm"
     pack_ipk "$WORK" "$DIST/$PKGFILE"
 }
 

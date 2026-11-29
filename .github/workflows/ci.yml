@@ -241,7 +241,16 @@ jobs:
                   RELEASE=true
                   ;;
 
-                components/core/frontend/*|modules/server-manager/*|scripts/verify-server-manager-browser.py)
+                modules/server-manager/*|scripts/verify-server-manager-browser.py|scripts/verify-server-manager-ipk.py)
+                  CORE_FRONTEND=true
+                  GO=true
+                  CROSS=true
+                  SHELL=true
+                  REGISTRY=true
+                  RELEASE=true
+                  ;;
+
+                components/core/frontend/*)
                   CORE_FRONTEND=true
                   ;;
 
@@ -449,7 +458,7 @@ jobs:
             "$PY" -m playwright install --with-deps chromium
             "$PY" -B -u scripts/verify-server-manager-browser.py components/core/frontend/build "$OUT" | tee "$OUT/acceptance.log"
           fi
-          grep -Fq 'W42B_BROWSER_FIXTURE: PASS / RU EN' "$OUT/acceptance.log"
+          grep -Fq 'W43_BROWSER_FIXTURE: PASS / RU EN' "$OUT/acceptance.log"
           test -s "$OUT/ru.png" && test -s "$OUT/en.png"
       - name: Preserve Server Module browser diagnostics
         if: failure() && steps.scope.outputs.core_frontend == 'true'

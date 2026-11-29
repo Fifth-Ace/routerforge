@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+# Record fresh-install intent before OPKG unpacks the new manifest/binary.
+# Never infer boot preference from the new files in postinst.
+ROOT=/opt/etc/routerforge
+PENDING=$ROOT/server-manager.first-install
+mkdir -p "$ROOT"
+if [ "${1:-}" = upgrade ] || [ -e /opt/bin/routerforge-server-manager ] || [ -e /opt/share/routerforge/modules/server-manager/manifest.json ] || [ -e "$ROOT/modules-disabled/server-manager" ]; then
+    rm -f "$PENDING"
+else
+    (umask 077; : > "$PENDING")
+fi

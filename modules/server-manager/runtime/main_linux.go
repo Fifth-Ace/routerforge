@@ -41,9 +41,12 @@ func run(socket, catalog string) error {
 		return err
 	}
 	defer l.Close()
-	srv := &http.Server{Handler: handler(contract.NewStore(catalog)), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 16 << 10}
+	store := contract.NewStore(catalog)
+	m := newMonitor()
+	srv := &http.Server{Handler: handler(store, m), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 16 << 10}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go m.loop(ctx, store)
 	done := make(chan struct{})
 	go func() {
 		select {

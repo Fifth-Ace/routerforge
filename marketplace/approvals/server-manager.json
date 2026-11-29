@@ -1,7 +1,7 @@
 {
   "id": "server-manager",
   "status": "official",
-  "manifest_sha256": "0804d76c0cffd23538107cf646d0d76de77349f16022ad060a215ad3b9437694",
+  "manifest_sha256": "b9e9945ae5e5b6925acb4889a57efbb60c973065e584065b17f0e3a9aaf22c45",
   "reviewed_by": "routerforge",
   "note": "Official optional Dev module."
 }

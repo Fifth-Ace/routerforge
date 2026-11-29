@@ -34,6 +34,12 @@ for rev in 1 2; do
     ROUTERFORGE_CHANNEL=dev ROUTERFORGE_UPX=0 ROUTERFORGE_TARGET=aarch64-3.10 sh scripts/build-module-opkg.sh server-manager "$version"
     cp "dist/routerforge-server-manager_${version}_aarch64-3.10.ipk" "$LAB/server-$rev.ipk"
 done
+LEGACY_SERVER=c85d2118e093c8035fb21007d37e3e340e0bca93
+mkdir "$WORK/legacy-server"
+git archive "$LEGACY_SERVER" | tar -x -C "$WORK/legacy-server"
+ROUTERFORGE_CHANNEL=dev ROUTERFORGE_UPX=0 ROUTERFORGE_TARGET=aarch64-3.10 sh "$WORK/legacy-server/scripts/build-module-opkg.sh" server-manager 1~dev.r1.c85d2118e093
+cp "$WORK/legacy-server/dist/routerforge-server-manager_1~dev.r1.c85d2118e093_aarch64-3.10.ipk" "$LAB/server-legacy.ipk"
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$LAB/server-native" ./modules/server-manager/runtime
 python3 - "$LAB" <<'PY'
 from pathlib import Path
 import io, tarfile, sys
@@ -102,7 +108,7 @@ chmod 0755 "$LAB/acceptance.test"
 # mounted in the execution container. All writable state is ephemeral tmpfs.
 docker pull ubuntu:24.04
 docker image inspect --format '{{.Id}} {{json .RepoDigests}}' ubuntu:24.04
-for mode in on off worker-crash corrupt failed-start server-off server-on server-disabled; do
+for mode in on off worker-crash corrupt failed-start server-off server-on server-disabled server-legacy-off server-legacy-on; do
     echo "=== REAL OPKG ACCEPTANCE / $mode ==="
     test_name=TestRealOPKGAcceptance
     case "$mode" in server-*) test_name=TestRealServerManagerOPKGAcceptance;; esac
@@ -117,4 +123,4 @@ for mode in on off worker-crash corrupt failed-start server-off server-on server
         -e PATH=/opt/bin:/usr/bin:/bin ubuntu:24.04 \
         /usr/bin/timeout -k 10s 140s /lab/acceptance.test -test.run="^${test_name}$" -test.v -test.timeout=120s
 done
-echo 'REAL_ENTWARE_OPKG_ACCEPTANCE=PASS / AMD64 CONTAINER / ACTUAL PROFILING AND SERVER MANAGER IPKS / FIXTURE CORE AND SERVICE'
+echo 'REAL_ENTWARE_OPKG_ACCEPTANCE=PASS / AMD64 CONTAINER / ACTUAL PROFILING AND SERVER MANAGER IPKS / FIXTURE CORE / NATIVE SERVER RUNTIME'

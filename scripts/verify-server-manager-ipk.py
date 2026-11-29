@@ -20,15 +20,15 @@ def members(raw):
 
 def verify(path,target,version):
     outer=members(Path(path).read_bytes());require(set(outer)=={'debian-binary','data.tar.gz','control.tar.gz'},'outer scope')
-    data=members(outer['data.tar.gz'][0]);control=members(outer['control.tar.gz'][0]);require(set(control)=={'control','postinst','prerm'},'control scope')
+    data=members(outer['data.tar.gz'][0]);control=members(outer['control.tar.gz'][0]);require(set(control)=={'control','preinst','postinst','prerm'},'control scope')
     fields=dict(line.split(': ',1) for line in control['control'][0].decode().splitlines());require(all(fields.get(k)==v for k,v in {'Package':PACKAGE,'Version':version,'Architecture':target,'Depends':'routerforge-core','Maintainer':'Fifth-Ace'}.items()),'control identity')
     binary='opt/bin/'+PACKAGE;init='opt/etc/init.d/S99'+PACKAGE;manifest='opt/share/routerforge/modules/server-manager/manifest.json';license='opt/share/licenses/'+PACKAGE+'/LICENSE'
     require(set(data)=={binary,init,manifest,license},'payload scope or implicit activation marker')
-    for f in ['postinst','prerm']:
+    for f in ['preinst','postinst','prerm']:
         require(control[f][0]==(ROOT/'modules/server-manager/packaging'/f).read_bytes() and control[f][1]&0o111,'control script '+f)
     require(data[init][0]==(ROOT/'modules/server-manager/packaging'/('S99'+PACKAGE)).read_bytes() and data[init][1]&0o111,'init script')
     require(data[license][0]==(ROOT/'LICENSE').read_bytes(),'license')
-    m=json.loads(data[manifest][0]);require(m['id']=='server-manager' and m['version']==version and m['api_version']==1 and m['ui_entry']=='/server-hub','module manifest')
+    m=json.loads(data[manifest][0]);require(m['id']=='server-manager' and m['version']==version and m['api_version']==1 and m['ui_entry']=='/server-hub' and m['lifecycle_version']==2,'module manifest')
     raw=data[binary][0];cls,end,machine={'aarch64-3.10':(2,1,183),'mips-3.4':(1,2,8),'mipsel-3.4':(1,1,8)}[target]
     require(raw[:4]==b'\x7fELF' and raw[4]==cls and raw[5]==end and struct.unpack_from('<H' if end==1 else '>H',raw,18)[0]==machine and b'UPX!' not in raw,'plain ELF target')
     print('SERVER_MANAGER_IPK: PASS / '+target+' / '+hashlib.sha256(Path(path).read_bytes()).hexdigest())

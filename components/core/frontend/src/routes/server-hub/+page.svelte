@@ -4,62 +4,151 @@
   import { markUnauthorized } from '$lib/stores/auth.js';
   import { routerForgeServerPreview } from '$lib/routerforge-server-preview.js';
   let locale = 'ru', busy = false, state = 'loading', data = null, health = null, query = '', controller;
+  let service = null, checks = [], limited = false, issue = '', notice = '', editor = null, revision = null;
   $: locale = $settings.locale === 'en' ? 'en' : 'ru';
   let tr;
   $: tr = locale === 'en' ? (ru,en)=>en : (ru,en)=>ru;
-  const base = '/api/modules/server-manager';
+  const base = '/api/modules/server-manager', foundation = '/api/platform/foundation';
   const names = {linux:['Linux / VPS','Linux / VPS'],router:['Роутер','Router'],nas:['NAS','NAS'],web:['Веб-сервис','Web service'],other:['Другое','Other']};
+  const clone = x=>JSON.parse(JSON.stringify(x));
+  const protocols = ['icmp','tcp','http','https'];
+  const adapters = ['http','https','3xui','lucx','routerforge','rfs-api'];
+  const protocolAdapter = p=>p==='http'||p==='https'?'http':p;
   $: filtered = (data?.devices || []).filter(d=>`${d.name} ${d.kind} ${d.tags.join(' ')}`.toLowerCase().includes(query.trim().toLowerCase()));
-  async function req(path, signal){
-    const r = await fetch(base+path,{cache:'no-store',signal});
-    if(r.status===401){markUnauthorized();throw Error('auth');}
-    if(!r.ok) throw Error(`HTTP_${r.status}`);
-    return await r.json();
+  $: byConnection = Object.fromEntries(checks.map(c=>[c.connectionId,c.history]));
+  function uuid(){const bytes=crypto.getRandomValues(new Uint8Array(16));bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;const h=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`;}
+  async function req(path, opts={}){
+    const r=await fetch(path,{cache:'no-store',credentials:'same-origin',...opts});
+    if(r.status===401){markUnauthorized();throw Error('AUTH_REQUIRED');}
+    const body=await r.json();if(!r.ok)throw Error(body.error||`HTTP_${r.status}`);return body;
+  }
+  async function loadChecks(signal){
+    if(!health?.monitoring||!health.polling_enabled){checks=[];return;}
+    const c=await req(base+'/checks',{signal});
+    if(c.schemaVersion!==1||!Array.isArray(c.checks)||!c.checks.every(x=>typeof x.connectionId==='string'&&Array.isArray(x.history)))throw Error('CHECK_CONTRACT');
+    if(c.generation!==data?.generation){checks=[];return;}
+    checks=c.checks;limited=!!c.limited;
   }
   async function refresh(){
     if(busy)return;
-    busy=true;state='loading';data=null;health=null;
+    busy=true;state='loading';data=null;health=null;checks=[];limited=false;
     const c = new AbortController();controller=c;
-    const timeout=setTimeout(()=>c.abort(),8000);
+    const timeout=setTimeout(()=>c.abort(),12000);
     let ready=false;
     try{
-      const h=await req('/health',c.signal);
-      if(h.id!=='server-manager'||h.api_version!==1||h.mode!=='catalog-read-only')throw Error('contract');
+      try{const catalog=await req('/api/catalog',{signal:c.signal});if(!Array.isArray(catalog.modules))throw Error('CATALOG_CONTRACT');service=catalog.modules.find(x=>x.id==='server-manager')||{installed:false};}catch{service=null;}
+      const h=await req(base+'/health',{signal:c.signal});
+      if(h.id!=='server-manager'||h.api_version!==1||h.mode!=='catalog-read-only')throw Error('HEALTH_CONTRACT');
       ready=true;health=h;
-      const d=await req('/devices',c.signal);
-      if(d.schemaVersion!==1||!Array.isArray(d.devices)||!d.devices.every(x=>typeof x.name==='string'&&Array.isArray(x.tags)&&Array.isArray(x.connections)))throw Error('contract');
+      const d=await req(base+'/devices',{signal:c.signal});
+      if(d.schemaVersion!==1||!Array.isArray(d.devices)||!d.devices.every(x=>typeof x.name==='string'&&Array.isArray(x.tags)&&Array.isArray(x.connections)))throw Error('CATALOG_CONTRACT');
       data=d;state='ready';
+      try{await loadChecks(c.signal);}catch{issue=tr('Не удалось прочитать результаты мониторинга.','Unable to read monitoring results.');}
     }catch{state=ready?'catalog-error':'unavailable';}
     finally{clearTimeout(timeout);busy=false;}
   }
-  onMount(()=>{void refresh();return ()=>controller?.abort();});
+  async function lifecycle(action){
+    if(busy||!service?.installed||!service.lifecycle_managed)return;
+    if(!confirm(action==='monitoring-on'?tr('Включить сетевой опрос всех разрешённых проверок общего каталога?','Enable network polling of all opted-in checks in the shared catalogue?'):tr('Подтвердить действие со службой: ','Confirm service action: ')+action))return;
+    busy=true;issue='';notice='';
+    try{const r=await req('/api/apps/modules/lifecycle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:'server-manager',action,confirm_id:'server-manager'})});if(r.ok!==true)throw Error('LIFECYCLE_FAILED');notice=tr('Действие выполнено.','Action completed.');}catch(e){issue=e.message;}finally{busy=false;await refresh();}
+  }
+  async function openEditor(kind,deviceId='',connectionId=''){
+    if(busy||editor)return;busy=true;issue='';notice='';
+    try{
+      revision=await req(foundation+'/catalog');const cat=revision.current.catalog;
+      if(!Array.isArray(cat.devices)||!Array.isArray(cat.connections)||!Array.isArray(cat.checkPolicies)||!Array.isArray(cat.policyObjects))throw Error('CATALOG_CONTRACT');
+      const d=cat.devices.find(x=>x.id===deviceId);
+      if(deviceId&&!d)throw Error('DEVICE_NOT_FOUND');
+      if(kind==='device')editor={kind,device:d?clone(d):{id:uuid(),name:'',kind:'linux',tags:[],enabled:true,revision:1},tags:d?d.tags.join(', '):''};
+      if(kind==='connection'){
+        const c=cat.connections.find(x=>x.id===connectionId&&x.deviceId===deviceId);
+        if(connectionId&&!c)throw Error('CONNECTION_NOT_FOUND');
+        if(c&&(c.endpoints.length!==1||c.purpose!=='monitor'||!protocols.includes(c.protocol)||c.credentialRef!==null||c.endpoints[0].trustProfileRef!==null))throw Error(tr('Сложное подключение редактируется в общем каталоге.','Edit this complex connection in the shared catalogue.'));
+        const p=c?cat.checkPolicies.find(x=>x.connectionId===c.id):null;
+        editor={kind,deviceId,connection:c?clone(c):{id:uuid(),deviceId,protocol:'https',adapterId:'http',transport:'direct',endpoints:[{id:uuid(),scope:'external',scheme:'https',host:'',port:443,priority:0,trustProfileRef:null}],credentialRef:null,enabled:true,purpose:'monitor',timeoutMs:5000},policy:p?clone(p):{connectionId:c?.id||'',intervalSec:60,timeoutMs:3000,maxRetries:0,backoffSec:30,enabled:false}};
+      }
+      if(kind==='delete-device'||kind==='delete-connection')editor={kind,deviceId,connectionId,name:d?.name||''};
+    }catch(e){issue=e.message;editor=null;revision=null;}finally{busy=false;}
+  }
+  function cancelEdit(){editor=null;revision=null;issue='';}
+  function changeProtocol(){const c=editor.connection;c.adapterId=protocolAdapter(c.protocol);c.endpoints[0].scheme=c.protocol;if(c.protocol==='icmp')delete c.endpoints[0].port;else c.endpoints[0].port=c.protocol==='http'?80:c.protocol==='https'?443:443;if(c.protocol==='icmp'||c.protocol==='tcp')c.transport='direct';editor={...editor};}
+  async function saveEditor(){
+    if(busy||!editor||!revision)return;busy=true;issue='';notice='';
+    try{
+      const draft=clone(revision.current.catalog), e=editor;
+      const replace=(rows,item,key='id')=>rows.some(x=>x[key]===item[key])?rows.map(x=>x[key]===item[key]?item:x):[...rows,item];
+      if(e.kind==='device'){
+        const d=clone(e.device);d.name=d.name.trim();d.tags=e.tags.split(',').map(t=>t.trim()).filter(Boolean);draft.devices=replace(draft.devices,d);
+      }else if(e.kind==='connection'){
+        const c=clone(e.connection);c.endpoints[0].host=c.endpoints[0].host.trim();const p={...e.policy,connectionId:c.id};draft.connections=replace(draft.connections,c);draft.checkPolicies=replace(draft.checkPolicies,p,'connectionId');
+      }else if(e.kind==='delete-device'){
+        if(draft.policyObjects.some(g=>g.members.some(m=>m.kind==='device'&&m.value===e.deviceId)))throw Error(tr('Устройство используется в группе политик. Сначала удалите ссылку.','Device is referenced by a policy group. Remove the reference first.'));
+        const ids=new Set(draft.connections.filter(c=>c.deviceId===e.deviceId).map(c=>c.id));draft.connections=draft.connections.filter(c=>!ids.has(c.id));draft.checkPolicies=draft.checkPolicies.filter(p=>!ids.has(p.connectionId));draft.devices=draft.devices.filter(d=>d.id!==e.deviceId);
+      }else{
+        draft.connections=draft.connections.filter(c=>!(c.id===e.connectionId&&c.deviceId===e.deviceId));draft.checkPolicies=draft.checkPolicies.filter(p=>p.connectionId!==e.connectionId);
+      }
+      const headers={'Content-Type':'application/json','X-RF-Foundation':'1','If-Match':`"${revision.current.etag}"`};
+      const body=JSON.stringify(draft);const p=await req(foundation+'/preview',{method:'POST',headers,body});
+      if(!p.candidate?.etag)throw Error('PREVIEW_CONTRACT');
+      if(!confirm(tr('Сохранить проверенный каталог? Активные сетевые правила не изменяются. Включённые проверки будут опрашивать заданные адреса.','Save the validated catalogue? Active network rules are unchanged. Enabled checks will poll configured addresses.')))return;
+      await req(foundation+'/save',{method:'POST',headers:{...headers,'X-RF-Confirm':'SAVE_DRAFT','X-RF-Preview':p.candidate.etag},body});editor=null;revision=null;notice=tr('Каталог сохранён.','Catalogue saved.');
+    }catch(e){issue=e.message;}finally{busy=false;if(!editor)await refresh();}
+  }
+  function checkLabel(s){return s==='up'?tr('Доступен','Reachable'):s==='http-error'?tr('HTTP ошибка','HTTP error'):s==='unsupported'?tr('Не поддерживается','Unsupported'):tr('Недоступен','Unreachable');}
+  onMount(()=>{void refresh();const timer=setInterval(()=>{if(!busy&&!editor&&state==='ready'&&health?.monitoring&&health.polling_enabled){const c=new AbortController();const timeout=setTimeout(()=>c.abort(),5000);void loadChecks(c.signal).catch(()=>{}).finally(()=>clearTimeout(timeout));}},15000);return ()=>{clearInterval(timer);controller?.abort();};});
 </script>
 <svelte:head><title>RouterForge Server</title></svelte:head>
 <div class="page rf-server-hub-page">
-  <div class="page-head"><div><span class="page-kicker">ROUTERFORGE ECOSYSTEM / SERVER</span><h1>RouterForge Server</h1><p>{tr('Единый каталог инфраструктуры. На этом этапе — только просмотр метаданных.','Shared infrastructure catalogue. Metadata viewing only at this stage.')}</p></div></div>
+  <div class="page-head"><div><span class="page-kicker">ROUTERFORGE ECOSYSTEM / SERVER</span><h1>RouterForge Server</h1><p>{tr('Единый каталог инфраструктуры и мониторинг доступности.','Shared infrastructure catalogue and availability monitoring.')}</p></div></div>
   <section class="panel rf-server-block">
-    <div class="rf-server-top"><div><h2>{tr('Устройства','Devices')}</h2><p aria-live="polite">{state==='loading'?tr('Проверяем модуль…','Checking module…'):state==='ready'?tr('Каталог доступен · редакция ','Catalogue available · revision ')+data.generation:state==='catalog-error'?tr('Модуль отвечает, каталог недоступен.','Module responds, catalogue unavailable.'):tr('Server Module не отвечает или не установлен.','Server Module is unavailable or not installed.')}</p></div><button class="button" type="button" disabled={busy} onclick={refresh}>{tr('Обновить','Refresh')}</button></div>
+    <div class="rf-server-top"><div><h2>{tr('Служба','Service')}</h2><p aria-live="polite">{health?tr('Модуль отвечает','Module responding'):service?.installed?(service.disabled?tr('Модуль отключён','Module disabled'):service.service_running?tr('Процесс запущен, API недоступен','Process running, API unavailable'):tr('Модуль остановлен','Module stopped')):service?tr('Модуль не установлен','Module not installed'):tr('Состояние службы неизвестно','Service state unknown')}</p></div>{#if service?.installed}<small>{tr('Автозапуск','Autostart')}: {service.autostart===true?tr('Включён','On'):service.autostart===false?tr('Выключен','Off'):tr('Обновите модуль для независимого управления','Update module for independent control')}</small>{/if}</div>
+    {#if service?.installed && service.lifecycle_managed}<div class="rf-actions">
+      {#if service.disabled}<button type="button" class="button" disabled={busy||!!editor} onclick={()=>lifecycle('enable')}>{tr('Включить службу и автозапуск','Enable service and autostart')}</button>
+      {:else if service.service_running||health}<button type="button" class="button" disabled={busy||!!editor} onclick={()=>lifecycle('stop')}>{tr('Остановить','Stop')}</button><button type="button" class="button" disabled={busy||!!editor} onclick={()=>lifecycle('restart')}>{tr('Перезапустить','Restart')}</button>
+      {:else}<button type="button" class="button primary" disabled={busy||!!editor} onclick={()=>lifecycle('start')}>{tr('Запустить','Start')}</button>{/if}
+      {#if !service.disabled&&service.autostart!==undefined}<button type="button" class="button" disabled={busy||!!editor} onclick={()=>lifecycle(service.autostart?'autostart-off':'autostart-on')}>{service.autostart?tr('Выключить автозапуск','Disable autostart'):tr('Включить автозапуск','Enable autostart')}</button>{/if}
+    </div>{/if}
+    {#if health?.monitoring}<div class="rf-actions"><span>{tr('Сетевой опрос','Network polling')}: {health.polling_enabled?tr('Включён','On'):tr('Выключен','Off')}</span><button type="button" class="button" disabled={busy||!!editor} onclick={()=>lifecycle(health.polling_enabled?'monitoring-off':'monitoring-on')}>{health.polling_enabled?tr('Выключить опрос','Disable polling'):tr('Включить опрос','Enable polling')}</button></div>{/if}
+    {#if issue}<p class="rf-error" role="alert">{issue}</p>{/if}{#if notice}<p role="status">{notice}</p>{/if}
+  </section>
+  <section class="panel rf-server-block">
+    <div class="rf-server-top"><div><h2>{tr('Устройства','Devices')}</h2><p aria-live="polite">{state==='loading'?tr('Проверяем модуль…','Checking module…'):state==='ready'?tr('Каталог доступен · редакция ','Catalogue available · revision ')+data.generation:state==='catalog-error'?tr('Модуль отвечает, каталог недоступен.','Module responds, catalogue unavailable.'):tr('Server Module не отвечает или не установлен.','Server Module is unavailable or not installed.')}</p></div><button class="button" type="button" disabled={busy||!!editor} onclick={refresh}>{tr('Обновить','Refresh')}</button></div>
     {#if state==='ready'}
+      <div class="rf-actions"><button type="button" class="button primary" disabled={busy||!!editor} onclick={()=>openEditor('device')}>{tr('Добавить устройство','Add device')}</button></div>
+      {#if editor}<div class="rf-editor">
+        {#if editor.kind==='device'}<h3>{tr('Устройство','Device')}</h3><label>{tr('Название','Name')} <input bind:value={editor.device.name} maxlength="160"/></label><label>{tr('Тип','Kind')} <select bind:value={editor.device.kind}>{#each Object.keys(names) as k}<option value={k}>{names[k][locale==='ru'?0:1]}</option>{/each}</select></label><label>{tr('Теги через запятую','Comma-separated tags')} <input bind:value={editor.tags}/></label><label class="rf-check"><input type="checkbox" bind:checked={editor.device.enabled}/> {tr('Включено','Enabled')}</label>
+        {:else if editor.kind==='connection'}<h3>{tr('Подключение и проверка','Connection and check')}</h3><label>{tr('Протокол','Protocol')} <select bind:value={editor.connection.protocol} onchange={changeProtocol}>{#each protocols as p}<option value={p}>{p.toUpperCase()}</option>{/each}</select></label>
+          {#if ['http','https'].includes(editor.connection.protocol)}<label>{tr('Тип сервиса','Service type')} <select bind:value={editor.connection.adapterId}>{#each adapters as a}<option value={a}>{a}</option>{/each}</select></label>{/if}
+          <label>{tr('Адрес или домен','Address or hostname')} <input bind:value={editor.connection.endpoints[0].host} maxlength="253" placeholder="server.example.org"/></label>
+          {#if editor.connection.protocol!=='icmp'}<label>{tr('Порт','Port')} <input type="number" min="1" max="65535" bind:value={editor.connection.endpoints[0].port}/></label>{/if}
+          <label>{tr('Область','Scope')} <select bind:value={editor.connection.endpoints[0].scope}><option value="external">{tr('Внешняя','External')}</option><option value="local">{tr('Локальная','Local')}</option></select></label><label>{tr('Интервал (сек.)','Interval (sec)')} <input type="number" min="30" max="3600" bind:value={editor.policy.intervalSec}/></label>
+          <label class="rf-check"><input type="checkbox" bind:checked={editor.connection.enabled}/> {tr('Подключение включено','Connection enabled')}</label><label class="rf-check"><input type="checkbox" bind:checked={editor.policy.enabled}/> {tr('Разрешить автоматические проверки доступности','Allow automatic availability checks')}</label><small>{tr('Проверка панели без входа и токенов; HTTPS проверяет сертификат, перенаправления не выполняются.','Panel reachability only, without login or tokens; HTTPS verifies certificates and does not follow redirects.')}</small>
+        {:else}<h3>{editor.kind==='delete-device'?tr('Удалить устройство и его подключения?','Remove device and its connections?'):tr('Удалить подключение и проверку?','Remove connection and check?')}</h3><p>{editor.name}</p>{/if}
+        <div class="rf-actions"><button type="button" class="button primary" disabled={busy} onclick={saveEditor}>{tr('Проверить и сохранить','Preview and save')}</button><button type="button" class="button" disabled={busy} onclick={cancelEdit}>{tr('Отмена','Cancel')}</button></div>
+      </div>{/if}
       <label class="rf-server-search">{tr('Поиск','Search')} <input bind:value={query} placeholder={tr('Имя, тип, тег','Name, kind, tag')}/></label>
+      {#if limited}<p>{tr('Достигнут лимит: 32 активные проверки.','Limit reached: 32 active checks.')}</p>{/if}
       <div class="rf-server-grid">
         {#each filtered as d (d.id)}
           <article class="rf-device"><h3>{d.name}</h3><p>{names[d.kind]?.[locale==='ru'?0:1]||d.kind} · {d.enabled?tr('Включено в каталоге','Enabled in catalogue'):tr('Выключено в каталоге','Disabled in catalogue')}</p>
-            <small>{tr('Доступность не проверялась','Availability not checked')}</small>
+            {#if !d.connections.some(c=>byConnection[c.id]?.length)}<small>{tr('Доступность не проверялась','Availability not checked')}</small>{/if}
             {#if d.tags.length}<p>{d.tags.join(' · ')}</p>{/if}
+            <div class="rf-actions"><button type="button" class="button" disabled={busy||!!editor} onclick={()=>openEditor('device',d.id)}>{tr('Изменить','Edit')}</button><button type="button" class="button" disabled={busy||!!editor} onclick={()=>openEditor('delete-device',d.id)}>{tr('Удалить','Delete')}</button></div>
             <h4>{tr('Подключения','Connections')} ({d.connections.length})</h4>
-            {#each d.connections as c (c.id)}<div class="rf-connection"><strong>{c.adapterId}</strong><span>{c.protocol} · {c.transport} · {c.purpose} · {c.enabled?tr('Включено','Enabled'):tr('Выключено','Disabled')}</span></div>{:else}<small>{tr('Нет подключений','No connections')}</small>{/each}
+            {#each d.connections as c (c.id)}<div class="rf-connection"><strong>{c.adapterId}</strong><span>{c.protocol} · {c.transport} · {c.purpose} · {c.enabled?tr('Включено','Enabled'):tr('Выключено','Disabled')}</span>
+              {#if byConnection[c.id]?.length}{@const last=byConnection[c.id].at(-1)}<p class="rf-check-result" class:good={last.status==='up'}>{checkLabel(last.status)} · {last.latencyMs} ms {last.httpStatus?'· HTTP '+last.httpStatus:''}</p><small>{new Date(last.at).toLocaleString(locale==='ru'?'ru-RU':'en-US')}{last.error?' · '+last.error:''}</small><details><summary>{tr('Последние проверки','Recent checks')}</summary>{#each [...byConnection[c.id]].reverse() as row}<small>{new Date(row.at).toLocaleTimeString()} · {checkLabel(row.status)} · {row.latencyMs} ms {row.error||''}</small>{/each}</details>{/if}
+              <div class="rf-actions"><button type="button" class="button" disabled={busy||!!editor} onclick={()=>openEditor('connection',d.id,c.id)}>{tr('Изменить подключение','Edit connection')}</button><button type="button" class="button" disabled={busy||!!editor} onclick={()=>openEditor('delete-connection',d.id,c.id)}>{tr('Удалить подключение','Delete connection')}</button></div></div>{:else}<small>{tr('Нет подключений','No connections')}</small>{/each}
+            <button type="button" class="button" disabled={busy||!!editor} onclick={()=>openEditor('connection',d.id)}>{tr('Добавить подключение','Add connection')}</button>
           </article>
         {:else}<p>{data.devices.length?tr('Ничего не найдено','No matching devices'):tr('Каталог пуст. Добавьте устройство в общем каталоге.','Catalogue empty. Add a device in the shared catalogue.')}</p>{/each}
       </div>
       <p><a class="button" href="/policy-objects">{tr('Открыть общий каталог','Open shared catalogue')}</a></p>
-    {:else if state==='unavailable'}
-      <p>{tr('Модуль опционален. Эта страница не запускает установку или службу.','The module is optional. This page never installs or starts it.')}</p>
-      <a class="button" href="/apps?tab=routerforge">{tr('Центр приложений','App Center')}</a>
-    {/if}
+    {:else if state==='unavailable'}<a class="button" href="/apps?tab=routerforge">{tr('Центр приложений','App Center')}</a>{/if}
     {#if health}<small>Server Module · {health.version}</small>{/if}
   </section>
-  <section class="panel rf-server-block"><h2>{tr('Возможности','Capabilities')}</h2><p>{tr('Мониторинг, SSH, SFTP и Vault пока недоступны. Нет сетевого опроса и удалённых действий.','Monitoring, SSH, SFTP and Vault are not available yet. No network polling or remote actions.')}</p><a class="button" href={routerForgeServerPreview.repository} target="_blank" rel="noopener noreferrer">{tr('Независимый rfs на GitHub','Standalone rfs on GitHub')}</a></section>
+  <section class="panel rf-server-block"><h2>{tr('Возможности','Capabilities')}</h2><p>{tr('ICMP, TCP, HTTP(S): проверки доступности. SSH, SFTP, Vault и авторизованные метрики панелей — следующие этапы. История хранится в памяти до перезапуска или изменения каталога.','ICMP, TCP, HTTP(S): reachability checks. SSH, SFTP, Vault and authenticated panel metrics are later stages. History is held in memory until restart or catalogue change.')}</p><a class="button" href={routerForgeServerPreview.repository} target="_blank" rel="noopener noreferrer">{tr('Независимый rfs на GitHub','Standalone rfs on GitHub')}</a></section>
 </div>
 <style>
- .rf-server-hub-page{min-width:0}.rf-server-block{padding:20px;margin-bottom:14px}.rf-server-top{display:flex;justify-content:space-between;gap:12px;align-items:start}.rf-server-block h2{margin:0 0 8px}.rf-server-search{display:grid;gap:6px;margin:12px 0}.rf-server-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.rf-device{border:1px solid var(--rf-border,var(--border));border-radius:9px;padding:14px;overflow-wrap:anywhere}.rf-device h3,.rf-device h4{margin:0 0 8px}.rf-device p{margin:6px 0}.rf-connection{display:grid;gap:4px;padding:8px 0;border-top:1px solid var(--rf-border,var(--border))}.rf-connection span,small{color:var(--rf-muted,var(--muted))}.rf-server-block p{line-height:1.5}@media(max-width:760px){.rf-server-grid{grid-template-columns:minmax(0,1fr)}.rf-server-block{padding:14px}}
+ .rf-server-hub-page{min-width:0}.rf-server-block{padding:20px;margin-bottom:14px}.rf-server-top{display:flex;justify-content:space-between;gap:12px;align-items:start}.rf-server-block h2{margin:0 0 8px}.rf-server-search{display:grid;gap:6px;margin:12px 0}.rf-server-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.rf-device{border:1px solid var(--rf-border,var(--border));border-radius:9px;padding:14px;overflow-wrap:anywhere;min-width:0}.rf-device h3,.rf-device h4{margin:0 0 8px}.rf-device p{margin:6px 0}.rf-connection{display:grid;gap:4px;padding:8px 0;border-top:1px solid var(--rf-border,var(--border))}.rf-connection span,small{color:var(--rf-muted,var(--muted))}.rf-block p{line-height:1.5}.rf-actions{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.rf-editor{display:grid;gap:10px;border:1px solid var(--rf-border,var(--border));border-radius:9px;padding:14px;margin:12px 0}.rf-editor label{display:grid;gap:4px;min-width:0}.rf-editor input,.rf-editor select{max-width:100%;min-width:0}.rf-editor label.rf-check{display:flex;align-items:center;gap:8px}.rf-error,.rf-check-result:not(.good){color:var(--danger,#c85e4c)}.rf-check-result.good{color:var(--success,#21966a)}.rf-connection details small{display:block;padding:2px 0}@media(max-width:760px){.rf-server-grid{grid-template-columns:minmax(0,1fr)}.rf-server-block{padding:14px}.rf-server-top{flex-wrap:wrap}}
 </style>

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "registry_id": "routerforge-community",
   "brand": "RouterForge",
-  "revision": "2b2e92a0f5be041e3b6bddce13e7a7e9c802ab64ee25bea9c1dab1e0a60314c2",
+  "revision": "6cba2fb8f462f96ede446110bb7dc32b3b2107c347c4590559bd4dea58076f84",
   "entries": [
     {
       "id": "adguardhome-keenetic",
@@ -1719,7 +1719,7 @@
       "kind": "module",
       "name": "RouterForge Server Module",
       "category": "Monitoring",
-      "description": "Опциональный каталог инфраструктуры RouterForge. Только чтение; сетевой мониторинг и удалённые действия недоступны.",
+      "description": "Каталог инфраструктуры RouterForge и проверки доступности ICMP, TCP, HTTP(S). Новая установка запускает службу; сетевой опрос включается отдельно.",
       "publisher": {
         "id": "routerforge",
         "name": "RouterForge",
@@ -1755,7 +1755,7 @@
           "routerforge-server-manager"
         ],
         "notes": [
-          "Опциональный модуль. Запуск требует явной активации."
+          "Свежая установка запускает службу и включает автозапуск. Сетевой опрос требует отдельного согласия."
         ],
         "preview_only": false
       },
@@ -1769,7 +1769,7 @@
           "routerforge-server-manager"
         ],
         "notes": [
-          "Опциональный модуль. Запуск требует явной активации."
+          "Обновление сохраняет настройку автозапуска и не включает сетевой опрос."
         ],
         "preview_only": false
       },
@@ -1792,7 +1792,8 @@
         ]
       },
       "capabilities": [
-        "device-catalog-read-only"
+        "device-catalog-read-only",
+        "availability-monitoring"
       ],
       "process_names": [
         "routerforge-server-manager"
@@ -1804,7 +1805,7 @@
         }
       },
       "manifest_id": "server-manager",
-      "manifest_sha256": "0804d76c0cffd23538107cf646d0d76de77349f16022ad060a215ad3b9437694",
+      "manifest_sha256": "b9e9945ae5e5b6925acb4889a57efbb60c973065e584065b17f0e3a9aaf22c45",
       "manifest_source": "marketplace/submissions/server-manager.json",
       "registry_source": "routerforge-community",
       "trust": {

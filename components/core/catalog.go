@@ -89,6 +89,7 @@ type catalogItem struct {
 	ServiceRunning   bool                    `json:"service_running"`
 	Disabled         bool                    `json:"disabled,omitempty"`
 	LifecycleManaged bool                    `json:"lifecycle_managed,omitempty"`
+	Autostart        *bool                   `json:"autostart,omitempty"`
 	Web              *catalogWebMetadata     `json:"web,omitempty"`
 	WebPort          int                     `json:"web_port,omitempty"`
 	WebPortSource    string                  `json:"web_port_source,omitempty"`
@@ -547,6 +548,10 @@ func finalizeCatalogItem(item *catalogItem, installed map[string]string, process
 		item.Service = moduleLifecycleServicePath(spec, exists)
 		item.Disabled = exists(moduleLifecycleDisabledMarker(item.ID))
 		item.ServiceRunning = moduleLifecycleRuntimeState(spec, processes)
+		if item.ID == "server-manager" && item.Installed && serverManagerLifecycleV2() {
+			enabled := !item.Disabled && exists(spec.EnableMarkers[0])
+			item.Autostart = &enabled
+		}
 	}
 
 	if item.WebRequiresPackage != "" {

@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -183,6 +185,29 @@ func moduleLifecycleResultMatches(item *catalogItem, running, disabled bool) boo
 	return item != nil && item.Installed && item.ServiceRunning == running && item.Disabled == disabled
 }
 
+// Core-first upgrades can temporarily pair this Core with the r1492 module.
+// Keep the previous start contract until the installed package advertises v2.
+func serverManagerLifecycleV2() bool {
+	const path = "/opt/share/routerforge/modules/server-manager/manifest.json"
+	st, err := os.Lstat(path)
+	if err != nil || !st.Mode().IsRegular() || st.Size() > 8192 {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, 8193))
+	if err != nil || len(b) > 8192 {
+		return false
+	}
+	var m struct {
+		ID               string `json:"id"`
+		LifecycleVersion int    `json:"lifecycle_version"`
+	}
+	return json.Unmarshal(b, &m) == nil && m.ID == "server-manager" && m.LifecycleVersion == 2
+}
 func runModuleLifecycleAction(ctx context.Context, id, action string) (map[string]any, error) {
 	leaseRelease, leaseErr := acquireCorePackageMutation()
 	if leaseErr != nil {
@@ -219,21 +244,56 @@ func runModuleLifecycleAction(ctx context.Context, id, action string) (map[strin
 
 	disabledMarker := moduleLifecycleDisabledMarker(id)
 	disabled := disabledMarker != "" && pathExists(disabledMarker)
+	independent := id == "server-manager" && serverManagerLifecycleV2()
 
 	var (
 		output string
 		err    error
 	)
 
+	// Monitoring is a separate explicit opt-in, even for pre-existing check policies.
+	if id == "server-manager" && (action == "monitoring-on" || action == "monitoring-off") {
+		if !independent {
+			return nil, &moduleLifecycleFailure{Status: http.StatusConflict, Detail: "update Server Module first"}
+		}
+		marker := "/opt/etc/routerforge/server-manager.monitoring-enabled"
+		if action == "monitoring-on" {
+			err = safety.WriteFileAtomic(marker, nil, 0600)
+		} else if err = os.Remove(marker); errors.Is(err, os.ErrNotExist) {
+			err = nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true, "id": id, "action": action}, nil
+	}
+	// Server Module separates boot preference from transient runtime control.
+	if id == "server-manager" && (action == "autostart-on" || action == "autostart-off") {
+		if !independent {
+			return nil, &moduleLifecycleFailure{Status: http.StatusConflict, Detail: "update Server Module first"}
+		}
+		if disabled && action == "autostart-on" {
+			return nil, &moduleLifecycleFailure{Status: http.StatusConflict, Detail: "module is disabled; enable it first"}
+		}
+		if err := moduleLifecycleSetEnableMarkers(spec, action == "autostart-on"); err != nil {
+			return nil, err
+		}
+		next := refreshCatalog()
+		return map[string]any{"ok": true, "id": id, "action": action, "autostart": action == "autostart-on", "catalog": next}, nil
+	}
 	switch action {
 	case "start":
 		if disabled {
 			return nil, &moduleLifecycleFailure{Status: http.StatusConflict, Detail: "module is disabled; enable it first"}
 		}
-		if markerErr := moduleLifecycleSetEnableMarkers(spec, true); markerErr != nil {
-			return nil, markerErr
+		if independent {
+			output, err = moduleLifecycleRunInit(ctx, service, "manual-start")
+		} else {
+			if markerErr := moduleLifecycleSetEnableMarkers(spec, true); markerErr != nil {
+				return nil, markerErr
+			}
+			output, err = moduleLifecycleRunInit(ctx, service, "start")
 		}
-		output, err = moduleLifecycleRunInit(ctx, service, "start")
 		if err == nil {
 			err = moduleLifecycleWait(spec, true, 4*time.Second)
 		}
@@ -242,10 +302,14 @@ func runModuleLifecycleAction(ctx context.Context, id, action string) (map[strin
 		if disabled {
 			return nil, &moduleLifecycleFailure{Status: http.StatusConflict, Detail: "module is disabled; enable it first"}
 		}
-		if markerErr := moduleLifecycleSetEnableMarkers(spec, true); markerErr != nil {
-			return nil, markerErr
+		if independent {
+			output, err = moduleLifecycleRunInit(ctx, service, "manual-restart")
+		} else {
+			if markerErr := moduleLifecycleSetEnableMarkers(spec, true); markerErr != nil {
+				return nil, markerErr
+			}
+			output, err = moduleLifecycleRunInit(ctx, service, "restart")
 		}
-		output, err = moduleLifecycleRunInit(ctx, service, "restart")
 		if err == nil {
 			err = moduleLifecycleWait(spec, true, 4*time.Second)
 		}

@@ -1,13 +1,29 @@
 #!/bin/sh
 set -eu
-# Preserve prior explicit boot opt-in across upgrades. Never create it here.
-# A fresh installation has no marker and stays stopped.
+# Fresh install is explicit opt-in. Upgrade preserves boot preference.
 if [ "${RF_APP_TRANSACTION_LEASE_FD:-}" = 3 ]; then
     exec 3>&-
     unset RF_APP_TRANSACTION_LEASE_FD RF_APP_TRANSACTION_PROFILING_INTENT
 fi
-[ -f /opt/etc/routerforge/server-manager.enabled ] || exit 0
-[ ! -f /opt/etc/routerforge/modules-disabled/server-manager ] || exit 0
-[ -f /opt/etc/routerforge/module-abi-v1 ] || exit 1
+ROOT=/opt/etc/routerforge
+PENDING=$ROOT/server-manager.first-install
+[ -f "$ROOT/module-abi-v1" ] || exit 1
 [ -x /opt/etc/init.d/S99routerforge-server-manager ] || exit 1
+if [ -f "$ROOT/modules-disabled/server-manager" ]; then
+    rm -f "$PENDING"
+    exit 0
+fi
+if [ -f "$PENDING" ]; then
+    (umask 022; : > "$ROOT/server-manager.enabled")
+    rm -f "$ROOT/server-manager.monitoring-enabled"
+    rm -f "$PENDING"
+fi
+[ -f "$ROOT/server-manager.enabled" ] || exit 0
+mkdir -p /opt/var/run
 /opt/etc/init.d/S99routerforge-server-manager start
+n=0
+while [ ! -S /opt/var/run/routerforge-server-manager.sock ]; do
+    n=$((n+1))
+    [ "$n" -le 5 ] || { echo 'SERVER_MANAGER_SOCKET_NOT_READY' >&2; exit 1; }
+    sleep 1
+done

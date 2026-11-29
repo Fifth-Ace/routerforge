@@ -228,6 +228,8 @@ jobs:
                   DNS_FRONTEND=true
                   GO=true
                   CROSS=true
+                  REGISTRY=true
+                  RELEASE=true
                   ;;
 
                 components/core/frontend/*|modules/server-manager/*|scripts/verify-server-manager-browser.py)

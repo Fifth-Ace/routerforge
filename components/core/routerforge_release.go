@@ -200,6 +200,9 @@ func routerForgeReleaseIndexAssetName() string {
 	if !releaseChannelSupported(channel, target) {
 		return ""
 	}
+	if channel == "dev" {
+		return releasetransport.DevFullIndexAsset
+	}
 	if target == "aarch64-3.10" {
 		return fmt.Sprintf("routerforge-%s-index.json", channel)
 	}
@@ -237,6 +240,9 @@ func routerForgeReleaseCachePath() string {
 	channel := normalizedReleaseChannel()
 	target := normalizedReleaseTarget()
 	name := "release-index-" + channel
+	if channel == "dev" {
+		name += "-full"
+	}
 
 	if target != "aarch64-3.10" {
 		name += "-" + target
@@ -280,7 +286,7 @@ func routerForgeReleaseSnapshot() (routerForgeReleaseIndex, routerForgeReleaseSt
 
 		if supported {
 			if data, err := os.ReadFile(routerForgeReleaseCachePath()); err == nil {
-				if cached, parseErr := parseRouterForgeReleaseIndex(data); parseErr == nil {
+				if cached, parseErr := parseRouterForgeReleaseTransportIndex(data); parseErr == nil {
 					routerForgeReleaseState.doc = cached
 					routerForgeReleaseState.status.Source = "cache"
 				}
@@ -406,7 +412,7 @@ func refreshRouterForgeReleaseIndex() {
 	for _, candidate := range routerForgeReleaseIndexURLs() {
 		data, err = fetchRouterForgeReleaseIndexURL(client, candidate)
 		if err == nil {
-			doc, err = parseRouterForgeReleaseIndex(data)
+			doc, err = parseRouterForgeReleaseTransportIndex(data)
 		}
 		if err == nil && releasetransport.IsMirror(candidate) && !releasetransport.MirrorIndexMatches(data, trusted) {
 			err = fmt.Errorf("Forgejo rolling index has no matching trusted snapshot")
@@ -466,6 +472,30 @@ func validateCatalogReleaseMetadata(release catalogRelease, target string) error
 		}
 	}
 	return nil
+}
+
+// Keep legacy parsing available for the pinned transition tests, but the new
+// Dev transport accepts only the complete release. A legacy cache or a
+// truncated full index must not silently hide the optional Server Module.
+func parseRouterForgeReleaseTransportIndex(data []byte) (routerForgeReleaseIndex, error) {
+	doc, err := parseRouterForgeReleaseIndex(data)
+	if err != nil || doc.Channel != "dev" {
+		return doc, err
+	}
+	expected := map[string]bool{}
+	for _, name := range []string{"core", "dns", "admin", "monitoring", "network-tools", "nfqws-manager", "antiscan-manager", "port-access-manager", "crowdsec-manager", "dns-router", "profiling", "server-manager"} {
+		expected["routerforge-"+name] = true
+	}
+	if doc.Target != "aarch64-3.10" || len(doc.Components) != len(expected) {
+		return doc, fmt.Errorf("unexpected full Dev release set")
+	}
+	for _, row := range doc.Components {
+		if !expected[row.Package] {
+			return doc, fmt.Errorf("unexpected full Dev package %q", row.Package)
+		}
+		delete(expected, row.Package)
+	}
+	return doc, nil
 }
 
 func parseRouterForgeReleaseIndex(data []byte) (routerForgeReleaseIndex, error) {
@@ -536,6 +566,9 @@ func applyRouterForgeReleasePlanMetadata(plan *catalogInstallPlan, release catal
 	plan.Repository = tag
 	plan.RepositoryURL = base
 	plan.ChecksumURL = base + "/" + tag + "-SHA256SUMS"
+	if release.Channel == "dev" {
+		plan.ChecksumURL = base + "/" + releasetransport.DevFullSumsAsset
+	}
 	if target != "" {
 		plan.AssetTemplate = "{package}_{version}_" + target + ".ipk"
 	}

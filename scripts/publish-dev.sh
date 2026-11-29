@@ -11,6 +11,8 @@ BUILD_CONFIG=dist/routerforge-dev-build-config.json
 CANDIDATE=dist/routerforge-dev-candidate-index.json
 FINAL=dist/routerforge-dev-index.json
 SUMS=dist/routerforge-dev-SHA256SUMS
+FULL=dist/routerforge-dev-full-index.json
+FULL_SUMS=dist/routerforge-dev-full-SHA256SUMS
 BOOTSTRAP=dist/routerforge-dev-bootstrap.sh
 CURRENT=/tmp/routerforge-dev-current-assets.txt
 
@@ -38,7 +40,7 @@ VERSION="1~dev.r${GITHUB_RUN_NUMBER}.${SHORT_SHA}"
 ASSET_VERSION="$(printf '%s' "$VERSION" | tr '~' '-')"
 
 mkdir -p dist
-rm -f "$BUILD_CONFIG" "$CANDIDATE" "$FINAL" "$SUMS" "$BOOTSTRAP" "$CURRENT"
+rm -f "$BUILD_CONFIG" "$CANDIDATE" "$FINAL" "$SUMS" "$FULL" "$FULL_SUMS" "$BOOTSTRAP" "$CURRENT"
 
 python3 - "$BASE_CONFIG" "$BUILD_CONFIG" "$VERSION" <<'PY'
 import json
@@ -77,10 +79,10 @@ python3 scripts/build_routerforge_channel.py \
     --target "$TARGET"
 
 test -s "$CANDIDATE"
-# W4.2D: older deployed workers admit only the original exact 11-set.
-# Build and verify all 12, but keep the published index/bootstrap/assets on 11
-# until the bridge Core and an offline-client recovery route are accepted.
+# W4.2G: keep the original 11-set endpoint indefinitely. New Core uses
+# the separate full endpoint; both projections share the same built IPKs.
 python3 scripts/project-dev-bridge.py "$CANDIDATE" "$FINAL" "$GITHUB_SHA" "$VERSION"
+cp "$CANDIDATE" "$FULL"
 
 python3 scripts/render_bootstrap.py \
     --channel dev \
@@ -89,33 +91,7 @@ python3 scripts/render_bootstrap.py \
 
 sh -n "$BOOTSTRAP"
 
-python3 - "$FINAL" "$SUMS" "$CURRENT" <<'PY'
-import json
-import sys
-
-index_path, sums_path, current_path = sys.argv[1:4]
-
-with open(index_path, "r", encoding="utf-8") as fh:
-    doc = json.load(fh)
-
-if doc.get("channel") != "dev":
-    raise SystemExit("generated index is not dev")
-
-if doc.get("target") != "aarch64-3.10":
-    raise SystemExit("generated dev index is not ARM64")
-
-components = doc.get("components", [])
-if not components:
-    raise SystemExit("generated dev index is empty")
-
-with open(sums_path, "w", encoding="utf-8") as sums, \
-     open(current_path, "w", encoding="utf-8") as current:
-    for item in components:
-        asset = item["asset"]
-        digest = item["sha256"]
-        sums.write(f"{digest}  {asset}\n")
-        current.write(asset + "\n")
-PY
+python3 scripts/verify-dev-dual-index.py prepare "$CANDIDATE" "$FINAL" "$FULL" "$SUMS" "$FULL_SUMS" "$CURRENT"
 
 verify_plain() {
     package="$1"
@@ -157,14 +133,16 @@ if [ "${1:-}" = "--validate-only" ]; then
     [ "${GITHUB_REF:-}" = refs/heads/dev ]
     python3 scripts/verify-server-manager-ipk.py --contract
     [ "$(wc -l < "$SUMS")" -eq 11 ]
-    (cd dist && sha256sum -c routerforge-dev-SHA256SUMS)
-    echo 'W4_DEV_RELEASE_BUILD: PASS / 12 BUILT / 11 BRIDGE / NO PUBLISH'
+    [ "$(wc -l < "$FULL_SUMS")" -eq 12 ]
+    (cd dist && sha256sum -c routerforge-dev-SHA256SUMS && sha256sum -c routerforge-dev-full-SHA256SUMS)
+    echo 'W4_DEV_RELEASE_BUILD: PASS / 12 BUILT / 11 LEGACY + 12 FULL / NO PUBLISH'
     exit 0
 fi
 [ "$#" -eq 0 ]
 # Actual publication must pass the same transition checks on its own artifacts.
 [ "$(wc -l < "$SUMS")" -eq 11 ]
-(cd dist && sha256sum -c routerforge-dev-SHA256SUMS)
+[ "$(wc -l < "$FULL_SUMS")" -eq 12 ]
+(cd dist && sha256sum -c routerforge-dev-SHA256SUMS && sha256sum -c routerforge-dev-full-SHA256SUMS)
 sh scripts/verify-dev-transition.sh
 
 upload_release_asset() {
@@ -301,13 +279,19 @@ done < "$CURRENT"
 echo "DEV_PACKAGE_REMOTE_DIGESTS=PASS"
 
 upload_release_asset "$SUMS"
-upload_release_asset "$BOOTSTRAP"
+upload_release_asset "$FULL_SUMS"
 
 verify_remote_digest "$(basename "$SUMS")" "$SUMS"
-verify_remote_digest "$(basename "$BOOTSTRAP")" "$BOOTSTRAP"
+verify_remote_digest "$(basename "$FULL_SUMS")" "$FULL_SUMS"
 
 # The index is the App Center switch point. Publish it only after every package
 # and supporting metadata asset exists under the exact expected name and digest.
+# Publish the full endpoint first: any Core reachable via the new legacy
+# endpoint must already have its own full index available.
+upload_release_asset "$FULL"
+verify_remote_digest "$(basename "$FULL")" "$FULL"
+upload_release_asset "$BOOTSTRAP"
+verify_remote_digest "$(basename "$BOOTSTRAP")" "$BOOTSTRAP"
 upload_release_asset "$FINAL"
 verify_remote_digest "$(basename "$FINAL")" "$FINAL"
 echo "DEV_METADATA_REMOTE_DIGESTS=PASS"

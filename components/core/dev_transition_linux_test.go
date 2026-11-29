@@ -16,7 +16,7 @@ func TestW4DevTransition(t *testing.T) {
 	if side == "" {
 		t.Skip("explicit CI transition acceptance only")
 	}
-	if side != "old" && side != "new" {
+	if side != "old" && side != "bridge" && side != "new" {
 		t.Fatal("invalid side")
 	}
 	read := func(key string) []byte {
@@ -37,7 +37,32 @@ func TestW4DevTransition(t *testing.T) {
 		routerForgeRegistryState.mu.Unlock()
 	})
 	releaseChannel, releaseTarget = "dev", "aarch64-3.10"
-	const previous = "1~dev.r1486.3fdfe53771c0"
+	wantIndex := "routerforge-dev-index.json"
+	wantCache := "/opt/var/cache/routerforge/release-index-dev.json"
+	wantSums := "routerforge-dev-SHA256SUMS"
+	if side == "new" {
+		wantIndex = "routerforge-dev-full-index.json"
+		wantCache = "/opt/var/cache/routerforge/release-index-dev-full.json"
+		wantSums = "routerforge-dev-full-SHA256SUMS"
+	}
+	if routerForgeReleaseIndexAssetName() != wantIndex || routerForgeReleaseCachePath() != wantCache {
+		t.Fatal("wrong release endpoint or cache namespace")
+	}
+	for _, u := range routerForgeReleaseIndexURLs() {
+		if !strings.HasSuffix(u, "/"+wantIndex) {
+			t.Fatal("wrong release URL", u)
+		}
+	}
+	p := catalogInstallPlan{Method: "routerforge-release"}
+	applyRouterForgeReleasePlanMetadata(&p, catalogRelease{Channel: "dev"}, "aarch64-3.10")
+	if !strings.HasSuffix(p.ChecksumURL, "/"+wantSums) {
+		t.Fatal("wrong checksum endpoint", p.ChecksumURL)
+	}
+	t.Log("DEV ENDPOINT / CACHE / SUMS: PASS", side, wantIndex)
+	previous := "1~dev.r1486.3fdfe53771c0"
+	if side == "bridge" {
+		previous = "1~dev.r1490.7ec42590797c"
+	}
 	const server = "routerforge-server-manager"
 	const core = "routerforge-core"
 	registry, err := parseRouterForgeRegistry(read("RF_TRANSITION_REGISTRY"))

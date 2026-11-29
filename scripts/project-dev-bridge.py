@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Temporary W4.2D migration: build 12, expose only the legacy 11-set.
+"""Permanent compatibility projection: expose the legacy 11-set alongside the full 12-set.
 Never derive the package set from the live remote index. No network or publish.
 """
 import hashlib
@@ -52,7 +52,7 @@ def main():
     candidate = json.loads(src.read_text(encoding='utf-8'))
     bridge = project(candidate, src.parent, commit, version)
     out.write_text(json.dumps(bridge, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-    print('W4_DEV_BRIDGE_PROJECTION: PASS / 12 verified assets / exact 11 public entries / Server Module withheld', flush=True)
+    print('W4_DEV_BRIDGE_PROJECTION: PASS / 12 verified assets / exact 11 legacy entries / Server Module omitted from legacy', flush=True)
 
 
 if __name__ == '__main__':

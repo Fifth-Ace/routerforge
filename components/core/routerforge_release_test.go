@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 )
@@ -312,4 +313,41 @@ func TestApplyRouterForgeReleasePlanMetadataUsesActiveChannel(t *testing.T) {
 	if plan.AssetTemplate != "{package}_{version}_aarch64-3.10.ipk" {
 		t.Fatalf("asset_template=%q", plan.AssetTemplate)
 	}
+}
+
+func TestW4DevFullTransport(t *testing.T) {
+	if os.Getenv("RF_TRANSITION_SIDE") != "new" {
+		t.Skip("actual Dev publication artifacts required")
+	}
+	oldChannel, oldTarget := releaseChannel, releaseTarget
+	defer func() { releaseChannel, releaseTarget = oldChannel, oldTarget }()
+	releaseChannel, releaseTarget = "dev", "aarch64-3.10"
+	read := func(key string) []byte {
+		b, e := os.ReadFile(os.Getenv(key))
+		if e != nil {
+			t.Fatal(e)
+		}
+		return b
+	}
+	full := read("RF_TRANSITION_FULL")
+	legacy := read("RF_TRANSITION_BRIDGE")
+	if _, e := parseRouterForgeReleaseTransportIndex(full); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := parseRouterForgeReleaseTransportIndex(legacy); e == nil {
+		t.Fatal("legacy index accepted as full")
+	}
+	var d routerForgeReleaseIndex
+	if e := json.Unmarshal(full, &d); e != nil {
+		t.Fatal(e)
+	}
+	d.Components[0].Package = "routerforge-unknown"
+	b, e := json.Marshal(d)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = parseRouterForgeReleaseTransportIndex(b); e == nil {
+		t.Fatal("unknown full package accepted")
+	}
+	t.Log("FULL DEV TRANSPORT / EXACT PACKAGE SET: PASS")
 }

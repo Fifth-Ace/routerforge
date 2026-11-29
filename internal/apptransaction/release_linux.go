@@ -154,7 +154,7 @@ func FetchDevPlan(ctx context.Context, id, expectedCommit string, selected []str
 
 func fetchDevPlan(ctx context.Context, client *http.Client, id, expectedCommit string, selected []string, trustedIndex []byte) (Plan, error) {
 	var last error
-	for _, source := range releasetransport.Candidates("routerforge-dev", "routerforge-dev-index.json") {
+	for _, source := range releasetransport.Candidates("routerforge-dev", releasetransport.DevFullIndexAsset) {
 		if err := ctx.Err(); err != nil {
 			return Plan{}, err
 		}
@@ -168,6 +168,10 @@ func fetchDevPlan(ctx context.Context, client *http.Client, id, expectedCommit s
 		}
 		// expectedCommit is supplied by the trusted caller, never by the mirror.
 		// A successful HTTP response with mismatched provenance is not a fallback trigger.
+		var idx releaseIndex
+		if err := json.Unmarshal(b, &idx); err != nil || len(idx.Components) != 12 {
+			return Plan{}, errors.New("unexpected full Dev release snapshot")
+		}
 		return FreezeDevPlan(b, id, expectedCommit, selected)
 	}
 	return Plan{}, fmt.Errorf("release index unavailable: %w", last)

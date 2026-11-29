@@ -223,7 +223,7 @@ jobs:
                   RELEASE=true
                   ;;
 
-                scripts/project-dev-bridge.py|scripts/verify-dev-transition.sh|components/core/dev_transition_linux_test.go)
+                scripts/project-dev-bridge.py|scripts/verify-dev-dual-index.py|tests/test_dev_dual_index.py|scripts/verify-dev-transition.sh|components/core/dev_transition_linux_test.go)
                   CORE_FRONTEND=true
                   GO=true
                   CROSS=true

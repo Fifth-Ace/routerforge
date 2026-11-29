@@ -82,8 +82,27 @@ func TestStageMirrorFailover(t *testing.T) {
 		})
 	}
 }
-func TestMirrorIndexExpectedCommit(t *testing.T) {
+func fullIndexFixture() releaseIndex {
 	idx := indexFixture()
+	row := idx.Components[0]
+	row.Package = "routerforge-server-manager"
+	row.Asset = row.Package + "_" + strings.ReplaceAll(row.Version, "~", "-") + "_" + idx.Target + ".ipk"
+	row.URL, row.CanonicalURL = legacyReleaseBase+row.Asset, releaseBase+row.Asset
+	idx.Components = append(idx.Components, row)
+	return idx
+}
+
+func TestFullIndexRejectsLegacyEndpointContent(t *testing.T) {
+	idx := indexFixture()
+	c := releaseClient()
+	c.Transport = transportFunc(func(r *http.Request) (*http.Response, error) { return fixtureResponse(encodeIndex(t, idx), 200), nil })
+	if _, err := fetchDevPlan(context.Background(), c, "frozen", idx.Commit, []string{"routerforge-core"}, nil); err == nil {
+		t.Fatal("accepted legacy content on full endpoint")
+	}
+}
+
+func TestMirrorIndexExpectedCommit(t *testing.T) {
+	idx := fullIndexFixture()
 	var seen []string
 	c := releaseClient()
 	c.Transport = transportFunc(func(r *http.Request) (*http.Response, error) {
@@ -96,7 +115,7 @@ func TestMirrorIndexExpectedCommit(t *testing.T) {
 	if _, err := fetchDevPlan(context.Background(), c, "frozen", idx.Commit, []string{"routerforge-core"}, encodeIndex(t, idx)); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(seen, releasetransport.Candidates("routerforge-dev", "routerforge-dev-index.json")) {
+	if !reflect.DeepEqual(seen, releasetransport.Candidates("routerforge-dev", releasetransport.DevFullIndexAsset)) {
 		t.Fatal(seen)
 	}
 	other := strings.Repeat("c", 40)
@@ -109,7 +128,7 @@ func TestMirrorIndexExpectedCommit(t *testing.T) {
 }
 
 func TestMirrorIndexRequiresExactTrustedBytes(t *testing.T) {
-	idx := indexFixture()
+	idx := fullIndexFixture()
 	trusted := encodeIndex(t, idx)
 	idx.Components[0].SHA256 = strings.Repeat("f", 64)
 	changed := encodeIndex(t, idx)

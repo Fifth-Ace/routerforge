@@ -15,6 +15,11 @@ const GitHubBase = "https://github.com/Fifth-Ace/routerforge/releases/download/"
 const LegacyBase = "https://github.com/Fifth-Ace/dns-monitor/releases/download/"
 const ForgejoBase = "https://git.fifthace.ru/FifthAce/routerforge/releases/download/"
 
+// DevFullIndexAsset is a separate rolling endpoint. The original index must
+// always remain an exact 11-package projection for older deployed Workers.
+const DevFullIndexAsset = "routerforge-dev-full-index.json"
+const DevFullSumsAsset = "routerforge-dev-full-SHA256SUMS"
+
 func safeSegment(s string) bool {
 	if s == "" || s == "." || strings.Contains(s, "..") {
 		return false

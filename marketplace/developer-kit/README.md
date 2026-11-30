@@ -47,3 +47,5 @@ Changing this manifest does **not** remove project verification.
 `VERIFIED` confirms project/publisher identity.
 
 It does not grant permanent permission to execute arbitrary install/update/remove code. Lifecycle actions continue to use RouterForge lifecycle safety rules.
+
+See the [current App Center contract](../../docs/MARKETPLACE.md) for channel topology. Project verification and release availability remain separate.

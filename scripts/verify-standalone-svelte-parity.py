@@ -17,7 +17,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 from PIL import Image, ImageChops
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 
 BASE = '280040812dcd97940bfe89de2ba8f6fae3afbd53'
 
@@ -164,6 +164,55 @@ def extend_network_e10_reference(page):
     }""")
 
 
+
+# W4.G: extend the pinned historical reference only for the approved chart
+# redesign. Use the legacy observations, never read or copy the candidate DOM.
+# Full-page pixel comparison, dimensions, and API comparison remain unchanged.
+def extend_network_chart_reference(page):
+    page.evaluate("""() => {
+        const ns='http://www.w3.org/2000/svg';
+        const create=(name,attrs)=>{const e=document.createElementNS(ns,name);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,v);return e;};
+        for (const id of ['availability','rtt','loss','sessions']) {
+            const svg=document.querySelector('#spark-'+id+' svg');
+            if(!svg)throw Error('CHART_REFERENCE_ANCHOR '+id);
+            const old=svg.querySelector('polyline');
+            if(!old)continue;
+            const pts=old.getAttribute('points').trim().split(/\\s+/).map(pair=>pair.split(',').map(Number));
+            const calls=window.__calls;
+            const n=id==='sessions'?calls.filter(c=>['/summary','/flow-explorer','/flows'].includes(c.path)).length:calls.filter(c=>c.path==='/doctor').length;
+            if(n===1){pts.splice(1);pts[0][0]=100;}
+            if(!pts.length)throw Error('CHART_REFERENCE_EMPTY '+id);
+            const color=id==='loss'?'var(--red)':'var(--accent)', fill='rf-mini-'+id;
+            svg.replaceChildren();svg.setAttribute('preserveAspectRatio','none');
+            const defs=create('defs',{}), grad=create('linearGradient',{id:fill,x1:'0',y1:'0',x2:'0',y2:'1'});
+            grad.append(create('stop',{offset:'0%','stop-color':color,'stop-opacity':'.26'}),create('stop',{offset:'100%','stop-color':color,'stop-opacity':'.025'}));
+            defs.append(grad);svg.append(defs);
+            for(const y of [6,17,28])svg.append(create('line',{x1:0,x2:100,y1:y,y2:y,stroke:'var(--line)','stroke-opacity':'.55','stroke-dasharray':'3 4','vector-effect':'non-scaling-stroke'}));
+            if(pts.length===1){svg.append(create('circle',{cx:pts[0][0],cy:pts[0][1],r:1.8,fill:color}));continue;}
+            let d='M'+pts[0].join(',');
+            for(let i=1;i<pts.length;i++){const a=pts[i-1],b=pts[i],mid=(a[0]+b[0])/2;d+=' C'+mid+','+a[1]+' '+mid+','+b[1]+' '+b.join(',');}
+            const area=create('path',{class:'area',d:d+' L'+pts.at(-1)[0]+',32 L'+pts[0][0]+',32 Z'});area.style.fill='url(#'+fill+')';
+            svg.append(area,create('path',{class:'line',d,'stroke-linecap':'round','stroke-linejoin':'round'}));
+        }
+    }""")
+
+
+def check_network_chart(page, scenario, viewport):
+    if scenario != 'doctor': return
+    # Initial session history has at least one real observation. The explicit
+    # doctor run in E10 has exactly one measurement and must not invent a line.
+    session=page.locator('#spark-sessions svg')
+    assert session.locator('linearGradient').count()==1, 'W4G_SESSION_GRADIENT'
+    assert session.locator('path.line').count() or session.locator('circle').count(), 'W4G_SESSION_DATA'
+    for id in ('availability','rtt','loss'):
+        plot=page.locator('#spark-'+id+' svg')
+        assert plot.locator('circle').count()==1, 'W4G_SINGLE_SAMPLE '+id
+        assert plot.locator('path.line').count()==0, 'W4G_INVENTED_SAMPLE '+id
+    assert page.locator('svg linearGradient[id^="rf-mini-"]').count()==4, 'W4G_GRADIENT_COUNT'
+    assert page.evaluate("() => {const a=[...document.querySelectorAll('svg linearGradient[id^=rf-mini-]')].map(e=>e.id);return new Set(a).size===a.length;}"), 'W4G_GRADIENT_COLLISION'
+    print(f'W4G_NETWORK_CHARTS: PASS / {viewport}',flush=True)
+
+
 def check_network_e10(page, scenario, viewport):
     # Exercise the production bundle only, after unmodified parity evidence.
     # No real network is involved; the original fixture intercepts every fetch.
@@ -297,6 +346,7 @@ def check(module:str,repo:Path,browser,out:Path,viewport:int,scenario:str,url:st
             extend_network_reference(page)
         if module=='network-tools' and which=='legacy':
             extend_network_e10_reference(page)
+            extend_network_chart_reference(page)
         if errors:raise AssertionError(f'JAVASCRIPT_ERRORS: {module} {which} {scenario} {errors[:2]}')
         if module=='antiscan-manager':
             contents[which]=page.locator('#configState').inner_text()
@@ -339,6 +389,7 @@ def check(module:str,repo:Path,browser,out:Path,viewport:int,scenario:str,url:st
         if module=='network-tools' and which=='svelte' and scenario in ('doctor','probes'):
             check_network_picker(page, scenario, viewport)
             check_network_e10(page, scenario, viewport)
+            check_network_chart(page, scenario, viewport)
             if errors:raise AssertionError(f'E02_PICKER_JAVASCRIPT_ERRORS: {errors[:2]}')
         page.close()
     if Image.open(shots['legacy']).size != Image.open(shots['svelte']).size:
@@ -383,6 +434,59 @@ def check(module:str,repo:Path,browser,out:Path,viewport:int,scenario:str,url:st
         raise AssertionError(f'PIXEL_DRIFT: {module} {scenario} {viewport}: {diff} pixels')
     print(f'BROWSER_{module}_{scenario}_{viewport}: PASS / significant_pixels={diff} / rgb_tolerance=2/255 / API_EQUAL')
 
+def check_dns_charts(browser, repo, out):
+    front=repo/'modules/dns/frontend/build'
+    assert (front/'index.html').is_file(), 'W4G_DNS_BUILD_MISSING'
+    points=[{'time':f'2026-11-30T00:0{i}:00Z','requests':v,'fallbacks':f,'errors':e,'timeouts':t}
+            for i,v,f,e,t in [(0,100,0,1,0),(1,None,1,None,0),(3,40,0,0,2),(4,50,0,1,0)]]
+    with server(front,'dns') as url:
+        for locale,viewport in [('ru',1280),('en',375)]:
+            page=browser.new_page(viewport={'width':viewport,'height':900},device_scale_factor=1)
+            errors=[];unknown=[]
+            page.on('pageerror',lambda e:errors.append(str(e)))
+            def fixture(route):
+                u=urlsplit(route.request.url)
+                if u.hostname not in ('127.0.0.1','localhost'):
+                    route.abort('blockedbyclient');return
+                if u.path.startswith('/api/modules/dns/ui/'):
+                    fulfill_compiled_route(route,front,'dns');return
+                if route.request.method!='GET':
+                    unknown.append(route.request.method+' '+u.path);route.abort();return
+                if u.path=='/api/modules/dns/history':
+                    empty='minutes=60' in u.query
+                    body={'minutes':60 if empty else 5,'points':[] if empty else points,'coverage':0 if empty else .6,'sufficient':False}
+                elif u.path=='/api/modules/dns/info':body={}
+                elif u.path=='/api/modules/dns/resolvers':body={'resolvers':[]}
+                elif u.path=='/api/modules/dns/snapshot':body={}
+                elif u.path=='/api/modules/dns/plain-dns':body={'resolvers':[],'recent':[]}
+                elif u.path=='/api/modules/dns-router/service/status':
+                    route.fulfill(status=404,content_type='application/json',body='{}');return
+                else:
+                    if u.path.startswith('/api/'):unknown.append(u.path)
+                    route.abort('blockedbyclient');return
+                route.fulfill(status=200,content_type='application/json',body=json.dumps(body))
+            try:
+                page.route('**/*',fixture)
+                page.goto(url+'?view=traffic&locale='+locale,wait_until='load')
+                charts=page.locator('.rf-dns-history .rf-chart')
+                expect(charts).to_have_count(2)
+                req=charts.nth(0);events=charts.nth(1)
+                expect(req.locator('.chart-hit')).to_have_count(3)
+                expect(req.locator('.chart-line')).to_have_count(2)
+                expect(req.locator('.chart-area')).to_have_count(1)
+                expect(events.locator('linearGradient')).to_have_count(3)
+                assert req.locator('.axis-label').first.inner_text()!=events.locator('.axis-label').first.inner_text(), 'W4G_DNS_INDEPENDENT_SCALE'
+                assert req.locator('.chart-area').first.evaluate("e=>getComputedStyle(e).fill.includes('rf-area-dns-requests-requests')"), 'W4G_DNS_AREA_COLOR'
+                assert req.locator('.chart-line').first.evaluate("e=>getComputedStyle(e).stroke==='rgb(66, 188, 136)'"), 'W4G_DNS_LINE_COLOR'
+                assert page.evaluate("() => {const a=[...document.querySelectorAll('.rf-dns-history linearGradient')].map(e=>e.id);return new Set(a).size===a.length;}"), 'W4G_DNS_GRADIENT_COLLISION'
+                page.screenshot(path=str(out/f'dns-charts-{locale}-{viewport}.png'),full_page=True,animations='disabled')
+                page.get_by_role('button',name='1 ч' if locale=='ru' else '1 h',exact=True).click()
+                expect(charts.locator('.chart-empty')).to_have_count(2)
+                expect(charts.locator('.chart-hit')).to_have_count(0)
+                assert not errors and not unknown, f'W4G_DNS_FIXTURE_ERRORS {errors} {unknown}'
+                print(f'W4G_DNS_CHARTS: PASS / {locale} / {viewport}',flush=True)
+            finally:page.close()
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument('--repo',type=Path,required=True)
@@ -407,6 +511,8 @@ def main():
                         except AssertionError as error:
                             failures.append((scenario,viewport,str(error)))
                             print(f'PARITY_SCENARIO_FAIL / {args.module} / {scenario} / {viewport}: {error}',flush=True)
+                if args.module=='network-tools':
+                    check_dns_charts(browser,args.repo,args.out)
             finally:browser.close()
     if failures:
         print('PARITY_FULL_MATRIX: FAIL / '+str(len(failures))+' scenarios',flush=True)

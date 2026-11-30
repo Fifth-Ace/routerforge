@@ -40,3 +40,5 @@ Backend: Go 1.21+. Frontend build: Node.js 22.x.
 Preserve explicit authorization and confirmation for sensitive operations. Avoid automatic changes to system firewall, unbounded shell execution, blind LAN scanning and high-frequency writes on router storage.
 
 Document user-visible changes in public documentation. Update release notes only for the corresponding release. Retain all required license and attribution notices.
+
+Frontend contributions involving time series follow the [shared chart standard](docs/CHARTS.md). Preserve source timestamps and missing observations; cover pure geometry and browser rendering in RU/EN. A CI-only pass is not publication or physical-device acceptance.

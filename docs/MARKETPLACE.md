@@ -36,3 +36,14 @@ Pipeline: `LISTEN → PID/process → package → bounded local HTTP/HTTPS probe
 ## Channels
 Stable Registry → `main`, release → `routerforge-stable`.
 Beta Registry → `dev`, release → `routerforge-beta`.
+
+Dev Registry → `dev`, release → `routerforge-dev` (ARM64). GitHub — основной источник; Forgejo используется как резервный источник при недоступности основного.
+
+## Dev: пакетная доставка
+
+- `routerforge-dev-index.json` — совместимый индекс 11 пакетов; `routerforge-dev-full-index.json` — полный индекс 12 пакетов для актуального Core.
+- `rf-app-worker` скачивает выбранные IPK (до трёх параллельно), проверяет SHA256 и последовательно вызывает OPKG. Core — последний.
+- Факт установки подтверждается версией и состоянием `installed`, а не только наличием процесса. r1510 добавляет нативную проверку DNS API без внешнего curl.
+- При ошибке показывается проблемный пакет и сохраняется журнал. Новый подтверждённый запуск архивирует предыдущую транзакцию; уже установленные версии не требуют повторной установки. Состояние `unpacked` требует диагностики: автоматическое восстановление пока не реализовано.
+
+См. [диагностику](TROUBLESHOOTING.md) и [установку](INSTALLATION.md).

@@ -1,6 +1,6 @@
 # RouterForge Management v2 Files API
 
-Status: **Stable 0.7.1 — backend and File Manager UI enabled**.
+The versioned Files API and File Manager UI were introduced in Stable 0.7.1. Consult the actual installed Admin package and API capabilities.
 
 ## Boundary
 Every route requires live Entware-root session + Core internal marker. Approved roots: `/opt`, `/tmp`.

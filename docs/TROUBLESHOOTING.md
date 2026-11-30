@@ -26,8 +26,8 @@ wget -qO- http://127.0.0.1:2233/api/modules/monitoring/health
 ## Monitoring migration
 
 ```sh
-ROUTERFORGE_MONITORING_EXPECTED_VERSION='0.7.1' \
-  sh scripts/verify-monitoring-migration.sh runtime
+ /opt/bin/opkg status routerforge-monitoring
+ps w | grep '[r]outerforge-monitoring'
 ```
 
 Нормально: один `routerforge-monitoring` process/package и 5 sockets including compatibility names.
@@ -57,3 +57,16 @@ wget -qO- http://127.0.0.1:2233/api/modules/dns/health
 Для RouterForge используйте App Center или точечный lifecycle.
 
 Bug report: модель, KeeneticOS, architecture, channel, package versions, sanitized logs/health. Не публикуйте credentials, cookies, VPN keys, private names, public IPs или MAC.
+
+## Dev: сбой массового обновления
+
+Сохраните журнал Центра приложений и проверьте `opkg status` конкретного пакета. `unpacked` не эквивалентно `installed`, даже если служба запущена. Не запускайте конкурентные установки, не удаляйте lock-файлы, активную транзакцию или базу OPKG и не применяйте force-reinstall без диагностики.
+
+Для DNS начиная с r1510 доступна проверка через собственный Unix HTTP клиент (без curl):
+
+```sh
+/opt/bin/opkg status routerforge-dns
+/opt/bin/routerforge-dns -check-health -health-timeout 10s
+```
+
+Сначала убедитесь, что пакет действительно содержит этот CLI. Проверка не меняет настройки и не запускает службу. Если служба отключена пользователем, отсутствие ответа ожидаемо. После восстановления пакета повторите обновление оставшихся модулей через App Center. Автоматическое восстановление `unpacked` ещё не реализовано.

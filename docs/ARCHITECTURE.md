@@ -17,7 +17,8 @@ Browser -> RouterForge Core :2233
                 ├── routerforge-nfqws-manager
                 ├── routerforge-antiscan-manager
                 ├── routerforge-port-access-manager
-                └── routerforge-crowdsec-manager
+                ├── routerforge-crowdsec-manager
+                └── routerforge-server-manager (Dev ARM64)
 ```
 
 Core — единственный основной пользовательский HTTP-listener платформы. Модули используют локальные Unix sockets, а пользователь взаимодействует с ними через Core. Опциональный Profiling по умолчанию доступен только на `127.0.0.1:6061`.
@@ -51,3 +52,9 @@ App Center отделяет доверие к метаданным проект�
 Svelte/SvelteKit/Vite используются при сборке интерфейса. Node.js на роутере для работы RouterForge не требуется.
 
 Дополнительные сведения: [модули](MODULES.md), [установка](INSTALLATION.md), [Management API](MANAGEMENT_V2_API.md).
+
+## Dev: серверы и доставка
+
+Server Module — отдельный Go-процесс за Unix socket; Core предоставляет интерфейс «Интеграции → Серверы». RFS — независимый Linux-проект, доступ к которому осуществляется через доверенный HTTPS при явно настроенном подключении. История ресурсов хранится ограниченно в RAM. Подробнее: [серверный мониторинг](ROUTERFORGE_SERVER_INTEGRATION_FOUNDATION.md).
+
+Независимый `rf-app-worker` в Dev ARM64 переживает штатный перезапуск Core. Он проверяет IPK, устанавливает их последовательно через OPKG и проверяет результат; Core устанавливается последним. Прерывание установки требует диагностики, а не удаления журнала. Общий графический рендерер принадлежит Core: [контракт](CHARTS.md).

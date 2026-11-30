@@ -63,3 +63,5 @@ Install/update/remove actions continue to be controlled by RouterForge lifecycle
 `marketplace/developer-kit/verify.json` — one-time project ownership marker.
 
 `marketplace/developer-kit/manifest.json` — optional App Center card template.
+
+Project verification does not imply availability in every release channel or grant arbitrary lifecycle authority. See [current App Center contract](MARKETPLACE.md).

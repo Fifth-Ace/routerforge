@@ -119,6 +119,11 @@ def browser_test(build, chrome, work):
                         page.set_viewport_size({'width':390,'height':844});expect(nas.locator('.rf-chart').first).to_be_visible();assert pane.evaluate('(x)=>x.scrollWidth<=x.clientWidth+2'), 'horizontal overflow in resource charts'
                         page.set_viewport_size({'width':1280,'height':900})
                         print('W4R_CHARTS: PASS / '+locale,flush=True)
+                        # W4.G shared renderer: preserve the approved server visual/data contract.
+                        assert nas.locator('.rf-chart .chart-area').first.evaluate("e=>getComputedStyle(e).fill.includes('rf-area-')")
+                        assert nas.locator('.rf-chart .chart-line').first.evaluate("e=>getComputedStyle(e).stroke!=='none'")
+                        assert nas.evaluate("e=>{const ids=[...e.querySelectorAll('linearGradient[id^=rf-area-]')].map(x=>x.id);return ids.length===new Set(ids).size;}")
+                        print('W4G_SHARED_SERVER_CHARTS: PASS / '+locale,flush=True)
                         expect(nas.locator('.rf-chart').first.locator('.chart-hit')).to_have_count(3)
                         expect(nas.get_by_label('Основной интерфейс' if locale=='ru' else 'Primary interface',exact=True)).to_have_value('eth0')
                         page.screenshot(path=str(work/f'dashboard-{locale}.png'),full_page=True)

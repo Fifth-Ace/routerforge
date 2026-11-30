@@ -47,9 +47,9 @@ reverse proxy is configured consistently.
 - Core-channel and version views use the last 30 days of presence for freshness.
 - Physical online state and uninstalls cannot be inferred reliably.
 
-## Rollout order
+## Historical schema-v2 rollout plan
 
-1. Merge/CI on `dev` only; a successful push updates rolling ARM64 Dev automatically.
+1. Merge/CI on `dev` only. Current delivery distinguishes CI-only commits from explicit rolling ARM64 Dev publication.
 2. Independently test and deploy schema-v2 Collector on the VPS with a real DB
    backup and smoke tests. Reverse proxy, xray and proxy ports remain unchanged.
 3. Run one separately approved test-device Core install and verify one registration,
@@ -60,3 +60,5 @@ Until step 2 completes, newly upgraded Dev Core can receive HTTP 400 responses
 for v2 events from the old collector; the client **retries with persistent event
 IDs** and must never block the router. All earlier v1 clients remain compatible
 with the upgraded Collector. Never mistake CI PASS for a live VPS deploy.
+
+Local [resource charts](CHARTS.md) and server monitoring are separate from distribution analytics. Updating their presentation does not change the Collector, telemetry policy or network endpoints.

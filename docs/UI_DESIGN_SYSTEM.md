@@ -8,7 +8,7 @@
 - **RouterForge Home:** readable typography, headings, information hierarchy, concise labels.
 - **RouterForge Settings:** first complete redesign target, telemetry integrated in **System**.
 
-The existing `routerforge-shell.css` is the authoritative root of semantic `--rf-*` tokens. Do not replace or fork its theme. `routerforge-ui-primitives.css` is additive and contains ONLY `.rfu-*` classes and `--rfu-*` variables. P0 classes are unused until the page-by-page migrations: importing this stylesheet must not change current visuals.
+The existing `routerforge-shell.css` is the authoritative root of semantic `--rf-*` tokens. Do not replace or fork its theme. `routerforge-ui-primitives.css` is additive and contains ONLY `.rfu-*` classes and `--rfu-*` variables. P0 introduced the classes before page-by-page migrations; current Dev uses the shared form and chart design. Keep the existing semantic theme contract.
 
 ## Palette and rules
 
@@ -60,3 +60,7 @@ Tabs: `System` (default) → `Interface` → `Logs` → `Security`. In System, c
 ## Definition of Done
 
 Every touched page gets a before/after screenshot, a layout and keyboard pass, a semantic state pass, RU/EN and theme pass, and functional verification. Scope is Dev-only; no Stable/Beta/VPS/router changes. For project-wide acceptance, see `docs/UI_UNIFICATION_ROADMAP.md`.
+
+## Time series (W4.G)
+
+Use the r1510 resource chart as the design reference. See [shared chart standard](CHARTS.md). Maintain real timestamps, units, gaps, count/rate semantics and compact variants; no new dependencies or polling. Do not mix project distribution analytics with local device metrics.

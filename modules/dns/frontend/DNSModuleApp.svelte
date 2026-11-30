@@ -1,6 +1,7 @@
 <script>
   import { rfUi } from './rf-localization.js';
   import { onMount } from 'svelte';
+  import HistoryChart from '$lib/components/HistoryChart.svelte';
   import { withRequestTimeout } from '$lib/http.js';
   import { createReadSessions } from '$lib/readSessions.js';
   import { deriveDNSRouterAwareness } from './dnsRouterAwareness.js';
@@ -299,14 +300,6 @@
   $: diagBursts = (diagPaused ? frozenBursts : (errorBursts?.bursts || snapshot?.error_bursts || [])).slice(0,20);
 
   $: historyPoints = history?.points || [];
-  $: historyMax = Math.max(1, ...historyPoints.map((p) => Number(p.requests || 0)));
-  $: chartCoords = historyPoints.map((p,i) => ({
-    x: historyPoints.length > 1 ? i * 1000 / (historyPoints.length - 1) : 0,
-    y: 190 - Number(p.requests || 0) / historyMax * 160,
-    requests:Number(p.requests || 0), fallbacks:Number(p.fallbacks || 0), errors:Number(p.errors || 0), time:p.time
-  }));
-  $: chartLine = chartCoords.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
-  $: chartArea = chartCoords.length ? `0,190 ${chartLine} 1000,190` : '';
 
   function blankForm() {
     return { protocol:'DoT', address:'', uri:'', port:853, sni:'', interface:'', domains:'', spki:'', format:'' };
@@ -2071,17 +2064,8 @@
     {#if trafficTab === 'traffic'}
       <div class="toolbar parity-toolbar"><div class="toolbar-spacer"></div><div class="segmented"><button class:active={historyMinutes === 5} type="button" onclick={() => selectHistory(5)}>{rfUi("5 мин","5 min")}</button><button class:active={historyMinutes === 60} type="button" onclick={() => selectHistory(60)}>{rfUi("1 ч","1 h")}</button><button class:active={historyMinutes === 180} type="button" onclick={() => selectHistory(180)}>{rfUi("3 ч","3 h")}</button><button class:active={historyMinutes === 1440} type="button" onclick={() => selectHistory(1440)}>{rfUi("24 ч","24 h")}</button></div></div>
       <section class="panel">
-        <div class="panel-head"><div><strong>{L.trafficGraph}</strong><span>{historyPoints.length} {L.buckets}</span></div><div class="legend"><span><i class="legend-dot requests-dot"></i>{L.requests}</span><span><i class="legend-dot fallback-dot"></i>{L.fallback}</span><span><i class="legend-dot error-dot"></i>{L.errors}</span></div></div>
-        {#if historyPoints.length}
-          <div class="chart-shell">
-            <svg viewBox="0 0 1000 220" preserveAspectRatio="none" role="img" aria-label="DNS traffic history">
-              <line x1="0" y1="190" x2="1000" y2="190" class="chart-axis"/><line x1="0" y1="110" x2="1000" y2="110" class="chart-grid"/><line x1="0" y1="30" x2="1000" y2="30" class="chart-grid"/>
-              <polygon points={chartArea} class="chart-area"/><polyline points={chartLine} class="chart-line"/>
-              {#each chartCoords as p}{#if p.fallbacks > 0}<line x1={p.x} y1="196" x2={p.x} y2="184" class="chart-fallback"/>{/if}{#if p.errors > 0}<line x1={p.x + 2} y1="196" x2={p.x + 2} y2="181" class="chart-error"/>{/if}{/each}
-            </svg>
-            <div class="chart-labels"><span>{historyPoints[0]?.time ? timeOnly(historyPoints[0].time) : '—'}</span><span>max {fmtInt(historyMax)}</span><span>{historyPoints.at(-1)?.time ? timeOnly(historyPoints.at(-1).time) : '—'}</span></div>
-          </div>
-        {:else}<div class="empty-box">{L.noData}</div>{/if}
+        <div class="panel-head"><div><strong>{L.trafficGraph}</strong><span>{historyPoints.length} {L.buckets}</span></div></div>
+        <HistoryChart {history} {locale} labels={{requests:L.requests,fallback:L.fallback,errors:L.errors,timeouts:L.timeouts}}/>
       </section>
       <section class="metric-grid four compact-metrics"><div class="metric-card"><span>{L.requests}</span><strong>{fmtInt(snapshot?.total_requests)}</strong><small>{fmtInt(snapshot?.total_responses)} {L.responses}</small></div><div class="metric-card"><span>{L.fallback}</span><strong>{fmtInt(snapshot?.total_fallbacks)}</strong><small>{fmtPct(snapshot?.total_requests ? num(snapshot.total_fallbacks) / num(snapshot.total_requests) * 100 : 0,2)}</small></div><div class="metric-card"><span>{L.errors}</span><strong>{fmtInt(snapshot?.active_quality_bad)}</strong><small>quality bad active</small></div><div class="metric-card"><span>{L.timeouts}</span><strong>{fmtInt(snapshot?.total_timeouts)}</strong><small>runtime total</small></div></section>
 

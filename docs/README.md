@@ -25,3 +25,12 @@
 - [История выпусков](https://github.com/Fifth-Ace/routerforge/releases)
 
 Подробные патчноуты публикуются в GitHub Releases. Исторические документы не считаются инструкциями для текущего выпуска.
+
+## Актуальный Dev и интерфейс
+
+- [Rolling Dev ARM64](https://github.com/Fifth-Ace/routerforge/releases/tag/routerforge-dev)
+- [Серверный мониторинг](ROUTERFORGE_SERVER_INTEGRATION_FOUNDATION.md)
+- [Единый стандарт графиков](CHARTS.md)
+- [Дизайн-система](DESIGN_SYSTEM_V1.md) / [UI-контракт](UI_DESIGN_SYSTEM.md)
+
+Документы описывают текущую ветку разработки. Для установленной версии определяющими остаются её канал, опубликованный индекс и фактические возможности API.

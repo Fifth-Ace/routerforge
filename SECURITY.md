@@ -34,3 +34,5 @@ Stable promotion разрешён только из exact successful Dev FULL RE
 
 ## Reporting
 Не публикуйте credentials, hashes, cookies/tokens, IP/MAC, internal domains, VPN keys или complete router configs.
+
+RFS monitoring in Dev ARM64 requires a trusted HTTPS endpoint and explicit credentials. Do not include bearer tokens or connection secrets in bug reports. The current credential store is private but is not an encrypted vault. See [server integration](docs/ROUTERFORGE_SERVER_INTEGRATION_FOUNDATION.md).

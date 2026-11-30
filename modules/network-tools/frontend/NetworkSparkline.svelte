@@ -1,14 +1,17 @@
 <script>
-  let { values = [], bad = false } = $props();
-  let points = $derived.by(() => {
-    const numbers = (Array.isArray(values) ? values : []).filter(n => Number.isFinite(Number(n))).map(Number);
-    if (!numbers.length) return '';
-    const items = numbers.length === 1 ? [numbers[0], numbers[0]] : numbers;
-    let low = Math.min(...items), high = Math.max(...items);
-    if (low === high) { low -= 1; high += 1; }
-    return items.map((n, i) => `${(i / (items.length - 1) * 100).toFixed(1)},${(28 - (n - low) / (high - low) * 22).toFixed(1)}`).join(' ');
-  });
+  import { sparkSegments } from '../../../components/core/frontend/src/lib/chart-primitives.js';
+  let { values = [], bad = false, chartId = 'metric' } = $props();
+  let segments = $derived(sparkSegments(values));
+  let color = $derived(bad ? 'var(--red)' : 'var(--accent)');
+  let fillId = $derived('rf-mini-' + chartId);
 </script>
 <svg class:bad class="spark" viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true">
-  {#if points}<polygon class="area" points={`0,32 ${points} 100,32`}></polygon><polyline class="line" points={points}></polyline>{/if}
+  {#if segments.length}
+    <defs><linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color={color} stop-opacity=".26"/><stop offset="100%" stop-color={color} stop-opacity=".025"/></linearGradient></defs>
+    {#each [6,17,28] as y}<line x1="0" x2="100" y1={y} y2={y} stroke="var(--line)" stroke-opacity=".55" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"/>{/each}
+    {#each segments as segment}
+      {#if segment.area}<path class="area" d={segment.area} style:fill={'url(#'+fillId+')'}/><path class="line" d={segment.line} stroke-linecap="round" stroke-linejoin="round"/>
+      {:else}<circle cx={segment.points[0].x} cy={segment.points[0].y} r="1.8" fill={color}/>{/if}
+    {/each}
+  {/if}
 </svg>

@@ -1,3 +1,5 @@
+import { curveSegment } from './chart-primitives.js';
+
 // F15 Widget/Layout Contract v1. No API access, executable content or credentials.
 export const STORAGE_KEY = 'routerforge:workspace:v1';
 const metric = ['1x1','2x1','2x2','4x2'];
@@ -162,7 +164,7 @@ export function chartDomain(series,id){
  return {start,end:Math.max(start+1,end),lo,hi};
 }
 export function chartGeometry(samples,domain){
- const parts=[];let points=[];const flush=()=>{if(points.length){const line=points.map(p=>`${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' ');parts.push({line,area:points.length>1?`M${points[0].x.toFixed(2)},60 L${line.replaceAll(' ',' L')} L${points.at(-1).x.toFixed(2)},60 Z`:'',points});points=[];}};
+ const parts=[];let points=[];const flush=()=>{if(points.length){parts.push(curveSegment(points,60));points=[];}};
  for(const s of samples||[]){if(!Number.isFinite(s?.time)||!Number.isFinite(s?.value)){flush();continue;}const x=Math.max(0,Math.min(240,(s.time-domain.start)/(domain.end-domain.start)*240)),y=Math.max(2,Math.min(58,58-(s.value-domain.lo)/(domain.hi-domain.lo)*56));points.push({x,y,time:s.time,value:s.value});}flush();return parts;
 }
 export function nearestChartPoint(parts,x){let best=null;for(const part of parts)for(const p of part.points)if(!best||Math.abs(p.x-x)<Math.abs(best.x-x))best=p;return best;}

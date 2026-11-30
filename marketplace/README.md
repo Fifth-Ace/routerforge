@@ -23,3 +23,5 @@ RouterForge package lifecycle uses target-specific release-index with exact SHA2
 
 ## Runtime Web UI discovery
 App Center correlates local LISTEN sockets with PID/process/package and probes only discovered local application endpoints. No blind LAN/subnet scan. Redirect/XFO/CSP/SSRF gates remain fail closed.
+
+See the [current App Center contract](../docs/MARKETPLACE.md) for channel topology and delivery; Dev ARM64 has a separate full index.

@@ -43,7 +43,7 @@ RouterForge работает с KeeneticOS/NDMS и Entware через `ndmc`, RC
 
 После установки откройте `http://<ip-роутера>:2233`.
 
-**Stable и Beta — отдельные каналы обновлений.** Переключайте их осознанно. Подробнее: [Установка и обновление](docs/INSTALLATION.md).
+**Stable, Beta и Dev — отдельные каналы обновлений.** Переключайте их осознанно. Подробнее: [Установка и обновление](docs/INSTALLATION.md).
 
 ## Архитектура
 
@@ -217,3 +217,11 @@ go vet ./...
 ## Лицензия
 
 [MIT](LICENSE) · Copyright © 2026 Fifth-Ace.
+
+## Dev ARM64 — развитие платформы
+
+[Rolling Dev](https://github.com/Fifth-Ace/routerforge/releases/tag/routerforge-dev) — отдельный канал для тестирования на ARM64. Stable 1.0.0 и Beta сохраняют 11 пакетов; Dev включает также `routerforge-server-manager` (12 пакетов). Опубликованный Dev r1510 включает серверный дашборд, историю ресурсов на 60 замеров и нативную проверку готовности DNS. Следующий этап W4.G унифицирует графики Core, DNS и Network Tools; он доступен только после публикации соответствующей сборки.
+
+- [Серверный мониторинг](docs/ROUTERFORGE_SERVER_INTEGRATION_FOUNDATION.md)
+- [Единый стандарт графиков](docs/CHARTS.md)
+- [Каналы и обновление](docs/MARKETPLACE.md)

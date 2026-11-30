@@ -41,7 +41,7 @@ Prerelease channel with new modules and features:
 /opt/bin/opkg update && /opt/bin/opkg install curl && /opt/bin/curl -fsSL https://github.com/Fifth-Ace/routerforge/releases/download/routerforge-beta/routerforge-beta-bootstrap.sh | sh
 ```
 
-Open `http://<router-ip>:2233` after installation. **Stable and Beta are separate release channels.** Choose deliberately. See [Installation and updates](docs/INSTALLATION.md).
+Open `http://<router-ip>:2233` after installation. **Stable, Beta and Dev are separate release channels.** Choose deliberately. See [Installation and updates](docs/INSTALLATION.md).
 
 ## Architecture
 
@@ -206,3 +206,11 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 ## License
 
 [MIT](LICENSE) · Copyright © 2026 Fifth-Ace.
+
+## Dev ARM64 — platform development
+
+[Rolling Dev](https://github.com/Fifth-Ace/routerforge/releases/tag/routerforge-dev) is a separate ARM64 testing channel. Stable 1.0.0 and Beta retain 11 packages; Dev also includes `routerforge-server-manager` (12 packages). Published Dev r1510 includes the server dashboard, a 60-sample resource history and native DNS readiness checks. W4.G unifies Core, DNS and Network Tools charts; it becomes available only when the corresponding build is published.
+
+- [Server monitoring](docs/ROUTERFORGE_SERVER_INTEGRATION_FOUNDATION.md)
+- [Shared chart standard](docs/CHARTS.md)
+- [Channels and updates](docs/MARKETPLACE.md)

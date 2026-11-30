@@ -1,3 +1,5 @@
+import { curveSegment } from './chart-primitives.js';
+
 // Presentation only: consume the bounded, ordered history from the existing API.
 export function metricPercent(used, total) {
   return Number.isFinite(used) && Number.isFinite(total) && used >= 0 && total > 0
@@ -63,11 +65,5 @@ export function chartGeometry(rows,key,max,width=400,height=128) {
     segment.push({x:end>start?54+(right-54)*(at-start)/(end-start):right,y:bottom-(bottom-top)*Math.max(0,Math.min(1,v/max)),at:row.at,value:v});
   }
   if(segment.length)segments.push(segment);
-  return segments.map(points=>{
-    const first=points[0],last=points.at(-1);
-    // Horizontal tangents at each sample avoid cubic overshoot and invented peaks.
-    let line=`M${first.x},${first.y}`;
-    for(let i=1;i<points.length;i++){const a=points[i-1],b=points[i],mid=(a.x+b.x)/2;line+=` C${mid},${a.y} ${mid},${b.y} ${b.x},${b.y}`;}
-    return {points,line,area:points.length>1?`${line} L${last.x},${bottom} L${first.x},${bottom} Z`:null};
-  });
+  return segments.map(points=>curveSegment(points,bottom));
 }

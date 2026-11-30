@@ -85,8 +85,8 @@
 
   const unique = a => [...new Set(a.map(x=>String(x||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
   function historyPoint(name,val){
-    if(!Number.isFinite(+val))return;
-    const values=state.histories[name];values.push(+val);if(values.length>24)values.shift();
+    const value=typeof val==='number'&&Number.isFinite(val)&&val>=0?val:null;
+    const values=state.histories[name];values.push(value);if(values.length>24)values.shift();
   }
   function updatedKPIs(data){
     const checks=data.checks||[],probes=data.probes||{};
@@ -99,7 +99,7 @@
     putText('kpi-availability',availability.toFixed(1)+'%');
     putText('kpi-rtt',rtt>0?rtt.toFixed(0)+' ms':'—');
     putText('kpi-loss',loss===null?'—':loss.toFixed(1)+'%');
-    historyPoint('availability',availability);if(rtt>0)historyPoint('rtt',rtt);if(loss!==null)historyPoint('loss',loss);
+    historyPoint('availability',checks.length?availability:null);historyPoint('rtt',rtts.length?rtt:null);historyPoint('loss',loss);
   }
   function profileChanged(){const p=input.doctorProfile;check.ping=p!=='dns';check.dns=true;check.http=p==='web';check.tcp=p!=='dns';check.tls=false;}
   async function runDoctor(){
@@ -241,10 +241,10 @@
   <!-- svelte-ignore a11y_no_noninteractive_element_to_interactive_role -->
   <section class="nt-view" id="panel-doctor" role="tabpanel" aria-labelledby="tab-doctor" data-panel="doctor" class:active={view==="doctor"} aria-hidden={view!=="doctor"}>
     <section class="nt-kpis" aria-label="Network summary">
-      <article class="nt-kpi"><div class="nt-kpi-label" data-i18n="availability">{tr("availability")}</div><div class="nt-kpi-main"><div class="nt-kpi-value" id="kpi-availability">{output["kpi-availability"] || "—"}</div><div class="nt-trend">LIVE</div><div id="spark-availability"><NetworkSparkline values={state.histories.availability}/></div></div><small data-i18n="availabilityHint">{tr("availabilityHint")}</small></article>
-      <article class="nt-kpi"><div class="nt-kpi-label" data-i18n="rtt">{tr("rtt")}</div><div class="nt-kpi-main"><div class="nt-kpi-value" id="kpi-rtt">{output["kpi-rtt"] || "—"}</div><div class="nt-trend">LIVE</div><div id="spark-rtt"><NetworkSparkline values={state.histories.rtt}/></div></div><small data-i18n="rttHint">{lx("Только ICMP RTT","ICMP RTT only")}</small></article>
-      <article class="nt-kpi"><div class="nt-kpi-label" data-i18n="loss">{tr("loss")}</div><div class="nt-kpi-main"><div class="nt-kpi-value" id="kpi-loss">{output["kpi-loss"] || "—"}</div><div class="nt-trend bad">LIVE</div><div id="spark-loss"><NetworkSparkline values={state.histories.loss} bad={true}/></div></div><small data-i18n="lossHint">{tr("lossHint")}</small></article>
-      <article class="nt-kpi"><div class="nt-kpi-label" data-i18n="sessions">{tr("sessions")}</div><div class="nt-kpi-main"><div class="nt-kpi-value" id="kpi-sessions">{output["kpi-sessions"] || "—"}</div><div class="nt-trend">LIVE</div><div id="spark-sessions"><NetworkSparkline values={state.histories.sessions}/></div></div><small data-i18n="sessionsHint">{tr("sessionsHint")}</small></article>
+      <article class="nt-kpi"><div class="nt-kpi-label" data-i18n="availability">{tr("availability")}</div><div class="nt-kpi-main"><div class="nt-kpi-value" id="kpi-availability">{output["kpi-availability"] || "—"}</div><div class="nt-trend">LIVE</div><div id="spark-availability"><NetworkSparkline chartId="availability" values={state.histories.availability}/></div></div><small data-i18n="availabilityHint">{tr("availabilityHint")}</small></article>
+      <article class="nt-kpi"><div class="nt-kpi-label" data-i18n="rtt">{tr("rtt")}</div><div class="nt-kpi-main"><div class="nt-kpi-value" id="kpi-rtt">{output["kpi-rtt"] || "—"}</div><div class="nt-trend">LIVE</div><div id="spark-rtt"><NetworkSparkline chartId="rtt" values={state.histories.rtt}/></div></div><small data-i18n="rttHint">{lx("Только ICMP RTT","ICMP RTT only")}</small></article>
+      <article class="nt-kpi"><div class="nt-kpi-label" data-i18n="loss">{tr("loss")}</div><div class="nt-kpi-main"><div class="nt-kpi-value" id="kpi-loss">{output["kpi-loss"] || "—"}</div><div class="nt-trend bad">LIVE</div><div id="spark-loss"><NetworkSparkline chartId="loss" values={state.histories.loss} bad={true}/></div></div><small data-i18n="lossHint">{tr("lossHint")}</small></article>
+      <article class="nt-kpi"><div class="nt-kpi-label" data-i18n="sessions">{tr("sessions")}</div><div class="nt-kpi-main"><div class="nt-kpi-value" id="kpi-sessions">{output["kpi-sessions"] || "—"}</div><div class="nt-trend">LIVE</div><div id="spark-sessions"><NetworkSparkline chartId="sessions" values={state.histories.sessions}/></div></div><small data-i18n="sessionsHint">{tr("sessionsHint")}</small></article>
     </section>
 
     <article class="nt-panel">

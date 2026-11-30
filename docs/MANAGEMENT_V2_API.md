@@ -1,7 +1,6 @@
 # RouterForge Management v2 API
 
-Status: **Stable 0.9.0 product topology**. The Management v2 contract introduced in 0.7.1
-remains compatible; Admin package version for this Stable is **0.8.1**.
+The versioned Management v2 contract was introduced in 0.7.1. Examples describe the API, not a required installed package version; consult the selected channel and actual API capabilities.
 
 ## Security
 

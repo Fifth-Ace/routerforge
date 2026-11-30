@@ -142,3 +142,27 @@ test('resource graphs preserve gaps, zero values and actual time coordinates',()
  assert.equal(segments.length,2);assert.equal(segments[0].area,null);assert.equal(segments[1].points[0].x,223);assert.equal(segments[1].points[1].x,392);assert.ok(segments[1].line.includes(' C'));assert.ok(segments[1].area.endsWith(' Z'));
  assert.equal(chartGeometry(rows,'swap',100).length,0);
 });
+
+import { curveSegment, sparkSegments, dnsHistoryRows, countCeiling } from '../src/lib/chart-primitives.js';
+test('shared chart primitives use real points and monotone segment control values', () => {
+  const a={x:0,y:8},b={x:30,y:2},c={x:50,y:10};
+  const p=curveSegment([a,b,c],12);
+  assert.equal(p.line,'M0,8 C15,8 15,2 30,2 C40,2 40,10 50,10');
+  assert.equal(p.area,p.line+' L50,12 L0,12 Z');
+  assert.equal(curveSegment([a],12).area,null);
+  const spark=sparkSegments([0,5,null,2,9]);
+  assert.equal(spark.length,2);assert.equal(spark[0].points[0].value,0);
+  assert.equal(spark[0].points.at(-1).x,25);assert.equal(spark[1].points[0].x,75);
+  assert.deepEqual(sparkSegments([null,undefined,'0',NaN]),[]);
+  const one=sparkSegments([7]);assert.equal(one.length,1);assert.equal(one[0].points.length,1);assert.equal(one[0].area,null);
+});
+test('DNS chart uses actual bucket times and separate count domains', () => {
+  const rows=dnsHistoryRows([{time:'2026-11-30T00:03:00Z',requests:500,errors:3,timeouts:0},
+    {time:'2026-11-30T00:00:00Z',requests:0,fallbacks:1,errors:null,timeouts:2},
+    {time:'bad',requests:5000}, {time:'2026-11-30T00:01:00Z',requests:null,errors:0}]);
+  assert.equal(rows.length,3);assert.equal(rows[0].requests,0);assert.equal(rows[0].errors,null);
+  assert.equal(rows[1].requests,null);assert.equal(rows[1].errors,0);assert.equal(rows[2].fallbacks,null);
+  assert.equal(rows[2].timeouts,0);assert.equal(countCeiling(rows,['requests']),800);
+  assert.equal(countCeiling(rows,['fallbacks','errors','timeouts']),4);
+  assert.equal(chartGeometry(rows,'requests',800).length,2);
+});

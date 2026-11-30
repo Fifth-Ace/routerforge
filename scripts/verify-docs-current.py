@@ -14,6 +14,8 @@ ACTIVE = [
     "docs/MANAGEMENT_V2_API.md", "docs/MANAGEMENT_V2_FILES_API.md",
     "docs/TROUBLESHOOTING.md", "docs/VERSIONING.md",
     "marketplace/README.md", "marketplace/developer-kit/README.md",
+    "docs/CHARTS.md", "docs/DESIGN_SYSTEM_V1.md", "docs/UI_DESIGN_SYSTEM.md",
+    "docs/UI_UNIFICATION_ROADMAP.md", "docs/ROUTERFORGE_SERVER_INTEGRATION_FOUNDATION.md", "docs/TELEMETRY.md",
 ]
 
 for rel in ACTIVE:
@@ -23,7 +25,8 @@ for rel in ACTIVE:
 for rel in ("README.md", "README_EN.md"):
     text = (ROOT / rel).read_text(encoding="utf-8")
     for expected in ("routerforge-stable", "routerforge-beta", "routerforge-nfqws-manager",
-                     "routerforge-port-access-manager", "routerforge-crowdsec-manager"):
+                     "routerforge-port-access-manager", "routerforge-crowdsec-manager",
+                     "routerforge-dev", "routerforge-server-manager", "docs/CHARTS.md"):
         if expected not in text:
             raise SystemExit(f"{rel}: missing product marker {expected}")
     if "Stable 0.11.0" in text or "stable-0.11.0" in text:

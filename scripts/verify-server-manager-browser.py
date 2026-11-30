@@ -1,4 +1,4 @@
-import copy, json, sys, urllib.parse
+import copy, json, re, sys, urllib.parse
 from wave3_browser_fixture import BASE_URL, fulfill_static
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
@@ -61,7 +61,12 @@ def browser_test(build, chrome, work):
         elif path=='/api/modules/server-manager/checks':
             row={'status':'up','at':'2026-11-29T12:00:00Z','latencyMs':14,'httpStatus':200}
             if model['foundation']['connections'][0]['adapterId']=='rfs-api':row.update(metrics={'cpuPercent':12.5,'memory':{'totalBytes':1073741824,'usedBytes':268435456},'filesystems':[{'mount':'/','totalBytes':1073741824,'usedBytes':536870912}],'network':[{'interface':'eth0','rxBps':1024,'txBps':2048}],'uptimeSec':3600},observedAt='2026-11-29T12:00:00Z')
-            v={'schemaVersion':1,'generation':model['generation'],'limited':False,'checks':[{'connectionId':'fixture-http','history':[row]}] if model['polling'] else []}
+            history=[row]
+            if 'metrics' in row:
+                first=copy.deepcopy(row);first['at']='2026-11-29T11:58:30Z';first['observedAt']=first['at'];first['metrics']['cpuPercent']=81.3
+                middle=copy.deepcopy(row);middle['at']='2026-11-29T11:59:30Z';middle['observedAt']=middle['at'];middle['metrics']['cpuPercent']=30.0
+                history=[first,{'status':'down','at':'2026-11-29T11:59:00Z','latencyMs':3000},middle,row]
+            v={'schemaVersion':1,'generation':model['generation'],'limited':False,'checks':[{'connectionId':'fixture-http','history':history}] if model['polling'] else []}
         elif path=='/api/release-notes/catalog':v={'releases':[]}
         else:v={'items':[],'jobs':[],'total':0}
         r.fulfill(status=status,content_type='application/json',body=json.dumps(v))
@@ -90,13 +95,32 @@ def browser_test(build, chrome, work):
                         click('Остановить','Stop');expect(pane.get_by_text('Модуль остановлен' if locale=='ru' else 'Module stopped',exact=True)).to_be_visible(timeout=15000)
                         click('Запустить','Start');expect(pane.get_by_role('heading',name='Fixture NAS')).to_be_visible(timeout=15000);assert not model['autostart']
                         click('Добавить сервер','Add server');pane.get_by_role('checkbox',name='Добавить подключение сразу' if locale=='ru' else 'Add connection now').uncheck();pane.get_by_label('Название' if locale=='ru' else 'Name',exact=True).fill('Fixture VPS');click('Проверить и сохранить','Preview and save');expect(pane.get_by_role('heading',name='Fixture VPS')).to_be_visible(timeout=15000)
-                        vps=pane.locator('.rf-device').filter(has=page.get_by_role('heading',name='Fixture VPS',exact=True));expect(vps).to_have_count(1);vps.get_by_role('button',name='Подробнее' if locale=='ru' else 'Details',exact=True).click();vps.get_by_role('button',name='Добавить подключение' if locale=='ru' else 'Add connection',exact=True).click();pane.get_by_label('Адрес или домен' if locale=='ru' else 'Address or hostname',exact=True).fill('fixture.invalid');expect(pane.get_by_role('checkbox',name='Разрешить автоматические проверки доступности' if locale=='ru' else 'Allow automatic availability checks')).not_to_be_checked();click('Проверить и сохранить','Preview and save');expect(vps.get_by_text('HTTP(S)',exact=True)).to_be_visible(timeout=15000);assert model['foundation']['checkPolicies'][-1]['enabled'] is False
+                        vps=pane.locator('.rf-device').filter(has=page.get_by_role('heading',name='Fixture VPS',exact=True));expect(vps).to_have_count(1);vps.get_by_role('button',name='Подробнее' if locale=='ru' else 'Details',exact=True).click();click('Подключения','Connections');vps.get_by_role('button',name='Добавить подключение' if locale=='ru' else 'Add connection',exact=True).click();pane.get_by_label('Адрес или домен' if locale=='ru' else 'Address or hostname',exact=True).fill('fixture.invalid');expect(pane.get_by_role('checkbox',name='Разрешить автоматические проверки доступности' if locale=='ru' else 'Allow automatic availability checks')).not_to_be_checked();click('Проверить и сохранить','Preview and save');expect(vps.get_by_text('HTTP(S)',exact=True)).to_be_visible(timeout=15000);assert model['foundation']['checkPolicies'][-1]['enabled'] is False
                         vps.get_by_role('button',name='Удалить' if locale=='ru' else 'Delete',exact=True).click();click('Проверить и сохранить','Preview and save');expect(vps).to_have_count(0,timeout=15000)
                         assert model['mutations'][start_mutations:]==['monitoring-on','monitoring-off','autostart-off','stop','start','preview','save','preview','save','preview','save'],model['mutations']
                         model['foundation']['connections'][0]['adapterId']='rfs-api';model['polling']=True;model['generation']+=1;refresh.click();expect(pane.get_by_text('RFS API',exact=True)).to_be_visible(timeout=15000);expect(pane.get_by_text('12.5%',exact=True)).to_be_visible(timeout=15000);expect(pane.get_by_text('25.0%',exact=True)).to_be_visible();expect(pane.get_by_text('50.0%',exact=True)).to_be_visible()
-                        nas=pane.locator('.rf-device').filter(has=page.get_by_role('heading',name='Fixture NAS',exact=True));nas.get_by_role('button',name='Подробнее' if locale=='ru' else 'Details',exact=True).click();expect(nas.get_by_role('heading',name=('История нагрузки' if locale=='ru' else 'Resource history')+' (1/8)',exact=True)).to_be_visible();expect(nas.locator('.rf-chart')).to_have_count(4);expect(nas.get_by_label('Основной интерфейс' if locale=='ru' else 'Primary interface')).to_have_value('eth0');page.screenshot(path=str(work/f'dashboard-{locale}.png'),full_page=True);
+                        nas=pane.locator('.rf-device').filter(has=page.get_by_role('heading',name='Fixture NAS',exact=True))
+                        expect(nas.locator('.rf-gauge-fill')).to_have_count(3)
+                        assert 0 < nas.bounding_box()['width'] <= 442, nas.bounding_box()
+                        assert nas.locator('.rf-gauge-fill').first.evaluate("x=>parseFloat(x.getAttribute('stroke-dasharray'))>0 && getComputedStyle(x).stroke!=='none'")
+                        assert pane.locator('.rf-service').bounding_box()['height'] < 90
+                        page.screenshot(path=str(work/f'dashboard-cards-{locale}.png'),full_page=True)
+                        nas.get_by_role('button',name='Подробнее' if locale=='ru' else 'Details',exact=True).click()
+                        expect(nas).to_have_class(re.compile(r'\brf-device-detail\b'))
+                        expect(pane.locator('.rf-overview')).to_have_count(0)
+                        expect(nas.get_by_role('heading',name=('История нагрузки' if locale=='ru' else 'Resource history')+' (4/8)',exact=True)).to_be_visible()
+                        expect(nas.locator('.rf-chart')).to_have_count(4)
+                        expect(nas.locator('.rf-chart').first.locator('polyline')).to_have_count(2)
+                        expect(nas.locator('.rf-chart').first.locator('circle')).to_have_count(3)
+                        expect(nas.get_by_label('Основной интерфейс' if locale=='ru' else 'Primary interface',exact=True)).to_have_value('eth0')
+                        page.screenshot(path=str(work/f'dashboard-{locale}.png'),full_page=True)
+                        click('Сеть','Network');expect(nas.get_by_text('eth0',exact=True)).to_be_visible();expect(nas.locator('.rf-chart')).to_have_count(0)
+                        click('Проверки','Checks');expect(nas.locator('.rf-network-row')).to_have_count(4)
+                        click('Подключения','Connections');expect(nas.get_by_role('button',name='Настроить токен' if locale=='ru' else 'Configure token',exact=True)).to_be_visible()
+                        print('W44D2_LAYOUT: PASS / '+locale,flush=True)
                         click('Настроить токен','Configure token');expect(pane.get_by_role('heading',name='Токен RFS' if locale=='ru' else 'RFS token',exact=True)).to_be_visible();expect(pane.locator('input[type=password]')).to_have_count(0);expect(pane.get_by_text('/opt/bin/routerforge-server-manager --rfs-bind fixture-http',exact=True)).to_be_visible();click('Закрыть','Close')
                         assert len(model['mutations'])==start_mutations+11,model['mutations']
+                        click('← Все серверы','← All servers');expect(pane.locator('.rf-overview')).to_be_visible()
                         model['foundation']['connections'][0]['adapterId']='http';model['polling']=False;model['generation']+=1;refresh.click();expect(pane.get_by_text('HTTP(S)',exact=True)).to_be_visible(timeout=15000)
                         click('Добавить сервер','Add server');pane.get_by_label('Название' if locale=='ru' else 'Name',exact=True).fill('Wizard RFS');pane.get_by_label('Адрес или домен' if locale=='ru' else 'Address or hostname',exact=True).fill('rfs.example.org');expect(pane.get_by_label('Порт' if locale=='ru' else 'Port',exact=True)).to_have_value('2233');expect(pane.get_by_label('Тип сервиса' if locale=='ru' else 'Service type',exact=True)).to_have_value('rfs-api');click('Проверить и сохранить','Preview and save');expect(pane.get_by_role('heading',name='Токен RFS' if locale=='ru' else 'RFS token',exact=True)).to_be_visible(timeout=15000);expect(pane.locator('input[type=password]')).to_have_count(0);assert model['foundation']['connections'][-1]['endpoints'][0]['port']==2233;assert model['foundation']['checkPolicies'][-1]['enabled'] is False
                         # Verify the exact persisted wizard contract, not just the visible defaults.
@@ -110,6 +134,7 @@ def browser_test(build, chrome, work):
                         print('W44D_WIZARD_PERSISTED_CONTRACT: PASS / '+locale,flush=True)
                         click('Закрыть','Close');wizard=pane.locator('.rf-device').filter(has=page.get_by_role('heading',name='Wizard RFS',exact=True));wizard.get_by_role('button',name='Удалить' if locale=='ru' else 'Delete',exact=True).click();click('Проверить и сохранить','Preview and save');expect(wizard).to_have_count(0,timeout=15000);assert model['mutations'][start_mutations+11:]==['preview','save','preview','save'],model['mutations']
                         page.set_viewport_size({'width':390,'height':844});expect(pane.get_by_role('heading',name='Fixture NAS')).to_be_visible();assert pane.evaluate('(x)=>x.scrollWidth<=x.clientWidth+2'), 'horizontal overflow in Server Module'
+                        nas=pane.locator('.rf-device').filter(has=page.get_by_role('heading',name='Fixture NAS',exact=True));nas.get_by_role('button',name='Подробнее' if locale=='ru' else 'Details',exact=True).click();click('Подключения','Connections');assert pane.evaluate('(x)=>x.scrollWidth<=x.clientWidth+2'), 'horizontal overflow in detail view';click('← Все серверы','← All servers')
                         page.set_viewport_size({'width':1280,'height':900});page.goto(origin+'/apps?tab=routerforge',wait_until='domcontentloaded');card=page.locator('.catalog-card').filter(has=page.get_by_role('heading',name='RouterForge Server Module',exact=True));expect(card).to_be_visible(timeout=15000);expect(card.locator('a[href="/server-hub"]')).to_be_visible();expect(page.locator('.rf-server-preview-card')).to_have_count(0)
                         model['installed']=False;page.reload(wait_until='domcontentloaded');expect(page.locator('.rf-server-preview-card')).to_be_visible(timeout=15000);expect(card).to_have_count(0)
                         model['available']=True;page.reload(wait_until='domcontentloaded');expect(card).to_be_visible(timeout=15000);expect(page.locator('.rf-server-preview-card')).to_have_count(0)
@@ -128,6 +153,7 @@ def browser_test(build, chrome, work):
             finally:b.close()
         assert len(model['mutations'])==30,model['mutations'];assert '/api/modules/server-manager/devices' in model['calls'];print('W44_BROWSER_FIXTURE: PASS / RU EN / INTEGRATIONS NAVIGATION / RFS METRICS / HTTP SECRET ENTRY BLOCKED / W43 REGRESSION',flush=True)
         print('W44D_BROWSER_FIXTURE: PASS / RU EN / COMPACT DASHBOARD / RESOURCE HISTORY / RFS WIZARD / W43 W44 REGRESSION',flush=True)
+        print('W44D2_BROWSER_FIXTURE: PASS / RU EN / BOUNDED CARDS / SVG GAUGES / DETAIL NAVIGATION / GAP-AWARE CHARTS',flush=True)
         # Preserve the workflow success contract after every W44/W43 assertion.
         print('W43_BROWSER_FIXTURE: PASS / RU EN',flush=True)
     finally:pass

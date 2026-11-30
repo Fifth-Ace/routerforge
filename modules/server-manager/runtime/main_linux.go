@@ -67,7 +67,20 @@ func run(socket, catalog string) error {
 func main() {
 	socket := flag.String("socket", "/opt/var/run/routerforge-server-manager.sock", "Unix socket")
 	catalogue := flag.String("catalog", "/opt/etc/routerforge/policy-catalog-v1.json", "existing Core catalogue")
+	bindID := flag.String("rfs-bind", "", "bind RFS token from stdin through local socket")
+	removeID := flag.String("rfs-remove", "", "remove locally bound RFS token")
 	flag.Parse()
+	if *bindID != "" || *removeID != "" {
+		if *bindID != "" && *removeID != "" {
+			fmt.Fprintln(os.Stderr, "choose one credential action")
+			os.Exit(2)
+		}
+		if err := localCredential(*socket, *catalogue, *bindID, *removeID); err != nil {
+			fmt.Fprintln(os.Stderr, "server-manager:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(*socket, *catalogue); err != nil {
 		fmt.Fprintln(os.Stderr, "server-manager:", err)
 		os.Exit(1)

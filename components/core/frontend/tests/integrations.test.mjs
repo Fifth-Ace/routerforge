@@ -94,3 +94,11 @@ test('rail presentation excludes non-installed integrations', () => {
 
   assert.deepEqual(rows.map((item) => item.id), ['installed']);
 });
+
+import { integrationProviders, integrationHubAvailable } from '../src/lib/integrations.js';
+test('standalone Server Module opens integrations only when installed', () => {
+  const server = {id:'server-manager', installed:true};
+  assert.equal(integrationHubAvailable([server], []), true);
+  assert.deepEqual(integrationProviders([server], []), [server]);
+  assert.equal(integrationHubAvailable([{...server, installed:false}], []), false);
+});

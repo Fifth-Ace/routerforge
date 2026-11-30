@@ -43,6 +43,8 @@ export function integrationProviders(modules = [], integrations = []) {
   return modules
     .filter((item) => {
       if (!item?.installed) return false;
+      // Standalone official Server Module has no detected local target.
+      if (item.id === 'server-manager') return true;
       const meta = item?.presentation?.integration;
       if (!meta?.enabled) return false;
       const targets = Array.isArray(meta.target_ids) ? meta.target_ids : [];

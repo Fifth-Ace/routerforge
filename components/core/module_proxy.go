@@ -92,6 +92,9 @@ func moduleMutationBodyLimit(moduleID string) int64 {
 }
 
 func moduleMutationBodyLimitForRequest(r *http.Request, moduleID string) int64 {
+	if rfsCredentialWrite(r) {
+		return 4096
+	}
 	if moduleID == "admin" && r.Method == http.MethodPost && r.URL.Path == "/api/modules/admin/files/write" {
 		return adminFileWriteRequestBodyLimit
 	}
@@ -251,6 +254,15 @@ func adminMutationAuthorized(r *http.Request) bool {
 
 func securedModuleProxy(auth *authManager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if rfsCredentialWrite(r) {
+			origin, err := url.Parse(r.Header.Get("Origin"))
+			user, ok := auth.sessionUser(r)
+			if err != nil || origin.Scheme != "https" || !strings.EqualFold(origin.Host, r.Host) || !auth.authRequired() || !ok || user != "root" {
+				writeModuleJSON(w, http.StatusForbidden, map[string]any{"error": "RFS_HTTPS_ROOT_SESSION_REQUIRED"})
+				return
+			}
+			r = markAdminMutationAuthorized(r)
+		}
 		adminMutation := adminModuleMutationRequest(r)
 		nfqwsMutation := nfqwsManagerMutationRequest(r)
 		antiscanMutation := antiscanManagerMutationRequest(r)
@@ -501,7 +513,11 @@ func proxyModuleAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !moduleMethodAllowed(moduleID, r.Method) {
+	if rfsCredentialWrite(r) && !adminMutationAuthorized(r) {
+		writeModuleJSON(w, http.StatusForbidden, map[string]any{"error": "RFS_ROOT_SESSION_REQUIRED"})
+		return
+	}
+	if !moduleMethodAllowed(moduleID, r.Method) && !rfsCredentialWrite(r) {
 		allow := "GET, HEAD"
 		if moduleID == "dns" {
 			allow = "GET, HEAD, POST, PATCH, DELETE"
@@ -575,7 +591,7 @@ func proxyModuleAPI(w http.ResponseWriter, r *http.Request) {
 				req.Header.Set(adminMutationAuthorizationHeader, adminMutationAuthorizationValue)
 			}
 		}
-		if moduleID == "nfqws-manager" || moduleID == "antiscan-manager" || moduleID == "port-access-manager" || moduleID == "crowdsec-manager" {
+		if moduleID == "nfqws-manager" || moduleID == "antiscan-manager" || moduleID == "port-access-manager" || moduleID == "crowdsec-manager" || moduleID == "server-manager" {
 			req.Header.Del(moduleMutationAuthorizationHeader)
 			if adminMutationAuthorized(r) {
 				req.Header.Set(moduleMutationAuthorizationHeader, moduleMutationAuthorizationValue)
@@ -654,4 +670,9 @@ func writeModuleJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
+}
+
+// Only this exact route gains a mutation method. All other Server Module APIs remain read-only.
+func rfsCredentialWrite(r *http.Request) bool {
+	return r.Method == http.MethodPost && r.URL.Path == "/api/modules/server-manager/rfs-credential" && r.URL.RawQuery == ""
 }

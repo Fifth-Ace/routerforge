@@ -191,7 +191,7 @@
             <div class="global-tree-row">
               <span class="tree-branch">{index === installedModules.length - 1 ? '└─' : '├─'}</span>
               <span class="status-dot {stateClass(item)}"></span>
-              <span class="global-tree-name" title={item.name}>{compactModuleName(item)}</span>
+              {#if item.id === 'server-manager'}<a class="global-tree-name" href="/server-hub" title={item.name}>{locale === 'ru' ? 'Серверы' : 'Servers'}</a>{:else}<span class="global-tree-name" title={item.name}>{compactModuleName(item)}</span>{/if}
               <span class="global-tree-state {stateClass(item)}">[{stateLabel(item)}]</span>
             </div>
           {/each}

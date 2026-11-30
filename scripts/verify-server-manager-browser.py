@@ -25,7 +25,7 @@ def browser_test(build, chrome, work):
             transport_errors.append('OUTSIDE_FIXTURE_ORIGIN '+url);r.abort();return
         if not path.startswith('/api/'):
             try:
-                if path in ('/server-hub','/server-hub/','/apps','/apps/') and method=='GET':
+                if path in ('/server-hub','/server-hub/','/apps','/apps/','/integrations','/integrations/') and method=='GET':
                     r.fulfill(status=200,content_type='text/html; charset=utf-8',path=str(build/'index.html'));served.append('index.html')
                 else:fulfill_static(r,build,served)
             except Exception as e:
@@ -52,13 +52,16 @@ def browser_test(build, chrome, work):
         elif path=='/api/catalog':v=catalogue()
         elif path=='/api/platform/foundation/catalog':v={'current':{'etag':'fixture-etag','catalog':model['foundation'],'generation':model['generation']}}
         elif path=='/api/modules/server-manager/health':
-            v={'id':'server-manager','api_version':1,'mode':'catalog-read-only','version':'0.0.0~w4.2.local','monitoring':True,'polling_enabled':model['polling']}
+            v={'id':'server-manager','api_version':1,'mode':'catalog-read-only','version':'0.0.0~w4.2.local','monitoring':True,'rfs_api':True,'polling_enabled':model['polling']}
             if model['mode']=='unavailable' or not model['running']:status=503;v={'installed':model['installed'],'running':False}
         elif path=='/api/modules/server-manager/devices':
             if model['mode']=='error':status=503;v={'error':'CATALOG_UNAVAILABLE'}
             elif model['mode']=='bad-schema':v={'schemaVersion':99,'devices':[]}
             else:v={'schemaVersion':1,'generation':model['generation'],'devices':[] if model['mode']=='empty' else [{**d,'connections':[c for c in model['foundation']['connections'] if c['deviceId']==d['id']]} for d in model['foundation']['devices']]}
-        elif path=='/api/modules/server-manager/checks':v={'schemaVersion':1,'generation':model['generation'],'limited':False,'checks':[{'connectionId':'fixture-http','history':[{'status':'up','at':'2026-11-29T12:00:00Z','latencyMs':14,'httpStatus':200}]}] if model['polling'] else []}
+        elif path=='/api/modules/server-manager/checks':
+            row={'status':'up','at':'2026-11-29T12:00:00Z','latencyMs':14,'httpStatus':200}
+            if model['foundation']['connections'][0]['adapterId']=='rfs-api':row.update(metrics={'cpuPercent':12.5,'memory':{'totalBytes':1073741824,'usedBytes':268435456},'filesystems':[{'mount':'/','totalBytes':1073741824,'usedBytes':536870912}],'network':[{'interface':'eth0','rxBps':1024,'txBps':2048}],'uptimeSec':3600},observedAt='2026-11-29T12:00:00Z')
+            v={'schemaVersion':1,'generation':model['generation'],'limited':False,'checks':[{'connectionId':'fixture-http','history':[row]}] if model['polling'] else []}
         elif path=='/api/release-notes/catalog':v={'releases':[]}
         else:v={'items':[],'jobs':[],'total':0}
         r.fulfill(status=status,content_type='application/json',body=json.dumps(v))
@@ -70,8 +73,8 @@ def browser_test(build, chrome, work):
                     model.update(mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7);start_mutations=len(model['mutations']);ctx=b.new_context(viewport={'width':1280,'height':900},service_workers='block');ctx.route('**/*',route);ctx.add_init_script("localStorage.setItem('routerforge.settings', JSON.stringify({locale:"+json.dumps(locale)+"})); localStorage.setItem('routerforge:announcement:server-intro:v1','dismissed');")
                     page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept())
                     try:
-                        page.goto(origin+'/server-hub',wait_until='domcontentloaded');pane=page.locator('.rf-server-hub-page');expect(pane.get_by_role('heading',name='Fixture NAS')).to_be_visible(timeout=15000)
-                        expect(pane.get_by_text('Доступность не проверялась' if locale=='ru' else 'Availability not checked',exact=True)).to_be_visible()
+                        page.goto(origin+'/integrations',wait_until='domcontentloaded');server_card=page.locator('.integration-card').filter(has=page.get_by_role('heading',name='Серверы' if locale=='ru' else 'Servers',exact=True));expect(server_card).to_be_visible(timeout=15000);server_card.locator('a[href="/server-hub"]').click();pane=page.locator('.rf-server-hub-page');expect(pane.get_by_role('heading',name='Fixture NAS')).to_be_visible(timeout=15000)
+                        expect(pane.get_by_text('Доступность не проверялась' if locale=='ru' else 'Availability not checked',exact=True)).to_be_visible();expect(page.locator('nav.main-nav a[href="/integrations"].active')).to_be_visible();expect(page.locator('.global-tree-row a[href="/server-hub"]')).to_be_visible()
                         expect(pane.get_by_text('http',exact=True)).to_be_visible();pane.locator('input').fill('not-found');expect(pane.get_by_text('Ничего не найдено' if locale=='ru' else 'No matching devices',exact=True)).to_be_visible();pane.locator('input').fill('storage');expect(pane.get_by_role('heading',name='Fixture NAS')).to_be_visible();pane.locator('input').fill('')
                         refresh=pane.get_by_role('button',name='Обновить' if locale=='ru' else 'Refresh',exact=True)
                         for mode,ru,en in [('empty','Каталог пуст. Добавьте устройство в общем каталоге.','Catalogue empty. Add a device in the shared catalogue.'),('error','Модуль отвечает, каталог недоступен.','Module responds, catalogue unavailable.'),('bad-schema','Модуль отвечает, каталог недоступен.','Module responds, catalogue unavailable.'),('unavailable','Server Module не отвечает или не установлен.','Server Module is unavailable or not installed.')]:
@@ -88,6 +91,10 @@ def browser_test(build, chrome, work):
                         vps=pane.locator('.rf-device').filter(has=page.get_by_role('heading',name='Fixture VPS',exact=True));expect(vps).to_have_count(1);vps.get_by_role('button',name='Добавить подключение' if locale=='ru' else 'Add connection',exact=True).click();pane.get_by_label('Адрес или домен' if locale=='ru' else 'Address or hostname',exact=True).fill('fixture.invalid');expect(pane.get_by_role('checkbox',name='Разрешить автоматические проверки доступности' if locale=='ru' else 'Allow automatic availability checks')).not_to_be_checked();click('Проверить и сохранить','Preview and save');expect(vps.get_by_text('http',exact=True)).to_be_visible(timeout=15000);assert model['foundation']['checkPolicies'][-1]['enabled'] is False
                         vps.get_by_role('button',name='Удалить' if locale=='ru' else 'Delete',exact=True).click();click('Проверить и сохранить','Preview and save');expect(vps).to_have_count(0,timeout=15000)
                         assert model['mutations'][start_mutations:]==['monitoring-on','monitoring-off','autostart-off','stop','start','preview','save','preview','save','preview','save'],model['mutations']
+                        model['foundation']['connections'][0]['adapterId']='rfs-api';model['polling']=True;model['generation']+=1;refresh.click();expect(pane.get_by_text('rfs-api',exact=True)).to_be_visible(timeout=15000);expect(pane.get_by_text('12.5%',exact=True)).to_be_visible(timeout=15000);expect(pane.get_by_text('25.0%',exact=True)).to_be_visible();expect(pane.get_by_text('50.0%',exact=True)).to_be_visible()
+                        click('Настроить токен','Configure token');expect(pane.get_by_role('heading',name='Токен RFS' if locale=='ru' else 'RFS token',exact=True)).to_be_visible();expect(pane.locator('input[type=password]')).to_have_count(0);expect(pane.get_by_text('/opt/bin/routerforge-server-manager --rfs-bind fixture-http',exact=True)).to_be_visible();click('Закрыть','Close')
+                        assert len(model['mutations'])==start_mutations+11,model['mutations']
+                        model['foundation']['connections'][0]['adapterId']='http';model['polling']=False;model['generation']+=1;refresh.click();expect(pane.get_by_text('http',exact=True)).to_be_visible(timeout=15000)
                         page.set_viewport_size({'width':390,'height':844});expect(pane.get_by_role('heading',name='Fixture NAS')).to_be_visible();assert pane.evaluate('(x)=>x.scrollWidth<=x.clientWidth+2'), 'horizontal overflow in Server Module'
                         page.set_viewport_size({'width':1280,'height':900});page.goto(origin+'/apps?tab=routerforge',wait_until='domcontentloaded');card=page.locator('.catalog-card').filter(has=page.get_by_role('heading',name='RouterForge Server Module',exact=True));expect(card).to_be_visible(timeout=15000);expect(card.locator('a[href="/server-hub"]')).to_be_visible();expect(page.locator('.rf-server-preview-card')).to_have_count(0)
                         model['installed']=False;page.reload(wait_until='domcontentloaded');expect(page.locator('.rf-server-preview-card')).to_be_visible(timeout=15000);expect(card).to_have_count(0)
@@ -105,7 +112,7 @@ def browser_test(build, chrome, work):
                         raise
                     finally:ctx.close()
             finally:b.close()
-        assert len(model['mutations'])==22,model['mutations'];assert '/api/modules/server-manager/devices' in model['calls'];print('W43_BROWSER_FIXTURE: PASS / RU EN / EXPLICIT LIFECYCLE + OPT-IN + CATALOG PREVIEW/SAVE',flush=True)
+        assert len(model['mutations'])==22,model['mutations'];assert '/api/modules/server-manager/devices' in model['calls'];print('W44_BROWSER_FIXTURE: PASS / RU EN / INTEGRATIONS NAVIGATION / RFS METRICS / HTTP SECRET ENTRY BLOCKED / W43 REGRESSION',flush=True)
     finally:pass
 
 if __name__=="__main__":

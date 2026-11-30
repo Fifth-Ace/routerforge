@@ -24,21 +24,24 @@ const maxChecks = 32
 const maxHistory = 8
 
 type endpoint struct {
-	ID       string
-	Scheme   string
-	Host     string
-	Port     int
-	Priority int
+	ID              string
+	Scheme          string
+	Host            string
+	Port            int
+	Priority        int
+	TrustProfileRef *string
+	PublicPath      string
 }
 type checkConnection struct {
-	ID        string
-	DeviceID  string
-	Protocol  string
-	AdapterID string
-	Purpose   string
-	Enabled   bool
-	TimeoutMs int
-	Endpoints []endpoint
+	ID            string
+	DeviceID      string
+	Protocol      string
+	AdapterID     string
+	Purpose       string
+	Enabled       bool
+	TimeoutMs     int
+	Endpoints     []endpoint
+	CredentialRef *string
 }
 type checkPolicy struct {
 	ConnectionID string
@@ -54,11 +57,14 @@ type target struct {
 	E endpoint
 }
 type sample struct {
-	At         time.Time `json:"at"`
-	Status     string    `json:"status"`
-	LatencyMs  int64     `json:"latencyMs"`
-	HTTPStatus int       `json:"httpStatus,omitempty"`
-	Error      string    `json:"error,omitempty"`
+	At         time.Time       `json:"at"`
+	Status     string          `json:"status"`
+	LatencyMs  int64           `json:"latencyMs"`
+	HTTPStatus int             `json:"httpStatus,omitempty"`
+	Error      string          `json:"error,omitempty"`
+	Metrics    json.RawMessage `json:"metrics,omitempty"`
+	ObservedAt string          `json:"observedAt,omitempty"`
+	Partial    bool            `json:"partial,omitempty"`
 }
 type checkRow struct {
 	ConnectionID string   `json:"connectionId"`
@@ -67,14 +73,19 @@ type checkRow struct {
 	attempts     int
 }
 type monitor struct {
-	mu      sync.Mutex
-	etag    string
-	rows    map[string]checkRow
-	limited bool
-	cursor  int
+	mu          sync.Mutex
+	etag        string
+	rows        map[string]checkRow
+	limited     bool
+	cursor      int
+	epoch       uint64
+	credentials credentialStore
+	credMu      sync.Mutex
 }
 
-func newMonitor() *monitor { return &monitor{rows: map[string]checkRow{}} }
+func newMonitor() *monitor {
+	return &monitor{rows: map[string]checkRow{}, credentials: credentialStore{dir: rfsCredentialDir}}
+}
 
 // Only explicitly enabled monitor policies on enabled devices are active.
 // The API cannot supply arbitrary hosts; the validated Core catalogue is authoritative.
@@ -109,6 +120,9 @@ func targets(s contract.State) ([]target, bool, error) {
 		switch c.Protocol {
 		case "http", "https", "tcp", "icmp":
 		default:
+			continue
+		}
+		if c.AdapterID == "rfs-api" && !rfsConnection(c) {
 			continue
 		}
 		if len(c.Endpoints) == 0 {
@@ -262,6 +276,7 @@ func (m *monitor) tick(ctx context.Context, store catalogueReader, now time.Time
 			break
 		}
 	}
+	epoch := m.epoch
 	m.mu.Unlock()
 	if chosen == nil {
 		return
@@ -276,8 +291,15 @@ func (m *monitor) tick(ctx context.Context, store catalogueReader, now time.Time
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.epoch != epoch {
+		return
+	}
 	r := m.rows[chosen.C.ID]
 	r.ConnectionID = chosen.C.ID
+	// Retain one full metrics payload per connection; old samples only retain availability.
+	for i := range r.History {
+		r.History[i].Metrics = nil
+	}
 	r.History = append(r.History, result)
 	if len(r.History) > maxHistory {
 		r.History = r.History[len(r.History)-maxHistory:]
@@ -302,6 +324,7 @@ func pollingEnabled() bool {
 func (m *monitor) clear() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.epoch++
 	m.etag = ""
 	m.rows = map[string]checkRow{}
 	m.limited = false
@@ -316,7 +339,7 @@ func (m *monitor) loop(ctx context.Context, s catalogueReader) {
 			return
 		case now := <-tick.C:
 			if pollingEnabled() {
-				m.tick(ctx, s, now, probe)
+				m.tick(ctx, s, now, m.probe)
 			} else {
 				m.clear()
 			}

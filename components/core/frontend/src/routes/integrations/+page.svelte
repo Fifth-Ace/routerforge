@@ -26,7 +26,7 @@
   $: providers = integrationProviders(modules, integrations);
   $: externals = manageableExternalIntegrations(modules, integrations);
   $: open = $page.url.searchParams.get('open') || '';
-  $: activeProvider = providers.find((item) => item.id === open) || null;
+  $: activeProvider = providers.find((item) => item.id === open && item.id !== 'server-manager') || null;
   $: requestedExternal = !activeProvider
     ? externals.find((item) => item.id === open) || null
     : null;
@@ -39,6 +39,7 @@
 
 
   function managerHref(item) {
+    if (item.id === 'server-manager') return '/server-hub';
     return item?.presentation?.integration?.href || `/integrations?open=${encodeURIComponent(item.id)}`;
   }
 
@@ -164,10 +165,10 @@
           {#each providers as item (item.id)}
             <article class="panel integration-card">
               <div>
-                <span class="state-chip good">{t(locale, 'integrationsUi.ready')}</span>
-                <h3>{item.presentation?.integration?.label || item.name}</h3>
+                <span class="state-chip" class:good={item.id !== 'server-manager' || item.service_running}>{item.id === 'server-manager' ? (item.service_running ? (locale === 'ru' ? 'РАБОТАЕТ' : 'RUNNING') : (locale === 'ru' ? 'ОСТАНОВЛЕН' : 'STOPPED')) : t(locale, 'integrationsUi.ready')}</span>
+                <h3>{item.id === 'server-manager' ? (locale === 'ru' ? 'Серверы' : 'Servers') : item.presentation?.integration?.label || item.name}</h3>
                 <p>{item.description}</p>
-                <small class="mono">{t(locale, 'integrationsUi.target')}: {targetNames(item)}</small>
+                {#if item.id !== 'server-manager'}<small class="mono">{t(locale, 'integrationsUi.target')}: {targetNames(item)}</small>{/if}
               </div>
               <a class="button primary" href={managerHref(item)}>{t(locale, 'integrationsUi.openManager')}</a>
             </article>

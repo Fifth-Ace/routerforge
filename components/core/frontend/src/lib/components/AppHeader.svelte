@@ -56,6 +56,7 @@
 
   function active(href) {
     if (href === '/') return current === '/';
+    if (href === '/integrations' && current === '/server-hub') return true;
     return current === href || current.startsWith(`${href}/`);
   }
 

@@ -1,9 +1,11 @@
 <script>
   import { onMount } from 'svelte';
   import { settings } from '$lib/stores/settings.js';
-  import { markUnauthorized } from '$lib/stores/auth.js';
+  import { authState, markUnauthorized } from '$lib/stores/auth.js';
   import { routerForgeServerPreview } from '$lib/routerforge-server-preview.js';
   let locale = 'ru', busy = false, state = 'loading', data = null, health = null, query = '', controller;
+  let credentialEditor = null, credentialToken = '', credentialBusy = false;
+  $: secureCredentialUI = typeof window !== 'undefined' && window.location.protocol === 'https:' && $authState.required && $authState.authenticated && $authState.user === 'root';
   let service = null, checks = [], limited = false, issue = '', notice = '', editor = null, revision = null;
   $: locale = $settings.locale === 'en' ? 'en' : 'ru';
   let tr;
@@ -54,7 +56,7 @@
     try{const r=await req('/api/apps/modules/lifecycle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:'server-manager',action,confirm_id:'server-manager'})});if(r.ok!==true)throw Error('LIFECYCLE_FAILED');notice=tr('Действие выполнено.','Action completed.');}catch(e){issue=e.message;}finally{busy=false;await refresh();}
   }
   async function openEditor(kind,deviceId='',connectionId=''){
-    if(busy||editor)return;busy=true;issue='';notice='';
+    if(busy||editor||credentialEditor||credentialBusy)return;busy=true;issue='';notice='';
     try{
       revision=await req(foundation+'/catalog');const cat=revision.current.catalog;
       if(!Array.isArray(cat.devices)||!Array.isArray(cat.connections)||!Array.isArray(cat.checkPolicies)||!Array.isArray(cat.policyObjects))throw Error('CATALOG_CONTRACT');
@@ -95,37 +97,74 @@
       await req(foundation+'/save',{method:'POST',headers:{...headers,'X-RF-Confirm':'SAVE_DRAFT','X-RF-Preview':p.candidate.etag},body});editor=null;revision=null;notice=tr('Каталог сохранён.','Catalogue saved.');
     }catch(e){issue=e.message;}finally{busy=false;if(!editor)await refresh();}
   }
-  function checkLabel(s){return s==='up'?tr('Доступен','Reachable'):s==='http-error'?tr('HTTP ошибка','HTTP error'):s==='unsupported'?tr('Не поддерживается','Unsupported'):tr('Недоступен','Unreachable');}
-  onMount(()=>{void refresh();const timer=setInterval(()=>{if(!busy&&!editor&&state==='ready'&&health?.monitoring&&health.polling_enabled){const c=new AbortController();const timeout=setTimeout(()=>c.abort(),5000);void loadChecks(c.signal).catch(()=>{}).finally(()=>clearTimeout(timeout));}},15000);return ()=>{clearInterval(timer);controller?.abort();};});
+  async function openCredential(c){
+    if (busy || editor || credentialEditor || credentialBusy) return;
+    credentialBusy=true;issue='';credentialToken='';
+    try {
+      const r=await req(foundation+'/catalog');
+      const row=r.current.catalog.connections.find(x=>x.id===c.id);
+      if (!row || row.adapterId!=='rfs-api' || row.protocol!=='https' || row.endpoints.length!==1 || row.credentialRef!==null || row.endpoints[0].trustProfileRef!==null || !['','/','/api'].includes(row.endpoints[0].publicPath||'')) throw Error(tr('Нужно простое HTTPS-подключение RFS.','A simple RFS HTTPS connection is required.'));
+      credentialEditor={id:c.id,etag:r.current.etag,host:row.endpoints[0].host,port:row.endpoints[0].port,configured:!!c.credentialConfigured};
+    }catch(e){issue=e.message;}finally{credentialBusy=false;}
+  }
+  function closeCredential(){credentialToken='';credentialEditor=null;}
+  async function saveCredential(action){
+    if (!credentialEditor || credentialBusy || !secureCredentialUI) return;
+    if(action==='save'&&!/^[A-Za-z0-9_-]{43}$/.test(credentialToken)){issue=tr('Неверный формат токена RFS.','Invalid RFS token format.');return;}
+    if(!confirm(tr('Подтвердить изменение токена для ','Confirm token change for ')+credentialEditor.host+':'+credentialEditor.port+'?'))return;
+    const e=credentialEditor;credentialBusy=true;issue='';
+    try{
+      const r=await req(base+'/rfs-credential',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({connectionId:e.id,etag:e.etag,confirm:e.id,action,token:action==='save'?credentialToken:''})});
+      if(r.ok!==true)throw Error('RFS_CREDENTIAL_NOT_CONFIRMED');
+      closeCredential();notice=tr('Токен изменён.','Token changed.');
+    }catch(e){issue=e.message;credentialToken='';}finally{credentialBusy=false;if(!credentialEditor)await refresh();}
+  }
+  function percent(v,total){return Number.isFinite(v)&&Number.isFinite(total)&&total>0?(100*v/total).toFixed(1)+'%':'—';}
+  function gib(v){return Number.isFinite(v)?(v/1073741824).toFixed(2)+' GiB':'—';}
+  function speed(v){return Number.isFinite(v)?(v/1024).toFixed(1)+' KiB/s':'—';}
+  function checkLabel(s){if(s==='auth-error')return tr('Ошибка авторизации','Authentication failed');if(s==='credentials-required')return tr('Требуется токен','Token required');if(s==='rate-limited')return tr('Лимит запросов','Rate limited');if(s==='invalid-response')return tr('Неверный ответ RFS','Invalid RFS response');return s==='up'?tr('Доступен','Reachable'):s==='http-error'?tr('HTTP ошибка','HTTP error'):s==='unsupported'?tr('Не поддерживается','Unsupported'):tr('Недоступен','Unreachable');}
+  onMount(()=>{void refresh();const timer=setInterval(()=>{if(!busy&&!editor&&!credentialEditor&&!credentialBusy&&state==='ready'&&health?.monitoring&&health.polling_enabled){const c=new AbortController();const timeout=setTimeout(()=>c.abort(),5000);void loadChecks(c.signal).catch(()=>{}).finally(()=>clearTimeout(timeout));}},15000);return ()=>{clearInterval(timer);controller?.abort();};});
 </script>
 <svelte:head><title>RouterForge Server</title></svelte:head>
 <div class="page rf-server-hub-page">
-  <div class="page-head"><div><span class="page-kicker">ROUTERFORGE ECOSYSTEM / SERVER</span><h1>RouterForge Server</h1><p>{tr('Единый каталог инфраструктуры и мониторинг доступности.','Shared infrastructure catalogue and availability monitoring.')}</p></div></div>
+  <div class="page-head"><div><span class="page-kicker">ROUTERFORGE ECOSYSTEM / SERVER</span><h1>RouterForge Server</h1><a class="button" href="/integrations">← {tr('Интеграции','Integrations')}</a><p>{tr('Единый каталог инфраструктуры и мониторинг доступности.','Shared infrastructure catalogue and availability monitoring.')}</p></div></div>
   <section class="panel rf-server-block">
     <div class="rf-server-top"><div><h2>{tr('Служба','Service')}</h2><p aria-live="polite">{health?tr('Модуль отвечает','Module responding'):service?.installed?(service.disabled?tr('Модуль отключён','Module disabled'):service.service_running?tr('Процесс запущен, API недоступен','Process running, API unavailable'):tr('Модуль остановлен','Module stopped')):service?tr('Модуль не установлен','Module not installed'):tr('Состояние службы неизвестно','Service state unknown')}</p></div>{#if service?.installed}<small>{tr('Автозапуск','Autostart')}: {service.autostart===true?tr('Включён','On'):service.autostart===false?tr('Выключен','Off'):tr('Обновите модуль для независимого управления','Update module for independent control')}</small>{/if}</div>
     {#if service?.installed && service.lifecycle_managed}<div class="rf-actions">
-      {#if service.disabled}<button type="button" class="button" disabled={busy||!!editor} onclick={()=>lifecycle('enable')}>{tr('Включить службу и автозапуск','Enable service and autostart')}</button>
-      {:else if service.service_running||health}<button type="button" class="button" disabled={busy||!!editor} onclick={()=>lifecycle('stop')}>{tr('Остановить','Stop')}</button><button type="button" class="button" disabled={busy||!!editor} onclick={()=>lifecycle('restart')}>{tr('Перезапустить','Restart')}</button>
-      {:else}<button type="button" class="button primary" disabled={busy||!!editor} onclick={()=>lifecycle('start')}>{tr('Запустить','Start')}</button>{/if}
-      {#if !service.disabled&&service.autostart!==undefined}<button type="button" class="button" disabled={busy||!!editor} onclick={()=>lifecycle(service.autostart?'autostart-off':'autostart-on')}>{service.autostart?tr('Выключить автозапуск','Disable autostart'):tr('Включить автозапуск','Enable autostart')}</button>{/if}
+      {#if service.disabled}<button type="button" class="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>lifecycle('enable')}>{tr('Включить службу и автозапуск','Enable service and autostart')}</button>
+      {:else if service.service_running||health}<button type="button" class="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>lifecycle('stop')}>{tr('Остановить','Stop')}</button><button type="button" class="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>lifecycle('restart')}>{tr('Перезапустить','Restart')}</button>
+      {:else}<button type="button" class="button primary" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>lifecycle('start')}>{tr('Запустить','Start')}</button>{/if}
+      {#if !service.disabled&&service.autostart!==undefined}<button type="button" class="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>lifecycle(service.autostart?'autostart-off':'autostart-on')}>{service.autostart?tr('Выключить автозапуск','Disable autostart'):tr('Включить автозапуск','Enable autostart')}</button>{/if}
     </div>{/if}
-    {#if health?.monitoring}<div class="rf-actions"><span>{tr('Сетевой опрос','Network polling')}: {health.polling_enabled?tr('Включён','On'):tr('Выключен','Off')}</span><button type="button" class="button" disabled={busy||!!editor} onclick={()=>lifecycle(health.polling_enabled?'monitoring-off':'monitoring-on')}>{health.polling_enabled?tr('Выключить опрос','Disable polling'):tr('Включить опрос','Enable polling')}</button></div>{/if}
+    {#if health?.monitoring}<div class="rf-actions"><span>{tr('Сетевой опрос','Network polling')}: {health.polling_enabled?tr('Включён','On'):tr('Выключен','Off')}</span><button type="button" class="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>lifecycle(health.polling_enabled?'monitoring-off':'monitoring-on')}>{health.polling_enabled?tr('Выключить опрос','Disable polling'):tr('Включить опрос','Enable polling')}</button></div>{/if}
     {#if issue}<p class="rf-error" role="alert">{issue}</p>{/if}{#if notice}<p role="status">{notice}</p>{/if}
   </section>
   <section class="panel rf-server-block">
-    <div class="rf-server-top"><div><h2>{tr('Устройства','Devices')}</h2><p aria-live="polite">{state==='loading'?tr('Проверяем модуль…','Checking module…'):state==='ready'?tr('Каталог доступен · редакция ','Catalogue available · revision ')+data.generation:state==='catalog-error'?tr('Модуль отвечает, каталог недоступен.','Module responds, catalogue unavailable.'):tr('Server Module не отвечает или не установлен.','Server Module is unavailable or not installed.')}</p></div><button class="button" type="button" disabled={busy||!!editor} onclick={refresh}>{tr('Обновить','Refresh')}</button></div>
+    <div class="rf-server-top"><div><h2>{tr('Устройства','Devices')}</h2><p aria-live="polite">{state==='loading'?tr('Проверяем модуль…','Checking module…'):state==='ready'?tr('Каталог доступен · редакция ','Catalogue available · revision ')+data.generation:state==='catalog-error'?tr('Модуль отвечает, каталог недоступен.','Module responds, catalogue unavailable.'):tr('Server Module не отвечает или не установлен.','Server Module is unavailable or not installed.')}</p></div><button class="button" type="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={refresh}>{tr('Обновить','Refresh')}</button></div>
     {#if state==='ready'}
-      <div class="rf-actions"><button type="button" class="button primary" disabled={busy||!!editor} onclick={()=>openEditor('device')}>{tr('Добавить устройство','Add device')}</button></div>
+      <div class="rf-actions"><button type="button" class="button primary" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>openEditor('device')}>{tr('Добавить устройство','Add device')}</button></div>
       {#if editor}<div class="rf-editor">
         {#if editor.kind==='device'}<h3>{tr('Устройство','Device')}</h3><label>{tr('Название','Name')} <input bind:value={editor.device.name} maxlength="160"/></label><label>{tr('Тип','Kind')} <select bind:value={editor.device.kind}>{#each Object.keys(names) as k}<option value={k}>{names[k][locale==='ru'?0:1]}</option>{/each}</select></label><label>{tr('Теги через запятую','Comma-separated tags')} <input bind:value={editor.tags}/></label><label class="rf-check"><input type="checkbox" bind:checked={editor.device.enabled}/> {tr('Включено','Enabled')}</label>
         {:else if editor.kind==='connection'}<h3>{tr('Подключение и проверка','Connection and check')}</h3><label>{tr('Протокол','Protocol')} <select bind:value={editor.connection.protocol} onchange={changeProtocol}>{#each protocols as p}<option value={p}>{p.toUpperCase()}</option>{/each}</select></label>
-          {#if ['http','https'].includes(editor.connection.protocol)}<label>{tr('Тип сервиса','Service type')} <select bind:value={editor.connection.adapterId}>{#each adapters as a}<option value={a}>{a}</option>{/each}</select></label>{/if}
+          {#if ['http','https'].includes(editor.connection.protocol)}<label>{tr('Тип сервиса','Service type')} <select bind:value={editor.connection.adapterId}>{#each adapters.filter(a=>a!=='rfs-api'||editor.connection.protocol==='https') as a}<option value={a}>{a}</option>{/each}</select></label>{/if}
           <label>{tr('Адрес или домен','Address or hostname')} <input bind:value={editor.connection.endpoints[0].host} maxlength="253" placeholder="server.example.org"/></label>
           {#if editor.connection.protocol!=='icmp'}<label>{tr('Порт','Port')} <input type="number" min="1" max="65535" bind:value={editor.connection.endpoints[0].port}/></label>{/if}
           <label>{tr('Область','Scope')} <select bind:value={editor.connection.endpoints[0].scope}><option value="external">{tr('Внешняя','External')}</option><option value="local">{tr('Локальная','Local')}</option></select></label><label>{tr('Интервал (сек.)','Interval (sec)')} <input type="number" min="30" max="3600" bind:value={editor.policy.intervalSec}/></label>
-          <label class="rf-check"><input type="checkbox" bind:checked={editor.connection.enabled}/> {tr('Подключение включено','Connection enabled')}</label><label class="rf-check"><input type="checkbox" bind:checked={editor.policy.enabled}/> {tr('Разрешить автоматические проверки доступности','Allow automatic availability checks')}</label><small>{tr('Проверка панели без входа и токенов; HTTPS проверяет сертификат, перенаправления не выполняются.','Panel reachability only, without login or tokens; HTTPS verifies certificates and does not follow redirects.')}</small>
+          <label class="rf-check"><input type="checkbox" bind:checked={editor.connection.enabled}/> {tr('Подключение включено','Connection enabled')}</label><label class="rf-check"><input type="checkbox" bind:checked={editor.policy.enabled}/> {tr('Разрешить автоматические проверки доступности','Allow automatic availability checks')}</label><small>{editor.connection.adapterId==='rfs-api'?tr('RFS: доверенный HTTPS, путь /api/v1/status, отдельный токен после сохранения подключения.','RFS: trusted HTTPS, /api/v1/status, separate token after saving the connection.'):tr('Проверка панели без входа и токенов; HTTPS проверяет сертификат, перенаправления не выполняются.','Panel reachability only, without login or tokens; HTTPS verifies certificates and does not follow redirects.')}</small>
         {:else}<h3>{editor.kind==='delete-device'?tr('Удалить устройство и его подключения?','Remove device and its connections?'):tr('Удалить подключение и проверку?','Remove connection and check?')}</h3><p>{editor.name}</p>{/if}
         <div class="rf-actions"><button type="button" class="button primary" disabled={busy} onclick={saveEditor}>{tr('Проверить и сохранить','Preview and save')}</button><button type="button" class="button" disabled={busy} onclick={cancelEdit}>{tr('Отмена','Cancel')}</button></div>
+      </div>{/if}
+      {#if credentialEditor}<div class="rf-editor">
+        <h3>{tr('Токен RFS','RFS token')}</h3><p>{credentialEditor.host}:{credentialEditor.port} · {credentialEditor.id}</p>
+        {#if secureCredentialUI}
+          <label>{tr('Новый токен','New token')} <input type="password" autocomplete="off" spellcheck="false" maxlength="43" bind:value={credentialToken}/></label>
+          <div class="rf-actions"><button class="button primary" type="button" disabled={credentialBusy} onclick={()=>saveCredential('save')}>{tr('Сохранить токен','Save token')}</button><button class="button" type="button" disabled={credentialBusy} onclick={()=>saveCredential('remove')}>{tr('Удалить токен','Remove token')}</button></div>
+        {:else}
+          <p>{tr('Ввод токена доступен через HTTPS с авторизацией root. При HTTP используйте локальную команду через SSH; токен не передаётся через браузер.','Token entry requires HTTPS with root authentication. For HTTP, use the local command via SSH; the token is not sent through the browser.')}</p>
+          <code> /opt/bin/routerforge-server-manager --rfs-bind {credentialEditor.id}</code>
+          <small>{tr('Передайте токен через stdin (скрытый ввод). Для удаления используйте --rfs-remove с тем же ID.','Pass the token on stdin (hidden input). To remove, use --rfs-remove with the same ID.')}</small>
+        {/if}
+        <button class="button" type="button" disabled={credentialBusy} onclick={closeCredential}>{tr('Закрыть','Close')}</button>
       </div>{/if}
       <label class="rf-server-search">{tr('Поиск','Search')} <input bind:value={query} placeholder={tr('Имя, тип, тег','Name, kind, tag')}/></label>
       {#if limited}<p>{tr('Достигнут лимит: 32 активные проверки.','Limit reached: 32 active checks.')}</p>{/if}
@@ -134,12 +173,21 @@
           <article class="rf-device"><h3>{d.name}</h3><p>{names[d.kind]?.[locale==='ru'?0:1]||d.kind} · {d.enabled?tr('Включено в каталоге','Enabled in catalogue'):tr('Выключено в каталоге','Disabled in catalogue')}</p>
             {#if !d.connections.some(c=>byConnection[c.id]?.length)}<small>{tr('Доступность не проверялась','Availability not checked')}</small>{/if}
             {#if d.tags.length}<p>{d.tags.join(' · ')}</p>{/if}
-            <div class="rf-actions"><button type="button" class="button" disabled={busy||!!editor} onclick={()=>openEditor('device',d.id)}>{tr('Изменить','Edit')}</button><button type="button" class="button" disabled={busy||!!editor} onclick={()=>openEditor('delete-device',d.id)}>{tr('Удалить','Delete')}</button></div>
+            <div class="rf-actions"><button type="button" class="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>openEditor('device',d.id)}>{tr('Изменить','Edit')}</button><button type="button" class="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>openEditor('delete-device',d.id)}>{tr('Удалить','Delete')}</button></div>
             <h4>{tr('Подключения','Connections')} ({d.connections.length})</h4>
             {#each d.connections as c (c.id)}<div class="rf-connection"><strong>{c.adapterId}</strong><span>{c.protocol} · {c.transport} · {c.purpose} · {c.enabled?tr('Включено','Enabled'):tr('Выключено','Disabled')}</span>
               {#if byConnection[c.id]?.length}{@const last=byConnection[c.id].at(-1)}<p class="rf-check-result" class:good={last.status==='up'}>{checkLabel(last.status)} · {last.latencyMs} ms {last.httpStatus?'· HTTP '+last.httpStatus:''}</p><small>{new Date(last.at).toLocaleString(locale==='ru'?'ru-RU':'en-US')}{last.error?' · '+last.error:''}</small><details><summary>{tr('Последние проверки','Recent checks')}</summary>{#each [...byConnection[c.id]].reverse() as row}<small>{new Date(row.at).toLocaleTimeString()} · {checkLabel(row.status)} · {row.latencyMs} ms {row.error||''}</small>{/each}</details>{/if}
-              <div class="rf-actions"><button type="button" class="button" disabled={busy||!!editor} onclick={()=>openEditor('connection',d.id,c.id)}>{tr('Изменить подключение','Edit connection')}</button><button type="button" class="button" disabled={busy||!!editor} onclick={()=>openEditor('delete-connection',d.id,c.id)}>{tr('Удалить подключение','Delete connection')}</button></div></div>{:else}<small>{tr('Нет подключений','No connections')}</small>{/each}
-            <button type="button" class="button" disabled={busy||!!editor} onclick={()=>openEditor('connection',d.id)}>{tr('Добавить подключение','Add connection')}</button>
+              {#if c.adapterId==='rfs-api'&&health?.rfs_api}
+                <div class="rf-actions"><span>{c.credentialConfigured?tr('Токен привязан','Token bound'):tr('Токен не привязан','Token not bound')}</span><button type="button" class="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>openCredential(c)}>{tr('Настроить токен','Configure token')}</button></div>
+                {#if byConnection[c.id]?.at(-1)?.metrics}{@const latest=byConnection[c.id].at(-1)}{@const m=latest.metrics}
+                  <div class="rf-metrics"><div><small>CPU</small><strong>{m.cpuPercent==null?'—':m.cpuPercent.toFixed(1)+'%'}</strong></div><div><small>RAM</small><strong>{percent(m.memory?.usedBytes,m.memory?.totalBytes)}</strong><small>{gib(m.memory?.usedBytes)} / {gib(m.memory?.totalBytes)}</small></div><div><small>{tr('Диск /','Disk /')}</small><strong>{percent(m.filesystems?.find(f=>f.mount==='/')?.usedBytes,m.filesystems?.find(f=>f.mount==='/')?.totalBytes)}</strong></div><div><small>Uptime</small><strong>{m.uptimeSec==null?'—':Math.floor(m.uptimeSec/86400)+' d '+Math.floor(m.uptimeSec%86400/3600)+' h'}</strong></div></div>
+                  <small>{latest.partial?tr('Частичный снимок','Partial snapshot'):tr('Снимок метрик','Metrics snapshot')} · {new Date(latest.observedAt).toLocaleString()}</small>
+                  {#if m.system}<small>{m.system.os} · {m.system.arch}</small>{/if}
+                  <details><summary>{tr('Сетевые интерфейсы','Network interfaces')}</summary>{#each m.network||[] as n}<small>{n.interface} · ↓ {speed(n.rxBps)} · ↑ {speed(n.txBps)}</small>{/each}</details>
+                {/if}
+              {/if}
+              <div class="rf-actions"><button type="button" class="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>openEditor('connection',d.id,c.id)}>{tr('Изменить подключение','Edit connection')}</button><button type="button" class="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>openEditor('delete-connection',d.id,c.id)}>{tr('Удалить подключение','Delete connection')}</button></div></div>{:else}<small>{tr('Нет подключений','No connections')}</small>{/each}
+            <button type="button" class="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>openEditor('connection',d.id)}>{tr('Добавить подключение','Add connection')}</button>
           </article>
         {:else}<p>{data.devices.length?tr('Ничего не найдено','No matching devices'):tr('Каталог пуст. Добавьте устройство в общем каталоге.','Catalogue empty. Add a device in the shared catalogue.')}</p>{/each}
       </div>
@@ -147,8 +195,8 @@
     {:else if state==='unavailable'}<a class="button" href="/apps?tab=routerforge">{tr('Центр приложений','App Center')}</a>{/if}
     {#if health}<small>Server Module · {health.version}</small>{/if}
   </section>
-  <section class="panel rf-server-block"><h2>{tr('Возможности','Capabilities')}</h2><p>{tr('ICMP, TCP, HTTP(S): проверки доступности. SSH, SFTP, Vault и авторизованные метрики панелей — следующие этапы. История хранится в памяти до перезапуска или изменения каталога.','ICMP, TCP, HTTP(S): reachability checks. SSH, SFTP, Vault and authenticated panel metrics are later stages. History is held in memory until restart or catalogue change.')}</p><a class="button" href={routerForgeServerPreview.repository} target="_blank" rel="noopener noreferrer">{tr('Независимый rfs на GitHub','Standalone rfs on GitHub')}</a></section>
+  <section class="panel rf-server-block"><h2>{tr('Возможности','Capabilities')}</h2><p>{tr('ICMP, TCP, HTTP(S): проверки доступности. Авторизованные метрики RFS через доверенный HTTPS. SSH, SFTP и Vault — следующие этапы. История хранится в памяти до перезапуска или изменения каталога.','ICMP, TCP, HTTP(S): reachability checks. Authenticated RFS metrics over trusted HTTPS. SSH, SFTP and Vault are later stages. History is held in memory until restart or catalogue change.')}</p><a class="button" href={routerForgeServerPreview.repository} target="_blank" rel="noopener noreferrer">{tr('Независимый rfs на GitHub','Standalone rfs on GitHub')}</a></section>
 </div>
 <style>
- .rf-server-hub-page{min-width:0}.rf-server-block{padding:20px;margin-bottom:14px}.rf-server-top{display:flex;justify-content:space-between;gap:12px;align-items:start}.rf-server-block h2{margin:0 0 8px}.rf-server-search{display:grid;gap:6px;margin:12px 0}.rf-server-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.rf-device{border:1px solid var(--rf-border,var(--border));border-radius:9px;padding:14px;overflow-wrap:anywhere;min-width:0}.rf-device h3,.rf-device h4{margin:0 0 8px}.rf-device p{margin:6px 0}.rf-connection{display:grid;gap:4px;padding:8px 0;border-top:1px solid var(--rf-border,var(--border))}.rf-connection span,small{color:var(--rf-muted,var(--muted))}.rf-block p{line-height:1.5}.rf-actions{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.rf-editor{display:grid;gap:10px;border:1px solid var(--rf-border,var(--border));border-radius:9px;padding:14px;margin:12px 0}.rf-editor label{display:grid;gap:4px;min-width:0}.rf-editor input,.rf-editor select{max-width:100%;min-width:0}.rf-editor label.rf-check{display:flex;align-items:center;gap:8px}.rf-error,.rf-check-result:not(.good){color:var(--danger,#c85e4c)}.rf-check-result.good{color:var(--success,#21966a)}.rf-connection details small{display:block;padding:2px 0}@media(max-width:760px){.rf-server-grid{grid-template-columns:minmax(0,1fr)}.rf-server-block{padding:14px}.rf-server-top{flex-wrap:wrap}}
+ .rf-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.rf-metrics>div{display:grid;gap:3px;padding:7px;border:1px solid var(--rf-border,var(--border));border-radius:6px}.rf-server-hub-page{min-width:0}.rf-server-block{padding:20px;margin-bottom:14px}.rf-server-top{display:flex;justify-content:space-between;gap:12px;align-items:start}.rf-server-block h2{margin:0 0 8px}.rf-server-search{display:grid;gap:6px;margin:12px 0}.rf-server-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.rf-device{border:1px solid var(--rf-border,var(--border));border-radius:9px;padding:14px;overflow-wrap:anywhere;min-width:0}.rf-device h3,.rf-device h4{margin:0 0 8px}.rf-device p{margin:6px 0}.rf-connection{display:grid;gap:4px;padding:8px 0;border-top:1px solid var(--rf-border,var(--border))}.rf-connection span,small{color:var(--rf-muted,var(--muted))}.rf-block p{line-height:1.5}.rf-actions{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.rf-editor{display:grid;gap:10px;border:1px solid var(--rf-border,var(--border));border-radius:9px;padding:14px;margin:12px 0}.rf-editor label{display:grid;gap:4px;min-width:0}.rf-editor input,.rf-editor select{max-width:100%;min-width:0}.rf-editor label.rf-check{display:flex;align-items:center;gap:8px}.rf-error,.rf-check-result:not(.good){color:var(--danger,#c85e4c)}.rf-check-result.good{color:var(--success,#21966a)}.rf-connection details small{display:block;padding:2px 0}@media(max-width:760px){.rf-server-grid{grid-template-columns:minmax(0,1fr)}.rf-server-block{padding:14px}.rf-server-top{flex-wrap:wrap}}
 </style>

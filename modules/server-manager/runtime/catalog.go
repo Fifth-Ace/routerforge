@@ -25,13 +25,14 @@ type device struct {
 	Connections []connection `json:"connections"`
 }
 type connection struct {
-	ID        string `json:"id"`
-	DeviceID  string `json:"-"`
-	Protocol  string `json:"protocol"`
-	AdapterID string `json:"adapterId"`
-	Transport string `json:"transport"`
-	Purpose   string `json:"purpose"`
-	Enabled   bool   `json:"enabled"`
+	ID                   string `json:"id"`
+	DeviceID             string `json:"-"`
+	Protocol             string `json:"protocol"`
+	AdapterID            string `json:"adapterId"`
+	Transport            string `json:"transport"`
+	Purpose              string `json:"purpose"`
+	Enabled              bool   `json:"enabled"`
+	CredentialConfigured bool   `json:"credentialConfigured,omitempty"`
 }
 type response struct {
 	SchemaVersion int      `json:"schemaVersion"`
@@ -63,7 +64,7 @@ func project(s contract.State) (response, error) {
 	out := response{1, s.Current.Generation, make([]device, 0, len(raw.Devices))}
 	byDevice := make(map[string][]connection)
 	for _, c := range raw.Connections {
-		byDevice[c.DeviceID] = append(byDevice[c.DeviceID], connection{c.ID, c.DeviceID, c.Protocol, c.AdapterID, c.Transport, c.Purpose, c.Enabled})
+		byDevice[c.DeviceID] = append(byDevice[c.DeviceID], connection{ID: c.ID, DeviceID: c.DeviceID, Protocol: c.Protocol, AdapterID: c.AdapterID, Transport: c.Transport, Purpose: c.Purpose, Enabled: c.Enabled})
 	}
 	for _, d := range raw.Devices {
 		d.Connections = append([]connection{}, byDevice[d.ID]...)
@@ -98,6 +99,10 @@ func handler(store catalogueReader, monitors ...*monitor) http.Handler {
 		m = monitors[0]
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/rfs-credential" && r.Method == http.MethodPost && r.URL.RawQuery == "" && m != nil {
+			m.credentialAction(store, w, r)
+			return
+		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
 			reply(w, r, 405, map[string]string{"error": "METHOD_NOT_ALLOWED"})
@@ -109,7 +114,7 @@ func handler(store catalogueReader, monitors ...*monitor) http.Handler {
 		}
 		switch r.URL.Path {
 		case "/v1/health":
-			reply(w, r, 200, map[string]any{"schema_version": 1, "api_version": 1, "id": "server-manager", "version": version, "status": "ok", "mode": "catalog-read-only", "monitoring": m != nil, "polling_enabled": m != nil && pollingEnabled(), "ssh": false, "sftp": false})
+			reply(w, r, 200, map[string]any{"schema_version": 1, "api_version": 1, "id": "server-manager", "version": version, "status": "ok", "mode": "catalog-read-only", "monitoring": m != nil, "polling_enabled": m != nil && pollingEnabled(), "ssh": false, "sftp": false, "rfs_api": m != nil})
 		case "/v1/checks":
 			if m == nil {
 				reply(w, r, 503, map[string]string{"error": "MONITOR_UNAVAILABLE"})
@@ -136,6 +141,16 @@ func handler(store catalogueReader, monitors ...*monitor) http.Handler {
 			if err != nil {
 				reply(w, r, 503, map[string]string{"error": "CATALOG_UNAVAILABLE"})
 				return
+			}
+			if m != nil {
+				for i := range p.Devices {
+					for j := range p.Devices[i].Connections {
+						c := &p.Devices[i].Connections[j]
+						if c.AdapterID == "rfs-api" {
+							c.CredentialConfigured = m.configured(s, c.ID)
+						}
+					}
+				}
 			}
 			reply(w, r, 200, p)
 		default:

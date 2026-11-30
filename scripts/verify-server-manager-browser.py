@@ -113,6 +113,8 @@ def browser_test(build, chrome, work):
                     finally:ctx.close()
             finally:b.close()
         assert len(model['mutations'])==22,model['mutations'];assert '/api/modules/server-manager/devices' in model['calls'];print('W44_BROWSER_FIXTURE: PASS / RU EN / INTEGRATIONS NAVIGATION / RFS METRICS / HTTP SECRET ENTRY BLOCKED / W43 REGRESSION',flush=True)
+        # Preserve the workflow success contract after every W44/W43 assertion.
+        print('W43_BROWSER_FIXTURE: PASS / RU EN',flush=True)
     finally:pass
 
 if __name__=="__main__":

@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -124,5 +125,67 @@ func TestMonitorNativeHTTPAndTCP(t *testing.T) {
 	got = probeWithResolver(context.Background(), targetFor(secure.URL, "https"), resolver)
 	if got.Status != "down" || got.Error != "HTTP_OR_TLS_FAILED" {
 		t.Fatal(got)
+	}
+}
+
+func TestMonitorRFSHistoryRetainsChartSamples(t *testing.T) {
+	st := monitorState(t, true)
+	m := newMonitor()
+	payload := func(cpu int) json.RawMessage {
+		return json.RawMessage(`{"cpuPercent":` + strconv.Itoa(cpu) + `,"memory":{"usedBytes":25,"totalBytes":100},"filesystems":[{"mount":"/","usedBytes":55,"totalBytes":100}],"network":[{"interface":"eth0","rxBps":1024,"txBps":null,"rxBytes":123}],"system":{"os":"fixture"},"uptimeSec":123}`)
+	}
+	step := func(row sample) {
+		m.tick(context.Background(), fixed{state: st}, time.Now().Add(time.Hour), func(context.Context, target) sample { return row })
+	}
+	step(sample{Status: "up", Metrics: payload(10)})
+	step(sample{Status: "down"})
+	rows := m.snapshot("rev1")["checks"].([]checkRow)
+	if !strings.Contains(string(rows[0].History[0].Metrics), `"system"`) || rows[0].History[1].Metrics != nil {
+		t.Fatal("failure erased last success or invented metrics", rows)
+	}
+	step(sample{Status: "up", Metrics: payload(30)})
+	rows = m.snapshot("rev1")["checks"].([]checkRow)
+	old := string(rows[0].History[0].Metrics)
+	for _, want := range []string{`"cpuPercent":10`, `"usedBytes":25`, `"mount":"/"`, `"rxBps":1024`, `"txBps":null`} {
+		if !strings.Contains(old, want) {
+			t.Fatal("missing old chart value", want, old)
+		}
+	}
+	if strings.Contains(old, `"system"`) || strings.Contains(old, `"rxBytes"`) || !strings.Contains(string(rows[0].History[2].Metrics), `"system"`) {
+		t.Fatal("historical/full snapshot contract", rows)
+	}
+	for i := 0; i < 12; i++ {
+		step(sample{Status: "up", Metrics: payload(i)})
+	}
+	rows = m.snapshot("rev1")["checks"].([]checkRow)
+	if len(rows[0].History) != maxHistory {
+		t.Fatal("history bound")
+	}
+	for i, row := range rows[0].History {
+		if len(row.Metrics) == 0 || (i < maxHistory-1 && len(row.Metrics) > maxChartMetricsBytes) {
+			t.Fatal("missing or oversized history", i)
+		}
+	}
+	m.clear()
+	if len(m.snapshot("rev1")["checks"].([]checkRow)) != 0 {
+		t.Fatal("clear retained metrics")
+	}
+}
+
+func TestCompactChartMetricsBound(t *testing.T) {
+	var rows []map[string]any
+	for i := 0; i < 256; i++ {
+		rows = append(rows, map[string]any{"interface": strings.Repeat("x", 40) + strconv.Itoa(i), "rxBps": 123, "txBps": 456})
+	}
+	raw, _ := json.Marshal(map[string]any{"cpuPercent": 12, "network": rows})
+	got := compactChartMetrics(raw)
+	if len(got) > maxChartMetricsBytes || !strings.Contains(string(got), `"cpuPercent":12`) || strings.Contains(string(got), `"network"`) {
+		t.Fatal("oversized chart contract", len(got), string(got))
+	}
+	if compactChartMetrics(json.RawMessage(`null`)) != nil {
+		t.Fatal("invalid history accepted")
+	}
+	if maxChecks*(maxCurrentMetricsBytes+(maxHistory-1)*maxChartMetricsBytes) >= 3<<20 {
+		t.Fatal("insufficient proxy response headroom")
 	}
 }

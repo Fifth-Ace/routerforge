@@ -23,6 +23,11 @@ const monitoringMarker = "/opt/etc/routerforge/server-manager.monitoring-enabled
 const maxChecks = 32
 const maxHistory = 8
 
+// A full current sample plus seven bounded chart samples per connection stays
+// below Core's existing 4 MiB response limit even at maxChecks (32).
+const maxCurrentMetricsBytes = 32 << 10
+const maxChartMetricsBytes = 8 << 10
+
 type endpoint struct {
 	ID              string
 	Scheme          string
@@ -245,6 +250,60 @@ func probeWithResolver(ctx context.Context, t target, resolver func(context.Cont
 	}
 	return out
 }
+
+// Only retain fields used by historical resource charts. Never synthesize
+// a missing number. Older system metadata and cumulative counters are not needed.
+func compactChartMetrics(raw json.RawMessage) json.RawMessage {
+	var input map[string]json.RawMessage
+	if json.Unmarshal(raw, &input) != nil || input == nil {
+		return nil
+	}
+	out := map[string]json.RawMessage{}
+	for _, key := range []string{"cpuPercent", "memory"} {
+		if v, ok := input[key]; ok {
+			out[key] = v
+		}
+	}
+	var disks []map[string]json.RawMessage
+	if json.Unmarshal(input["filesystems"], &disks) == nil {
+		for _, d := range disks {
+			if string(d["mount"]) == `"/"` {
+				v, _ := json.Marshal([]map[string]json.RawMessage{{"mount": d["mount"], "usedBytes": d["usedBytes"], "totalBytes": d["totalBytes"]}})
+				out["filesystems"] = v
+				break
+			}
+		}
+	}
+	var network []map[string]json.RawMessage
+	if json.Unmarshal(input["network"], &network) == nil {
+		rows := make([]map[string]json.RawMessage, 0, len(network))
+		for _, n := range network {
+			row := map[string]json.RawMessage{}
+			for _, key := range []string{"interface", "rxBps", "txBps"} {
+				if v, ok := n[key]; ok {
+					row[key] = v
+				}
+			}
+			rows = append(rows, row)
+		}
+		v, _ := json.Marshal(rows)
+		out["network"] = v
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return nil
+	}
+	if len(b) > maxChartMetricsBytes {
+		// Extremely large interface lists cannot crowd out CPU/RAM history.
+		delete(out, "network")
+		b, err = json.Marshal(out)
+	}
+	if err != nil || len(b) > maxChartMetricsBytes || len(out) == 0 {
+		return nil
+	}
+	return b
+}
+
 func (m *monitor) tick(ctx context.Context, store catalogueReader, now time.Time, run func(context.Context, target) sample) {
 	s, e := store.Get()
 	if e != nil {
@@ -296,13 +355,27 @@ func (m *monitor) tick(ctx context.Context, store catalogueReader, now time.Time
 	}
 	r := m.rows[chosen.C.ID]
 	r.ConnectionID = chosen.C.ID
-	// Retain one full metrics payload per connection; old samples only retain availability.
-	for i := range r.History {
-		r.History[i].Metrics = nil
+	// A failed poll must not erase the last successful full snapshot. Only
+	// demote that snapshot when a new successful metrics sample replaces it.
+	if result.Status == "up" && len(result.Metrics) != 0 {
+		if len(result.Metrics) > maxCurrentMetricsBytes {
+			result.Metrics = compactChartMetrics(result.Metrics)
+			result.Partial = true
+		}
+		if len(result.Metrics) != 0 {
+			for i := len(r.History) - 1; i >= 0; i-- {
+				if len(r.History[i].Metrics) != 0 {
+					r.History[i].Metrics = compactChartMetrics(r.History[i].Metrics)
+					break
+				}
+			}
+		}
 	}
 	r.History = append(r.History, result)
 	if len(r.History) > maxHistory {
-		r.History = r.History[len(r.History)-maxHistory:]
+		copy(r.History, r.History[len(r.History)-maxHistory:])
+		clear(r.History[maxHistory:])
+		r.History = r.History[:maxHistory]
 	}
 	delay := chosen.P.IntervalSec
 	if result.Status != "up" && result.Status != "unsupported" && r.attempts < chosen.P.MaxRetries {

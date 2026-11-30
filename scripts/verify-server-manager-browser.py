@@ -108,7 +108,7 @@ def browser_test(build, chrome, work):
                         nas.get_by_role('button',name='Подробнее' if locale=='ru' else 'Details',exact=True).click()
                         expect(nas).to_have_class(re.compile(r'\brf-device-detail\b'))
                         expect(pane.locator('.rf-overview')).to_have_count(0)
-                        expect(nas.get_by_role('heading',name=('История нагрузки' if locale=='ru' else 'Resource history')+' (4/8)',exact=True)).to_be_visible()
+                        expect(nas.get_by_role('heading',name=('История нагрузки' if locale=='ru' else 'Resource history')+' (3/4)',exact=True)).to_be_visible()
                         expect(nas.locator('.rf-chart')).to_have_count(4)
                         expect(nas.locator('.rf-chart').first.locator('polyline')).to_have_count(2)
                         expect(nas.locator('.rf-chart').first.locator('circle')).to_have_count(3)
@@ -122,7 +122,18 @@ def browser_test(build, chrome, work):
                         assert len(model['mutations'])==start_mutations+11,model['mutations']
                         click('← Все серверы','← All servers');expect(pane.locator('.rf-overview')).to_be_visible()
                         model['foundation']['connections'][0]['adapterId']='http';model['polling']=False;model['generation']+=1;refresh.click();expect(pane.get_by_text('HTTP(S)',exact=True)).to_be_visible(timeout=15000)
-                        click('Добавить сервер','Add server');pane.get_by_label('Название' if locale=='ru' else 'Name',exact=True).fill('Wizard RFS');pane.get_by_label('Адрес или домен' if locale=='ru' else 'Address or hostname',exact=True).fill('rfs.example.org');expect(pane.get_by_label('Порт' if locale=='ru' else 'Port',exact=True)).to_have_value('2233');expect(pane.get_by_label('Тип сервиса' if locale=='ru' else 'Service type',exact=True)).to_have_value('rfs-api');click('Проверить и сохранить','Preview and save');expect(pane.get_by_role('heading',name='Токен RFS' if locale=='ru' else 'RFS token',exact=True)).to_be_visible(timeout=15000);expect(pane.locator('input[type=password]')).to_have_count(0);assert model['foundation']['connections'][-1]['endpoints'][0]['port']==2233;assert model['foundation']['checkPolicies'][-1]['enabled'] is False
+                        click('Добавить сервер','Add server')
+                        field=pane.get_by_label('Название' if locale=='ru' else 'Name',exact=True);expect(field).to_be_visible()
+                        port=pane.get_by_label('Порт' if locale=='ru' else 'Port',exact=True);host=pane.get_by_label('Адрес или домен' if locale=='ru' else 'Address or hostname',exact=True)
+                        assert field.evaluate('(e)=>getComputedStyle(e).borderTopStyle')=='solid'
+                        assert field.evaluate('(e)=>getComputedStyle(e).appearance')=='none'
+                        assert port.bounding_box()['width'] < host.bounding_box()['width']
+                        switch=pane.get_by_role('checkbox',name='Разрешить автоматические проверки доступности' if locale=='ru' else 'Allow automatic availability checks');expect(switch).not_to_be_checked();switch.focus();switch.press('Space');expect(switch).to_be_checked();switch.press('Space');expect(switch).not_to_be_checked()
+                        assert switch.evaluate('(e)=>getComputedStyle(e).appearance')=='none'
+                        page.screenshot(path=str(work/f'forms-{locale}.png'),full_page=True)
+                        page.set_viewport_size({'width':390,'height':844});assert pane.evaluate('(x)=>x.scrollWidth<=x.clientWidth+2'), 'horizontal overflow in wizard';page.set_viewport_size({'width':1280,'height':900})
+                        print('W44D3_FORMS: PASS / '+locale,flush=True)
+                        pane.get_by_label('Название' if locale=='ru' else 'Name',exact=True).fill('Wizard RFS');pane.get_by_label('Адрес или домен' if locale=='ru' else 'Address or hostname',exact=True).fill('rfs.example.org');expect(pane.get_by_label('Порт' if locale=='ru' else 'Port',exact=True)).to_have_value('2233');expect(pane.get_by_label('Тип сервиса' if locale=='ru' else 'Service type',exact=True)).to_have_value('rfs-api');click('Проверить и сохранить','Preview and save');expect(pane.get_by_role('heading',name='Токен RFS' if locale=='ru' else 'RFS token',exact=True)).to_be_visible(timeout=15000);expect(pane.locator('input[type=password]')).to_have_count(0);assert model['foundation']['connections'][-1]['endpoints'][0]['port']==2233;assert model['foundation']['checkPolicies'][-1]['enabled'] is False
                         # Verify the exact persisted wizard contract, not just the visible defaults.
                         saved=model['foundation']; device=next(d for d in saved['devices'] if d['name']=='Wizard RFS'); conn=saved['connections'][-1]; policy=saved['checkPolicies'][-1]
                         assert conn['deviceId']==device['id'] and conn['adapterId']=='rfs-api' and conn['protocol']=='https' and conn['purpose']=='monitor' and conn['transport']=='direct' and conn['enabled'] is True,conn

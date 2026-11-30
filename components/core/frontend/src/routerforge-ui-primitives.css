@@ -1,7 +1,7 @@
 /* RouterForge UI v1 — opt-in visual primitives.
  * NFQWS Manager palette + RouterForge Home typography.
- * Loaded after routerforge-shell.css; no existing page classes are altered.
- * P0 intentionally does not style any global HTML elements.
+ * Loaded after routerforge-shell.css. Core text controls share a scoped baseline;
+ * specialized controls and standalone module styles remain opt-in.
  */
 :root {
   --rfu-space-1: 4px;
@@ -107,3 +107,67 @@
 @media (max-width: 620px) { .rfu-action-grid { grid-template-columns: 1fr; } .rfu-setting-row { grid-template-columns: 1fr; gap: 7px; } .rfu-setting-row .rfu-setting-control { justify-self: start; } }
 @media (max-width: 390px) { .rfu-metric-grid { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { .rfu-button, .rfu-tab { transition: none; } }
+
+/* W44D3: native Core field baseline. Low specificity preserves page-specific
+ * controls (embedded searches, custom widgets, and compact table editors). */
+:where(.app-main) input:where(:not([type]),[type="text"],[type="search"],[type="number"],[type="password"],[type="email"],[type="url"],[type="tel"]):where(:not(.search-control input)),
+:where(.app-main) textarea,
+:where(.app-main) select {
+  box-sizing: border-box;
+  border: 1px solid var(--rf-border, #29313a);
+  border-radius: var(--rfu-radius-control);
+  background: var(--rf-surface-2, #171b21);
+  color: var(--rf-text, #f5f7fa);
+  font: inherit;
+  min-width: 0;
+}
+:where(.app-main) input:where(:not([type]),[type="text"],[type="search"],[type="number"],[type="password"],[type="email"],[type="url"],[type="tel"]):where(:not(.search-control input)) {
+  appearance: none;
+  padding: 6px 9px;
+  min-height: 30px;
+}
+:where(.app-main) textarea { padding: 8px 10px; resize: vertical; }
+:where(.app-main) input:where([type="checkbox"],[type="radio"]) { accent-color: var(--rf-accent, #38bdf8); }
+:where(.app-main) :is(input,textarea,select):focus-visible { outline: 2px solid var(--rf-accent, #38bdf8); outline-offset: 2px; }
+:where(.app-main) :is(input,textarea,select):disabled { cursor: not-allowed; }
+/* Explicit shared primitives for ordinary forms. Keep native input semantics,
+ * keyboard operation, autofill, and platform validation. */
+.app-main .rfu-control {
+  box-sizing: border-box;
+  width: 100%; max-width: 100%; min-width: 0;
+  min-height: var(--rfu-control-height); height: var(--rfu-control-height);
+  padding: 7px 10px;
+  border: 1px solid var(--rf-border, #29313a);
+  border-radius: 7px !important;
+  font: inherit; font-size: .9rem !important;
+  box-shadow: none;
+}
+.app-main select.rfu-control { padding-right: 28px; }
+.app-main textarea.rfu-control { height: auto; min-height: 80px; }
+.app-main .rfu-control::placeholder { color: var(--rf-muted, #8d98a4); opacity: .8; }
+.app-main .rfu-control:focus { border-color: var(--rf-accent, #38bdf8) !important; box-shadow: 0 0 0 2px var(--rf-accent-soft, #38bdf81a); }
+.app-main .rfu-control:disabled { opacity: .6; }
+.app-main .rfu-control:where([aria-invalid="true"],:user-invalid) { border-color: var(--bad, #f85149) !important; }
+.app-main input.rfu-switch {
+  appearance: none; -webkit-appearance: none;
+  box-sizing: border-box; display: inline-block; flex: 0 0 36px;
+  width: 36px; height: 20px; min-height: 20px; margin: 0; padding: 0;
+  border: 1px solid var(--rf-border-strong, #36414d) !important;
+  border-radius: 999px !important; background: var(--rf-surface-2, #171b21) !important;
+  cursor: pointer; position: relative; vertical-align: middle;
+}
+.app-main input.rfu-switch::before {
+  content: ""; position: absolute; width: 14px; height: 14px;
+  border-radius: 50%; left: 2px; top: 2px;
+  background: var(--rf-muted, #8d98a4);
+}
+.app-main input.rfu-switch:checked { background: var(--rf-accent, #38bdf8) !important; border-color: var(--rf-accent, #38bdf8) !important; }
+.app-main input.rfu-switch:checked::before { left: 18px; background: var(--rf-bg, #0b0d10); }
+.app-main input.rfu-switch:disabled { opacity: .5; cursor: not-allowed; }
+.rfu-form-grid { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 12px; }
+.rfu-form-grid > * { grid-column: 1/-1; min-width: 0; }
+.rfu-form-grid > .rfu-half { grid-column: span 3; }
+.rfu-form-grid > .rfu-wide { grid-column: span 4; }
+.rfu-form-grid > .rfu-narrow { grid-column: span 2; }
+@media (max-width: 760px) { .rfu-form-grid > :is(.rfu-half,.rfu-wide,.rfu-narrow) { grid-column: 1/-1; } }
+@media (forced-colors: active) { .app-main input.rfu-switch { appearance: auto; -webkit-appearance: auto; } .app-main input.rfu-switch::before { display: none; } }

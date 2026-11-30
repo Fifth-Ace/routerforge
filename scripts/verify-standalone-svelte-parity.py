@@ -475,7 +475,14 @@ def check_dns_charts(browser, repo, out):
                 expect(req.locator('.chart-line')).to_have_count(2)
                 expect(req.locator('.chart-area')).to_have_count(1)
                 expect(events.locator('linearGradient')).to_have_count(3)
-                assert req.locator('.axis-label').first.inner_text()!=events.locator('.axis-label').first.inner_text(), 'W4G_DNS_INDEPENDENT_SCALE'
+                # SVG <text> is not an HTMLElement. Use textContent, not innerText.
+                request_axis=req.locator('svg text.axis-label')
+                event_axis=events.locator('svg text.axis-label')
+                expect(request_axis).to_have_count(7)
+                expect(event_axis).to_have_count(7)
+                assert request_axis.all_text_contents()[:5] == ['120','90','60','30','0'], 'W4G_DNS_REQUEST_AXIS'
+                assert event_axis.all_text_contents()[:5] == ['4','3','2','1','0'], 'W4G_DNS_EVENT_AXIS'
+                print(f'W4G_SVG_AXIS: PASS / DNS / {locale} / {viewport}',flush=True)
                 assert req.locator('.chart-area').first.evaluate("e=>getComputedStyle(e).fill.includes('rf-area-dns-requests-requests')"), 'W4G_DNS_AREA_COLOR'
                 assert req.locator('.chart-line').first.evaluate("e=>getComputedStyle(e).stroke==='rgb(66, 188, 136)'"), 'W4G_DNS_LINE_COLOR'
                 assert page.evaluate("() => {const a=[...document.querySelectorAll('.rf-dns-history linearGradient')].map(e=>e.id);return new Set(a).size===a.length;}"), 'W4G_DNS_GRADIENT_COLLISION'

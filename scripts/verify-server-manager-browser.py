@@ -123,6 +123,14 @@ def browser_test(build, chrome, work):
                         assert nas.locator('.rf-chart .chart-area').first.evaluate("e=>getComputedStyle(e).fill.includes('rf-area-')")
                         assert nas.locator('.rf-chart .chart-line').first.evaluate("e=>getComputedStyle(e).stroke!=='none'")
                         assert nas.evaluate("e=>{const ids=[...e.querySelectorAll('linearGradient[id^=rf-area-]')].map(x=>x.id);return ids.length===new Set(ids).size;}")
+                        # Shared SVG axis contract: five percentage ticks and two time labels.
+                        cpu_axis=nas.locator('.rf-chart').first.locator('svg text.axis-label')
+                        expect(cpu_axis).to_have_count(7)
+                        labels=cpu_axis.all_text_contents()
+                        ticks=[float(v.removesuffix('%')) for v in labels[:5]]
+                        assert all(v.endswith('%') for v in labels[:5]) and ticks[-1]==0 and all(a>b for a,b in zip(ticks,ticks[1:])), 'W4G_SERVER_AXIS_TICKS'
+                        assert all(re.fullmatch(r'\d{2}:\d{2}:\d{2}',v) for v in labels[5:]), 'W4G_SERVER_TIME_LABELS'
+                        print('W4G_SVG_AXIS: PASS / SERVER / '+locale,flush=True)
                         print('W4G_SHARED_SERVER_CHARTS: PASS / '+locale,flush=True)
                         expect(nas.locator('.rf-chart').first.locator('.chart-hit')).to_have_count(3)
                         expect(nas.get_by_label('Основной интерфейс' if locale=='ru' else 'Primary interface',exact=True)).to_have_value('eth0')

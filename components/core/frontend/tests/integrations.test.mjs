@@ -102,3 +102,30 @@ test('standalone Server Module opens integrations only when installed', () => {
   assert.deepEqual(integrationProviders([server], []), [server]);
   assert.equal(integrationHubAvailable([{...server, installed:false}], []), false);
 });
+
+import { metricValues, latestMetrics, preferredInterface, historySeries, deviceStatus } from '../src/lib/server-dashboard.js';
+test('server dashboard preserves missing values and bounded measured history', () => {
+  const metrics = {cpuPercent:12.5,memory:{usedBytes:2,totalBytes:8},filesystems:[{mount:'/',usedBytes:5,totalBytes:10}],network:[{interface:'tun0',rxBps:100,txBps:200},{interface:'eth0',rxBps:4,txBps:0}]};
+  const good = {status:'up',at:'2026-11-30T00:00:00Z',metrics};
+  const failed = {status:'down',at:'2026-11-30T00:01:00Z'};
+  assert.deepEqual(metricValues(metrics),{cpu:12.5,ram:25,disk:50});
+  assert.deepEqual(metricValues(null),{cpu:null,ram:null,disk:null});
+  assert.equal(latestMetrics([good,failed]).stale,true);
+  assert.equal(latestMetrics([failed]),null);
+  assert.equal(preferredInterface(metrics).interface,'eth0');
+  assert.equal(preferredInterface(metrics,'tun0').interface,'tun0');
+  const series=historySeries([...Array(9).fill(good),failed],'eth0');
+  assert.equal(series.length,8);assert.equal(series[0].rx,4);assert.equal(series[0].tx,0);assert.equal(series[7].cpu,null);assert.equal(series[7].rx,null);
+  assert.equal(historySeries([good],'missing')[0].rx,null);
+});
+test('server dashboard distinguishes unavailable, paused and credential errors', () => {
+  const d={enabled:true,connections:[{id:'a',enabled:true},{id:'b',enabled:true}]};
+  const h={a:[{status:'up'}],b:[{status:'auth-error'}]};
+  assert.equal(deviceStatus(d,h,true),'mixed');
+  assert.equal(deviceStatus(d,h,false),'paused');
+  assert.equal(deviceStatus(d,h,true,true),'unknown');
+  assert.equal(deviceStatus(d,{a:[{status:'auth-error'}]},true),'attention');
+  assert.equal(deviceStatus(d,{a:[{status:'down'}],b:[{status:'down'}]},true),'offline');
+  assert.equal(deviceStatus(d,{a:[{status:'up'}],b:[{status:'up'}]},true),'online');
+  assert.equal(deviceStatus(d,{},true),'unknown');
+});

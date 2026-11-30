@@ -45,7 +45,16 @@ func main() {
 	policyActivationAcceptanceUpstream := flag.String("policy-activation-acceptance-upstream", "1.1.1.1:53", "explicit upstream for final activation acceptance")
 	policyActivationAcceptanceTimeout := flag.Duration("policy-activation-acceptance-timeout", 4*time.Second, "timeout for final activation acceptance")
 	coldBootDelay := flag.Duration("cold-boot-delay", 0, "one-time DNS cold boot delay; no service startup blocking")
+	checkHealth := flag.Bool("check-health", false, "wait for this build on the local DNS control socket and exit")
+	healthTimeout := flag.Duration("health-timeout", 60*time.Second, "bounded local API readiness wait")
 	flag.Parse()
+	if *checkHealth {
+		if err := waitDNSModuleHealth(*socket, version, *healthTimeout); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println("DNS_LOCAL_API: PASS / " + version)
+		return
+	}
 
 	if os.Geteuid() != 0 {
 		log.Fatal("routerforge-dns must run as root (packet capture and Keenetic RCI require it)")

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -643,4 +644,45 @@ func (s *dnsModuleServer) writeJSON(w http.ResponseWriter, status int, value any
 
 func (s *dnsModuleServer) String() string {
 	return fmt.Sprintf("dns module %s on %s", s.version, s.socket)
+}
+
+// waitDNSModuleHealth reads only the module's Unix HTTP API. The installed
+// package may finish configuring while background telemetry is still warming up.
+// A TCP/proxy fallback, stale build, redirect or non-DNS answer never passes.
+func waitDNSModuleHealth(socket, expected string, budget time.Duration) error {
+	if budget <= 0 || budget > 2*time.Minute {
+		return errors.New("invalid DNS health timeout")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	defer cancel()
+	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	}}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://dns.local/v1/health", nil)
+		if err != nil {
+			return err
+		}
+		resp, err := client.Do(req)
+		if err == nil {
+			var health struct {
+				OK         bool   `json:"ok"`
+				Module     string `json:"module"`
+				Version    string `json:"version"`
+				APIVersion int    `json:"api_version"`
+			}
+			body, readErr := io.ReadAll(io.LimitReader(resp.Body, 8193))
+			resp.Body.Close()
+			if readErr == nil && len(body) <= 8192 && resp.StatusCode == http.StatusOK && json.Unmarshal(body, &health) == nil && health.OK && health.Module == "dns" && health.Version == expected && health.APIVersion == 1 {
+				return nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("DNS_LOCAL_API: not ready (%s): %w", expected, ctx.Err())
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
 }

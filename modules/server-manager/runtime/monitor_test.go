@@ -48,11 +48,11 @@ func TestMonitorOptInAndHistory(t *testing.T) {
 		t.Fatal("disabled policy ran")
 	}
 	st = monitorState(t, true)
-	for i := 0; i < 12; i++ {
+	for i := 0; i < maxHistory+4; i++ {
 		m.tick(context.Background(), fixed{state: st}, time.Now().Add(time.Hour), run)
 	}
 	rows := m.snapshot("rev1")["checks"].([]checkRow)
-	if count != 12 || len(rows) != 1 || len(rows[0].History) != maxHistory {
+	if count != maxHistory+4 || len(rows) != 1 || len(rows[0].History) != maxHistory {
 		t.Fatal(count, rows)
 	}
 	if len(m.snapshot("rev2")["checks"].([]checkRow)) != 0 {
@@ -154,7 +154,7 @@ func TestMonitorRFSHistoryRetainsChartSamples(t *testing.T) {
 	if strings.Contains(old, `"system"`) || strings.Contains(old, `"rxBytes"`) || !strings.Contains(string(rows[0].History[2].Metrics), `"system"`) {
 		t.Fatal("historical/full snapshot contract", rows)
 	}
-	for i := 0; i < 12; i++ {
+	for i := 0; i < maxHistory+4; i++ {
 		step(sample{Status: "up", Metrics: payload(i)})
 	}
 	rows = m.snapshot("rev1")["checks"].([]checkRow)

@@ -21,12 +21,12 @@ import (
 
 const monitoringMarker = "/opt/etc/routerforge/server-manager.monitoring-enabled"
 const maxChecks = 32
-const maxHistory = 8
+const maxHistory = 60
 
-// A full current sample plus seven bounded chart samples per connection stays
+// A full current sample plus 59 bounded chart samples per connection stays
 // below Core's existing 4 MiB response limit even at maxChecks (32).
 const maxCurrentMetricsBytes = 32 << 10
-const maxChartMetricsBytes = 8 << 10
+const maxChartMetricsBytes = 1 << 10
 
 type endpoint struct {
 	ID              string
@@ -259,7 +259,7 @@ func compactChartMetrics(raw json.RawMessage) json.RawMessage {
 		return nil
 	}
 	out := map[string]json.RawMessage{}
-	for _, key := range []string{"cpuPercent", "memory"} {
+	for _, key := range []string{"cpuPercent", "memory", "swap"} {
 		if v, ok := input[key]; ok {
 			out[key] = v
 		}

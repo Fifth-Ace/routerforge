@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+export PATH=/opt/sbin:/opt/bin:/sbin:/bin:/usr/sbin:/usr/bin
 mkdir -p /opt/etc/routerforge /opt/var/run /opt/var/log
 
 DISABLED_MARKER=/opt/etc/routerforge/modules-disabled/dns
@@ -19,6 +20,12 @@ dns_diag() {
 }
 
 if [ -f /opt/etc/routerforge/module-abi-v1 ] && [ -x /opt/etc/init.d/S91routerforge-dns ]; then
+    # An interrupted configure may already have the exact new build running.
+    if [ -S /opt/var/run/routerforge-dns.sock ] &&
+       /opt/bin/routerforge-dns -check-health -health-timeout 2s >/dev/null 2>&1; then
+        echo "routerforge-dns: current API already ready"
+        exit 0
+    fi
     /opt/etc/init.d/S91routerforge-dns stop >/dev/null 2>&1 || true
     rm -f /opt/var/run/routerforge-dns.sock
 
@@ -28,17 +35,12 @@ if [ -f /opt/etc/routerforge/module-abi-v1 ] && [ -x /opt/etc/init.d/S91routerfo
         exit 1
     fi
 
-    i=0
-    while [ "$i" -lt 20 ]; do
-        if pidof routerforge-dns >/dev/null 2>&1 &&
-           [ -S /opt/var/run/routerforge-dns.sock ]; then
-            exit 0
-        fi
-        i=$((i + 1))
-        sleep 1
-    done
-
-    echo "routerforge-dns: service readiness timeout after ${i}s" >&2
+    # Probe the new binary's own local API, not pidof or a stale socket file.
+    # The helper makes no DNS queries and uses no optional Entware utilities.
+    if /opt/bin/routerforge-dns -check-health -health-timeout 60s; then
+        exit 0
+    fi
+    echo "routerforge-dns: local API readiness timeout" >&2
     dns_diag
     exit 1
 elif [ -x /opt/etc/init.d/S90routerforge ]; then

@@ -67,7 +67,7 @@ func TestC7ExecutionEnvironment(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		expected := "PATH=/bin," + leaseEnv + "=3"
+		expected := entwarePackagePath + "," + leaseEnv + "=3"
 		if intent != "" {
 			expected += "," + profilingIntentEnv + "=" + intent
 		}

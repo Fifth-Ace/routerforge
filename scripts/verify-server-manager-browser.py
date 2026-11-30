@@ -60,10 +60,10 @@ def browser_test(build, chrome, work):
             else:v={'schemaVersion':1,'generation':model['generation'],'devices':[] if model['mode']=='empty' else [{**d,'connections':[c for c in model['foundation']['connections'] if c['deviceId']==d['id']]} for d in model['foundation']['devices']]}
         elif path=='/api/modules/server-manager/checks':
             row={'status':'up','at':'2026-11-29T12:00:00Z','latencyMs':14,'httpStatus':200}
-            if model['foundation']['connections'][0]['adapterId']=='rfs-api':row.update(metrics={'cpuPercent':12.5,'memory':{'totalBytes':1073741824,'usedBytes':268435456},'filesystems':[{'mount':'/','totalBytes':1073741824,'usedBytes':536870912}],'network':[{'interface':'eth0','rxBps':1024,'txBps':2048}],'uptimeSec':3600},observedAt='2026-11-29T12:00:00Z')
+            if model['foundation']['connections'][0]['adapterId']=='rfs-api':row.update(metrics={'cpuPercent':12.5,'memory':{'totalBytes':1073741824,'usedBytes':268435456},'filesystems':[{'mount':'/','totalBytes':1073741824,'usedBytes':536870912}],'network':[{'interface':'eth0','rxBps':1024,'txBps':2048,'rxBytes':1048576,'txBytes':2097152}],'swap':{'totalBytes':1073741824,'usedBytes':0},'uptimeSec':3600},observedAt='2026-11-29T12:00:00Z')
             history=[row]
             if 'metrics' in row:
-                first=copy.deepcopy(row);first['at']='2026-11-29T11:58:30Z';first['observedAt']=first['at'];first['metrics']['cpuPercent']=81.3
+                first=copy.deepcopy(row);first['at']='2026-11-29T11:54:30Z';first['observedAt']=first['at'];first['metrics']['cpuPercent']=81.3
                 middle=copy.deepcopy(row);middle['at']='2026-11-29T11:59:30Z';middle['observedAt']=middle['at'];middle['metrics']['cpuPercent']=30.0
                 history=[first,{'status':'down','at':'2026-11-29T11:59:00Z','latencyMs':3000},middle,row]
             v={'schemaVersion':1,'generation':model['generation'],'limited':False,'checks':[{'connectionId':'fixture-http','history':history}] if model['polling'] else []}
@@ -109,9 +109,17 @@ def browser_test(build, chrome, work):
                         expect(nas).to_have_class(re.compile(r'\brf-device-detail\b'))
                         expect(pane.locator('.rf-overview')).to_have_count(0)
                         expect(nas.get_by_role('heading',name=('История нагрузки' if locale=='ru' else 'Resource history')+' (3/4)',exact=True)).to_be_visible()
-                        expect(nas.locator('.rf-chart')).to_have_count(4)
-                        expect(nas.locator('.rf-chart').first.locator('polyline')).to_have_count(2)
-                        expect(nas.locator('.rf-chart').first.locator('circle')).to_have_count(3)
+                        expect(nas.locator('.rf-chart')).to_have_count(5)
+                        expect(nas.locator('.rf-chart').first.locator('.chart-line')).to_have_count(2)
+                        expect(nas.locator('.rf-chart').first.locator('.chart-area')).to_have_count(1)
+                        expect(nas.locator('.rf-chart').last.locator('.chart-series')).to_have_count(2)
+                        period=nas.get_by_label('Период' if locale=='ru' else 'Period',exact=True)
+                        period.select_option('2');expect(period).to_have_value('2');expect(nas.locator('.rf-chart').first.locator('.chart-hit')).to_have_count(2);period.select_option('0');expect(nas.locator('.rf-chart').first.locator('.chart-hit')).to_have_count(3)
+                        expect(nas.locator('.rf-chart').last.get_by_text('1.0 '+('МиБ' if locale=='ru' else 'MiB'),exact=True)).to_be_visible()
+                        page.set_viewport_size({'width':390,'height':844});expect(nas.locator('.rf-chart').first).to_be_visible();assert pane.evaluate('(x)=>x.scrollWidth<=x.clientWidth+2'), 'horizontal overflow in resource charts'
+                        page.set_viewport_size({'width':1280,'height':900})
+                        print('W4R_CHARTS: PASS / '+locale,flush=True)
+                        expect(nas.locator('.rf-chart').first.locator('.chart-hit')).to_have_count(3)
                         expect(nas.get_by_label('Основной интерфейс' if locale=='ru' else 'Primary interface',exact=True)).to_have_value('eth0')
                         page.screenshot(path=str(work/f'dashboard-{locale}.png'),full_page=True)
                         click('Сеть','Network');expect(nas.get_by_text('eth0',exact=True)).to_be_visible();expect(nas.locator('.rf-chart')).to_have_count(0)

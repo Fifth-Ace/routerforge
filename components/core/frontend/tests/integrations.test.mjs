@@ -108,14 +108,14 @@ test('server dashboard preserves missing values and bounded measured history', (
   const metrics = {cpuPercent:12.5,memory:{usedBytes:2,totalBytes:8},filesystems:[{mount:'/',usedBytes:5,totalBytes:10}],network:[{interface:'tun0',rxBps:100,txBps:200},{interface:'eth0',rxBps:4,txBps:0}]};
   const good = {status:'up',at:'2026-11-30T00:00:00Z',metrics};
   const failed = {status:'down',at:'2026-11-30T00:01:00Z'};
-  assert.deepEqual(metricValues(metrics),{cpu:12.5,ram:25,disk:50});
-  assert.deepEqual(metricValues(null),{cpu:null,ram:null,disk:null});
+  assert.deepEqual(metricValues(metrics),{cpu:12.5,ram:25,disk:50,swap:null});
+  assert.deepEqual(metricValues(null),{cpu:null,ram:null,disk:null,swap:null});
   assert.equal(latestMetrics([good,failed]).stale,true);
   assert.equal(latestMetrics([failed]),null);
   assert.equal(preferredInterface(metrics).interface,'eth0');
   assert.equal(preferredInterface(metrics,'tun0').interface,'tun0');
-  const series=historySeries([...Array(9).fill(good),failed],'eth0');
-  assert.equal(series.length,8);assert.equal(series[0].rx,4);assert.equal(series[0].tx,0);assert.equal(series[7].cpu,null);assert.equal(series[7].rx,null);
+  const series=historySeries([...Array(61).fill(good),failed],'eth0');
+  assert.equal(series.length,60);assert.equal(series[0].rx,4);assert.equal(series[0].tx,0);assert.equal(series[59].cpu,null);assert.equal(series[59].rx,null);
   assert.equal(historySeries([good],'missing')[0].rx,null);
 });
 test('server dashboard distinguishes unavailable, paused and credential errors', () => {
@@ -128,4 +128,17 @@ test('server dashboard distinguishes unavailable, paused and credential errors',
   assert.equal(deviceStatus(d,{a:[{status:'down'}],b:[{status:'down'}]},true),'offline');
   assert.equal(deviceStatus(d,{a:[{status:'up'}],b:[{status:'up'}]},true),'online');
   assert.equal(deviceStatus(d,{},true),'unknown');
+});
+
+import { chartWindow, chartStats, chartCeiling, chartGeometry } from '../src/lib/server-dashboard.js';
+test('resource graphs preserve gaps, zero values and actual time coordinates',()=>{
+ const rows=[{at:'2026-11-30T00:00:00Z',cpu:5,rx:0,tx:30},{at:'2026-11-30T00:01:00Z',cpu:null,rx:null,tx:null},{at:'2026-11-30T00:02:00Z',cpu:20,rx:100,tx:20},{at:'2026-11-30T00:04:00Z',cpu:10,rx:30,tx:60}];
+ assert.equal(chartWindow(rows,2).length,2);
+ assert.deepEqual(chartStats(rows,'cpu'),{avg:35/3,peak:20,count:3});
+ assert.deepEqual(chartStats(rows,'rx'),{avg:130/3,peak:100,count:3});
+ assert.equal(chartCeiling(rows,['rx','tx']),100);
+ assert.equal(chartCeiling(rows,['cpu'],true),20);
+ const segments=chartGeometry(rows,'cpu',20);
+ assert.equal(segments.length,2);assert.equal(segments[0].area,null);assert.equal(segments[1].points[0].x,223);assert.equal(segments[1].points[1].x,392);assert.ok(segments[1].line.includes(' C'));assert.ok(segments[1].area.endsWith(' Z'));
+ assert.equal(chartGeometry(rows,'swap',100).length,0);
 });

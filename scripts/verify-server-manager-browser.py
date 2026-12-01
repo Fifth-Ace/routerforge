@@ -18,6 +18,8 @@ def browser_test(build, chrome, work):
             if model.get('available') and not model['installed']:
                 row.update(version='',actions={'install':True,'update':False,'remove':False},release={'version':'1~dev.r1.aaaaaaaaaaaa','channel':'dev'})
             rows=[row]
+        if model.get('home'):
+            rows.append(dict(item,id='monitoring',name='RouterForge Monitoring',installed=True,enabled=True,service_running=True,autostart=True))
         return {'modules':rows,'integrations':[],'read_only':True,'package_management_enabled':False,'phase':'fixture','release':{'channel':'dev','target':'aarch64-3.10'}}
     def route(r):
         url=r.request.url;path=urllib.parse.urlsplit(url).path;method=r.request.method
@@ -25,7 +27,7 @@ def browser_test(build, chrome, work):
             transport_errors.append('OUTSIDE_FIXTURE_ORIGIN '+url);r.abort();return
         if not path.startswith('/api/'):
             try:
-                if path in ('/server-hub','/server-hub/','/apps','/apps/','/integrations','/integrations/') and method=='GET':
+                if path in ('/','/server-hub','/server-hub/','/apps','/apps/','/integrations','/integrations/') and method=='GET':
                     r.fulfill(status=200,content_type='text/html; charset=utf-8',path=str(build/'index.html'));served.append('index.html')
                 else:fulfill_static(r,build,served)
             except Exception as e:
@@ -50,6 +52,10 @@ def browser_test(build, chrome, work):
         elif method!='GET':model['mutations'].append(method+' '+path);status=405;v={'error':'fixture read only'}
         elif path=='/api/auth/status':v={'required':False,'authenticated':True,'user':'root'}
         elif path=='/api/catalog':v=catalogue()
+        elif model.get('home') and path=='/api/platform':v={'model':'Fixture router','uptime_seconds':model.get('home_uptime',3600)}
+        elif model.get('home') and path=='/api/modules/system/cpu':v={'cpus':[{'usage_pct':41}]}
+        elif model.get('home') and path=='/api/modules/system/memory':v={'total_kb':102400,'used_kb':61440,'used_pct':60}
+        elif model.get('home') and path=='/api/modules/thermal/sensors':v={'sensors':[{'role':'soc','name':'SoC','temp_c':59}]}
         elif path=='/api/platform/foundation/catalog':v={'current':{'etag':'fixture-etag','catalog':model['foundation'],'generation':model['generation']}}
         elif path=='/api/modules/server-manager/health':
             v={'id':'server-manager','api_version':1,'mode':'catalog-read-only','version':'0.0.0~w4.2.local','monitoring':True,'rfs_api':True,'polling_enabled':model['polling']}
@@ -174,6 +180,28 @@ def browser_test(build, chrome, work):
                         assert not transport_errors,transport_errors
                         assert 'index.html' in served and any(x.endswith('.js') for x in served),served
                         page.screenshot(path=str(work/f'{locale}.png'),full_page=True)
+                        # Keep a real history across a full reload of the compiled Home route.
+                        model.update(home=True,home_uptime=3600)
+                        try:
+                            key='routerforge:workspace:history:v1'
+                            seeded=page.evaluate('''key=>{const now=Date.now(),times=[now-30000,now-15000];sessionStorage.setItem(key,JSON.stringify({version:1,bootAt:now-3600000,history:{cpu:[{time:times[0],value:13},{time:times[1],value:25}]},keys:{}}));return times;}''',key)
+                            retained='''([key,times])=>{const cache=JSON.parse(sessionStorage.getItem(key)||'null'),rows=cache?.history?.cpu||[];return times.every(t=>rows.some(p=>p.time===t))&&rows.some(p=>p.value===41);}'''
+                            page.goto(origin+'/',wait_until='domcontentloaded')
+                            cpu_chart=page.locator('.rf-ws-tile[data-widget="cpu"] .rf-ws-chart')
+                            expect(cpu_chart).to_be_visible(timeout=12000)
+                            page.wait_for_function(retained,arg=[key,seeded],timeout=12000)
+                            page.reload(wait_until='domcontentloaded')
+                            expect(cpu_chart).to_be_visible(timeout=12000)
+                            page.wait_for_function(retained,arg=[key,seeded],timeout=12000)
+                            # A new router boot must not display the old series.
+                            model['home_uptime']=5
+                            page.reload(wait_until='domcontentloaded')
+                            page.wait_for_function('''([key,times])=>{const cache=JSON.parse(sessionStorage.getItem(key)||'null'),rows=cache?.history?.cpu||[];return rows.some(p=>p.value===41)&&times.every(t=>!rows.some(p=>p.time===t))&&Date.now()-cache.bootAt<60000;}''',arg=[key,seeded],timeout=12000)
+                            assert not errors,errors
+                            assert not transport_errors,transport_errors
+                            print('W4H_HOME_RELOAD: PASS / '+locale,flush=True)
+                        finally:
+                            model['home']=False
                         print('BROWSER_FIXTURE: PASS / '+locale+' / catalogue search empty error schema absent recovery responsive App Center',flush=True)
                     except Exception:
                         print("BROWSER ERRORS:",errors,"TRANSPORT:",transport_errors,"CALLS:",model["calls"],flush=True)

@@ -495,7 +495,7 @@
   </section>
   {/snippet}
 
-  <HomeWorkspace {locale} metrics={workspaceMetrics} sampleKeys={{cpu:telem.cpu,ram:memory,thermal:telem.thermal,'traffic-rx':workspaceMetrics.traffic?.sampleKey,'traffic-tx':workspaceMetrics.traffic?.sampleKey}} ready={$backendReady} online={$backendOnline} issueCount={actionableIssues.length} criticalCount={actionableIssues.filter(x=>x.severity==='critical').length} alerts={issues} installed={($catalogReady&&$catalogOnline)?[...installedModules.map(item=>({name:item.name||item.id,state:$backendOnline?stateClass(item):'neutral',href:hrefFor(item)})),...installedIntegrations.map(item=>({name:item.name||item.id,state:stateClass(item),href:'/apps?tab=integrations'}))]:[]} catalogKnown={$catalogReady&&$catalogOnline} {attention} modules={installedPanel} />
+  <HomeWorkspace {locale} platform={telem.platform} metrics={workspaceMetrics} sampleKeys={{cpu:telem.cpu,ram:memory,thermal:telem.thermal,'traffic-rx':workspaceMetrics.traffic?.sampleKey,'traffic-tx':workspaceMetrics.traffic?.sampleKey}} ready={$backendReady} online={$backendOnline} issueCount={actionableIssues.length} criticalCount={actionableIssues.filter(x=>x.severity==='critical').length} alerts={issues} installed={($catalogReady&&$catalogOnline)?[...installedModules.map(item=>({name:item.name||item.id,state:$backendOnline?stateClass(item):'neutral',href:hrefFor(item)})),...installedIntegrations.map(item=>({name:item.name||item.id,state:stateClass(item),href:'/apps?tab=integrations'}))]:[]} catalogKnown={$catalogReady&&$catalogOnline} {attention} modules={installedPanel} />
 </div>
 
 {#if webWorkspace}

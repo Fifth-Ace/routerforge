@@ -99,13 +99,52 @@ export function reorder(tiles,from,to){const a=spatialOrder(tiles);const i=a.fin
 export function resize(tiles,id){const tile=tiles.find(t=>t.id===id);if(!tile)return tiles.slice();const widget=widgetFor(tile);return fitSize(tiles,id,widget.sizes[(widget.sizes.indexOf(tile.size)+1)%widget.sizes.length]);}
 export function finiteMetric(n){return typeof n==='number'&&Number.isFinite(n)?n:null;}
 export function boundedPercent(n){return finiteMetric(n)!==null&&n>=0&&n<=100?n:null;}
-// Browser-session history only. The source identity changes on real overview samples,
-// not every SSE redraw. Null samples create gaps instead of invented zero readings.
+// Keep only the five chart series, scoped to this tab and router origin.
+export const HISTORY_STORAGE_KEY = 'routerforge:workspace:history:v1';
+const HISTORY_IDS = ['cpu','ram','thermal','traffic-rx','traffic-tx'];
+const HISTORY_LIMIT = 40, HISTORY_AGE = 20*60*1000, HISTORY_GAP = 45000;
+const bootValid = (v,now) => Number.isFinite(v) && v<=now;
+export function sameWorkspaceBoot(previous,current){return Number.isFinite(previous)&&Number.isFinite(current)&&Math.abs(previous-current)<=60000;}
+export function workspaceHistoryCache(history,keys,bootAt,now=Date.now()){
+ const clean={},trafficKeys={};
+ for(const id of HISTORY_IDS){
+  let last=-Infinity;const points=[];
+  for(const p of (Array.isArray(history?.[id])?history[id].slice(-HISTORY_LIMIT):[])){
+   if(!Number.isFinite(p?.time)||p.time<=last||p.time>now||p.time<now-HISTORY_AGE||(bootValid(bootAt,now)&&p.time<bootAt-3000))continue;
+   if(p.value!==null&&(!Number.isFinite(p.value)||(['cpu','ram'].includes(id)&&boundedPercent(p.value)===null)||(id.startsWith('traffic-')&&p.value<0)))continue;
+   points.push({time:p.time,value:p.value});last=p.time;
+  }
+  if(points.length)clean[id]=points;
+  if(points.length&&id.startsWith('traffic-')&&typeof keys?.[id]==='string'&&keys[id].length<=256)trafficKeys[id]=keys[id];
+ }
+ if(typeof keys?.trafficInterface==='string'&&keys.trafficInterface.length<=128)trafficKeys.trafficInterface=keys.trafficInterface;
+ return {version:1,bootAt:bootValid(bootAt,now)?bootAt:null,history:clean,keys:trafficKeys};
+}
+export function restoreWorkspaceHistory(raw,bootAt,now=Date.now()){
+ const empty={history:{},keys:{}};
+ try{
+  if(typeof raw!=='string'||raw.length>32768)return empty;
+  const saved=JSON.parse(raw);
+  if(saved?.version!==1||!bootValid(saved.bootAt,now)||!sameWorkspaceBoot(saved.bootAt,bootAt))return empty;
+  const clean=workspaceHistoryCache(saved.history,saved.keys,bootAt,now);
+  return {history:clean.history,keys:clean.keys};
+ }catch{return empty;}
+}
+// Only real overview samples, not every SSE redraw. Preserve route identity
+// through gaps and keep discontinuities when the page was not collecting.
 export function recordHistory(history,keys,metrics,sampleKeys,online,now=Date.now()){
- const next={...history},seen={...keys};for(const id of ['cpu','ram','thermal','traffic-rx','traffic-tx']){
-  const key=sampleKeys?.[id];if(!online){if(seen[id]!==null){seen[id]=null;next[id]=[...(next[id]||[]),{time:now,value:null}].slice(-40);}continue;}
-  if(!key){if(seen[id]){seen[id]=null;next[id]=[...(next[id]||[]),{time:now,value:null}].slice(-40);}continue;}if(key===seen[id])continue;if(id.startsWith('traffic-')&&typeof seen[id]==='string'&&typeof key==='string'&&seen[id].split('|')[0]!==key.split('|')[0])next[id]=[];seen[id]=key;const m=metrics[id];const v=id.startsWith('traffic-')?finiteMetric(metrics.traffic?.[id==='traffic-rx'?'rx':'tx']):id==='thermal'?finiteMetric(m?.numeric):boundedPercent(m?.percent);
-  next[id]=[...(next[id]||[]),{time:now,value:v}].slice(-40);
+ const next={...history},seen={...keys};
+ if(online){const routeKey=sampleKeys?.['traffic-rx']||sampleKeys?.['traffic-tx'];if(typeof routeKey==='string'){
+  const iface=routeKey.split('|')[0];if(seen.trafficInterface&&seen.trafficInterface!==iface){for(const id of ['traffic-rx','traffic-tx']){next[id]=[];delete seen[id];}}seen.trafficInterface=iface;
+ }}
+ function append(id,value){const list=next[id]||[],last=list.at(-1);if(last&&now<=last.time)return;
+  const gap=last&&last.value!==null&&value!==null&&now-last.time>HISTORY_GAP?[{time:last.time+1,value:null}]:[];
+  next[id]=[...list,...gap,{time:now,value}].slice(-HISTORY_LIMIT);
+ }
+ for(const id of HISTORY_IDS){
+  const key=sampleKeys?.[id];if(!online){if(seen[id]!==null){seen[id]=null;append(id,null);}continue;}
+  if(!key){if(seen[id]){seen[id]=null;append(id,null);}continue;}if(key===seen[id])continue;seen[id]=key;const m=metrics[id];const v=id.startsWith('traffic-')?finiteMetric(metrics.traffic?.[id==='traffic-rx'?'rx':'tx']):id==='thermal'?finiteMetric(m?.numeric):boundedPercent(m?.percent);
+  append(id,v);
  }return {history:next,keys:seen};
 }
 export function chartSegments(samples,id,sharedMax){

@@ -50,3 +50,30 @@ test('collapsed cards shrink width before height, including panels and legacy 4x
 import {chartReady,corePreview} from '../src/lib/workspace.js';
 test('chart readiness requires distinct finite sample timestamps, not invented zeros',()=>{assert(!chartReady([]));assert(!chartReady([[{time:1,value:0}]]));assert(!chartReady([[{time:1,value:0},{time:1,value:2},{time:2,value:null}]]));assert(chartReady([[{time:1,value:0},{time:2,value:2}]]));assert(chartReady([[],[{time:4,value:0},{time:5,value:1}]]));});
 test('core preview caps overview rows and counts valid remaining cores',()=>{assert.deepEqual(corePreview(['CPU 0 · 0%','CPU 1 · 7.5%','CPU 2 · 100%','CPU 3 · 55%','CPU 4 · 101%','bad']),{rows:[{label:'CPU 0',percent:0},{label:'CPU 1',percent:7.5}],more:2});assert.deepEqual(corePreview(null),{rows:[],more:0});});
+
+import {workspaceHistoryCache,restoreWorkspaceHistory,sameWorkspaceBoot} from '../src/lib/workspace.js';
+test('workspace cache restores genuine samples after reload, without serializing source objects',()=>{
+ const now=2000000,boot=1000000;
+ let r=recordHistory({}, {}, {cpu:{percent:13},traffic:{rx:1,tx:2}}, {cpu:{},'traffic-rx':'eth0|first','traffic-tx':'eth0|first'},true,now-30000);
+ r=recordHistory(r.history,r.keys,{cpu:{percent:25},traffic:{rx:3,tx:4}},{cpu:{},'traffic-rx':'eth0|second','traffic-tx':'eth0|second'},true,now-15000);
+ const raw=JSON.stringify(workspaceHistoryCache(r.history,r.keys,boot,now));const restored=restoreWorkspaceHistory(raw,boot+2000,now);
+ assert.deepEqual(restored.history.cpu,r.history.cpu);assert.equal(restored.keys.cpu,undefined);assert.equal(restored.keys.trafficInterface,'eth0');assert(chartReady([restored.history.cpu]));
+ const fresh=recordHistory(restored.history,restored.keys,{cpu:{percent:41},traffic:{rx:3,tx:4}},{cpu:{},'traffic-rx':'eth0|second','traffic-tx':'eth0|second'},true,now);
+ assert.deepEqual(fresh.history.cpu.map(x=>x.value),[13,25,41]);assert.equal(fresh.history['traffic-rx'].length,2);
+});
+test('workspace cache rejects stale, invalid, oversized and different-boot entries',()=>{
+ const now=2000000,boot=1000000;const history={cpu:[{time:now-1200001,value:20},{time:now-2000,value:15},{time:now-1000,value:101},{time:now+1,value:10}],ram:[{time:now-2000,value:30}],token:[{time:now,value:1}]};
+ const raw=JSON.stringify(workspaceHistoryCache(history,{cpu:{secret:'do-not-store'}},boot,now));assert(!raw.includes('secret'));assert(!raw.includes('token'));
+ assert.deepEqual(restoreWorkspaceHistory(raw,boot,now).history.cpu,[{time:now-2000,value:15}]);
+ for(const bad of ['{','x'.repeat(32769),'null'])assert.deepEqual(restoreWorkspaceHistory(bad,boot,now).history,{});
+ assert.deepEqual(restoreWorkspaceHistory(raw,boot+90000,now).history,{});assert.deepEqual(restoreWorkspaceHistory(raw,boot,now+1200001).history,{});assert(!sameWorkspaceBoot(null,boot));
+});
+test('workspace history remains bounded and does not connect outages or different routes',()=>{
+ const now=2000000,boot=1000000;const history={cpu:Array.from({length:60},(_,i)=>({time:now-100000+i*1000,value:i}))};const saved=workspaceHistoryCache(history,{},boot,now);assert.equal(saved.history.cpu.length,40);
+ let r=recordHistory({cpu:[{time:now-60000,value:10}]},{},{cpu:{percent:20}},{cpu:{}},true,now);assert.deepEqual(r.history.cpu.map(p=>p.value),[10,null,20]);
+ r=recordHistory({}, {}, {traffic:{rx:1,tx:2}}, {'traffic-rx':'eth0|first','traffic-tx':'eth0|first'},true,now);
+ r=recordHistory(r.history,r.keys,{}, {},false,now+1000);
+ const restored=restoreWorkspaceHistory(JSON.stringify(workspaceHistoryCache(r.history,r.keys,boot,now+1000)),boot,now+2000);
+ r=recordHistory(restored.history,restored.keys,{traffic:{rx:4,tx:5}},{'traffic-rx':'wg0|next','traffic-tx':'wg0|next'},true,now+2000);
+ assert.deepEqual(r.history['traffic-rx'].map(p=>p.value),[4]);assert.deepEqual(r.history['traffic-tx'].map(p=>p.value),[5]);
+});

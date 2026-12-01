@@ -1,9 +1,10 @@
 <script>
   import { onMount } from 'svelte';
-  import { WIDGETS, STORAGE_KEY, getWidget, defaultLayout, profileTiles, parseLayout, normalizeLayout, updateSpace, compactReorder, boundedPercent, widgetFor, ACCENTS, spatialOrder, safeExternal, recordHistory, columnsForWidth, compactTiles, compactLayout, compactResize, moveToCell, metricStats, widgetCategory, panelTrackCount, canExpand, chartDomain, chartGeometry, nearestChartPoint, visualLayout, seedAnchors, moveFree, fitSize, resizeChoice, chartReady, corePreview } from '$lib/workspace.js';
+  import { WIDGETS, STORAGE_KEY, getWidget, defaultLayout, profileTiles, parseLayout, normalizeLayout, updateSpace, compactReorder, boundedPercent, widgetFor, ACCENTS, spatialOrder, safeExternal, recordHistory, HISTORY_STORAGE_KEY, workspaceHistoryCache, restoreWorkspaceHistory, sameWorkspaceBoot, columnsForWidth, compactTiles, compactLayout, compactResize, moveToCell, metricStats, widgetCategory, panelTrackCount, canExpand, chartDomain, chartGeometry, nearestChartPoint, visualLayout, seedAnchors, moveFree, fitSize, resizeChoice, chartReady, corePreview } from '$lib/workspace.js';
   export let locale='ru';
   export let metrics={};
   export let sampleKeys={};
+  export let platform=null;
   export let ready=false;
   export let online=false;
   export let issueCount=0;
@@ -22,9 +23,31 @@
   $: available=WIDGETS.filter(w=>!active.tiles.some(t=>t.id===w.id)&&(category==='all'||widgetCategory(w)===category)&&`${w.ru} ${w.en} ${w.id}`.toLowerCase().includes(search.trim().toLowerCase()));
   const categories=['all','system','network','dns','management','events','shortcuts'];
   const categoryName=(c,en)=>({all:tr('Все','All',en),system:tr('Система','System',en),network:tr('Сеть','Network',en),dns:'DNS',management:tr('Управление','Management',en),events:tr('События','Events',en),shortcuts:tr('Ярлыки','Shortcuts',en)})[c];
-  $: sampleHistory(metrics,sampleKeys,online);
+  $: sampleHistory(metrics,sampleKeys,online,ready,loaded,platform);
   $: selectedTile=active.tiles.find(t=>t.id===selected);
-  function sampleHistory(m,k,o){const r=recordHistory(history,historyKeys,m,k,o);history=r.history;historyKeys=r.keys;}
+  let historyStarted=false,historyBoot=null,lastPlatform=null,lastUptime=null;
+  function sampleHistory(m,k,o,r,mounted,p){
+    if(!mounted||!r)return;
+    const now=Date.now(),up=p?.uptime_seconds,hasBoot=typeof up==='number'&&Number.isFinite(up)&&up>=0;
+    if(!historyStarted){
+      if(!o||!Object.values(k||{}).some(Boolean))return;
+      historyStarted=true;
+      if(hasBoot){historyBoot=now-up*1000;lastPlatform=p;lastUptime=up;
+        try{const saved=restoreWorkspaceHistory(sessionStorage.getItem(HISTORY_STORAGE_KEY),historyBoot,now);history=saved.history;historyKeys=saved.keys;}catch{}
+      }
+    }
+    if(o&&hasBoot&&p!==lastPlatform){
+      const boot=now-up*1000;
+      if(historyBoot!==null&&(!sameWorkspaceBoot(historyBoot,boot)||up<lastUptime-2)){
+        history={};historyKeys={};try{sessionStorage.removeItem(HISTORY_STORAGE_KEY);}catch{}
+      }
+      historyBoot=boot;lastPlatform=p;lastUptime=up;
+    }
+    const result=recordHistory(history,historyKeys,m,k,o,now);
+    const changed=Object.keys(result.history).some(id=>result.history[id]!==history[id]);
+    history=result.history;historyKeys=result.keys;
+    if(changed&&historyBoot!==null){try{sessionStorage.setItem(HISTORY_STORAGE_KEY,JSON.stringify(workspaceHistoryCache(history,historyKeys,historyBoot,now)));}catch{}}
+  }
   $: en=locale==='en';
   $: active=layout.spaces.find(s=>s.id===layout.active) || layout.spaces[0];
   const tr=(ru,enText,isEn)=>isEn?enText:ru;

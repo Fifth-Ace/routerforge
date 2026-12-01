@@ -236,8 +236,13 @@ func run() error {
 		fmt.Println(string(b))
 		return nil
 	}
+	preManagement := time.Now()
+	stageBegan := time.Now()
 	store := dr.NewConfigStore(*config)
 	c, _, e := store.Load()
+	if *serve {
+		log.Printf("RF_DNS_STARTUP: CONFIG_LOAD elapsed_ms=%d ok=%t", time.Since(stageBegan).Milliseconds(), e == nil)
+	}
 	if e != nil && !*serve {
 		return e
 	}
@@ -262,14 +267,20 @@ func run() error {
 	if os.Getenv("GOMEMLIMIT") == "" {
 		debug.SetMemoryLimit(48 << 20)
 	}
+	stageBegan = time.Now()
 	release, e := lite.AcquireProcessLock(*config + ".daemon.lock")
+	log.Printf("RF_DNS_STARTUP: DAEMON_LOCK elapsed_ms=%d ok=%t", time.Since(stageBegan).Milliseconds(), e == nil)
 	if e != nil {
 		return e
 	}
 	defer release()
-	if e = lite.RecoverOwnedSocket(*socket); e != nil {
+	stageBegan = time.Now()
+	e = lite.RecoverOwnedSocket(*socket)
+	log.Printf("RF_DNS_STARTUP: SOCKET_RECOVERY elapsed_ms=%d ok=%t", time.Since(stageBegan).Milliseconds(), e == nil)
+	if e != nil {
 		return e
 	}
+	stageBegan = time.Now()
 	manager := &lite.Manager{Store: store, Path: *config, Profile: &lite.ProfileManager{Path: *config + ".profile-state.json", Executor: dr.NewRealNDMCM()}, Gate: lite.NewGateManager(), Health: lite.NewUpstreamHealthTracker()}
 	defer manager.Close()
 	defer manager.Gate.Close()
@@ -315,6 +326,8 @@ func run() error {
 		defer cancel()
 		_ = server.Shutdown(shutdown)
 	}()
+	log.Printf("RF_DNS_STARTUP: MANAGEMENT_SETUP elapsed_ms=%d", time.Since(stageBegan).Milliseconds())
+	log.Printf("RF_DNS_STARTUP: PRE_MANAGEMENT elapsed_ms=%d", time.Since(preManagement).Milliseconds())
 	log.Print("RF_DNS_STARTUP: MANAGEMENT_BOUND / STARTING")
 	began := time.Now()
 	resumeErr := manager.Resume()

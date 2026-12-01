@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/Fifth-Ace/routerforge/internal/safety"
 )
@@ -118,7 +119,9 @@ func RecoverOwnedSocket(socket string) error {
 	return os.Remove(socket + ".owner.json")
 }
 func RunSupervised(ctx context.Context, config, socket, ui string) error {
+	began := time.Now()
 	release, e := AcquireProcessLock(config + ".supervisor.lock")
+	fmt.Fprintf(os.Stderr, "RF_DNS_STARTUP: SUPERVISOR_LOCK elapsed_ms=%d ok=%t\n", time.Since(began).Milliseconds(), e == nil)
 	if e != nil {
 		return e
 	}
@@ -129,16 +132,22 @@ func RunSupervised(ctx context.Context, config, socket, ui string) error {
 	}
 	cleanup := func(ctx context.Context) error {
 		k := &LinuxGate{Tables: &XTables{Exec: systemFirewallIO}, OwnershipPath: config + ".gate-owned.json", Conntrack: newSystemConntrack()}
-		return cleanupController(ctx, socket, k)
+		began := time.Now()
+		err := cleanupController(ctx, socket, k)
+		fmt.Fprintf(os.Stderr, "RF_DNS_STARTUP: SUPERVISOR_CLEANUP elapsed_ms=%d ok=%t\n", time.Since(began).Milliseconds(), err == nil)
+		return err
 	}
 	supervisor := Supervisor{Log: os.Stderr, Cleanup: cleanup, Start: func() (SupervisedChild, error) {
+		began := time.Now()
 		cmd, e := safety.CommandContext(context.Background(), executable, "--config", config, "--socket", socket, "--ui", ui, "--serve")
 		if e != nil {
 			return nil, e
 		}
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
-		if e = cmd.Start(); e != nil {
+		e = cmd.Start()
+		fmt.Fprintf(os.Stderr, "RF_DNS_STARTUP: SUPERVISOR_CHILD elapsed_ms=%d ok=%t\n", time.Since(began).Milliseconds(), e == nil)
+		if e != nil {
 			return nil, e
 		}
 		return &execChild{wait: cmd.Wait, terminate: func() error { return cmd.Process.Signal(syscall.SIGTERM) }}, nil

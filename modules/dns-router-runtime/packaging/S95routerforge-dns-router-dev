@@ -32,26 +32,50 @@ owned() {
   [ "$(readlink "/proc/$p/exe" 2>/dev/null)" = "$BIN" ]
 }
 monotonic_seconds() { awk '{print int($1)}' /proc/uptime; }
+# 120s monotonic waiting budget plus one final bounded startup-status probe.
+# A READY response must still prove the exact process identity and live service.
+probe_readiness() {
+  if ! kill -0 "$expected_pid" 2>/dev/null; then
+    fail EARLY_EXIT; return 2
+  fi
+  state=PROBE_PENDING
+  if owned && [ "$p" = "$expected_pid" ] && [ "$started" = "$expected_start" ] && [ -S "$SOCK" ]; then
+    state=$("$BIN" --socket "$SOCK" --startup-status 2>/dev/null) || state=PROBE_PENDING
+  fi
+  if [ "$state" != "$previous" ]; then
+    echo "RF_DNS_ROUTER_DEV: STARTUP:$state"
+    previous=$state
+  fi
+  case "$state" in
+    READY)
+      if ! owned || [ "$p" != "$expected_pid" ] || [ "$started" != "$expected_start" ] || [ ! -S "$SOCK" ]; then
+        fail STARTUP_OWNERSHIP_CHANGED; return 2
+      fi
+      now=$(monotonic_seconds) || return 2
+      echo "RF_DNS_ROUTER_DEV: READY:$p elapsed_s=$((now-begin))"
+      return 0 ;;
+    DEGRADED) fail STARTUP_DEGRADED; return 2 ;;
+  esac
+  return 1
+}
 wait_ready() {
   begin=$(monotonic_seconds) || return 1
+  expected_pid=$p
+  expected_start=$started
   previous=UNKNOWN
   while :; do
-    if ! kill -0 "$p" 2>/dev/null; then
-      fail EARLY_EXIT; return 1
-    fi
-    if owned && [ -S "$SOCK" ]; then
-      state=$("$BIN" --socket "$SOCK" --startup-status 2>/dev/null) || state=PROBE_PENDING
-      if [ "$state" != "$previous" ]; then
-        echo "RF_DNS_ROUTER_DEV: STARTUP:$state"
-        previous=$state
-      fi
-      case "$state" in
-      READY) now=$(monotonic_seconds); echo "RF_DNS_ROUTER_DEV: READY:$p elapsed_s=$((now-begin))"; return 0 ;;
-      DEGRADED) fail STARTUP_DEGRADED; return 1 ;;
-      esac
-    fi
+    if probe_readiness; then return 0; else probe_rc=$?; fi
+    [ "$probe_rc" -eq 1 ] || return 1
     now=$(monotonic_seconds) || return 1
-    if [ "$((now-begin))" -ge 60 ]; then fail STARTUP_READINESS_TIMEOUT; return 1; fi
+    if [ "$((now-begin))" -ge 120 ]; then
+      # Do not fail on a STARTING sample taken just before the deadline.
+      # No restart, signal, new budget, or acceptance of a non-ready service.
+      if probe_readiness; then return 0; else probe_rc=$?; fi
+      [ "$probe_rc" -eq 1 ] || return 1
+      now=$(monotonic_seconds) || return 1
+      fail "STARTUP_READINESS_TIMEOUT elapsed_s=$((now-begin)) state=$previous"
+      return 1
+    fi
     sleep 1
   done
 }
@@ -69,6 +93,7 @@ start_service() {
   # refuses live, foreign or symlinked endpoints. Never unlink it in shell.
   mkdir -p /opt/var/run /opt/var/log || return 1
   umask 077
+  echo "RF_DNS_ROUTER_DEV: LAUNCH uptime_s=$(monotonic_seconds)"
   "$BIN" --config "$CFG" --serve --socket "$SOCK" --supervise >"$LOG" 2>&1 &
   p=$!
   started=$(proc_start "$p") || { fail DAEMON_EXITED; return 1; }

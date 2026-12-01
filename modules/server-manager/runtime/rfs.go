@@ -1,6 +1,6 @@
 package main
 
-// Local, purpose-scoped RFS token store. It is not the future general Vault.
+// Purpose-scoped RFS credentials use the local encrypted Server Manager vault.
 // Tokens never enter the shared catalogue or the API projection.
 import (
 	"bytes"
@@ -114,73 +114,6 @@ func strictJSON(r io.Reader, d any) error {
 		return errCredential
 	}
 	return nil
-}
-func (s credentialStore) load(b binding) (string, error) {
-	p, e := s.path(b.ConnectionID)
-	if e != nil || s.directory(false) != nil {
-		return "", errCredential
-	}
-	st, e := os.Lstat(p)
-	if e != nil || !safeOwner(st, 0600, false) || st.Size() > 2048 {
-		return "", errCredential
-	}
-	f, e := os.Open(p)
-	if e != nil {
-		return "", errCredential
-	}
-	defer f.Close()
-	opened, e := f.Stat()
-	if e != nil || !os.SameFile(st, opened) {
-		return "", errCredential
-	}
-	var c credential
-	if strictJSON(io.LimitReader(f, 2049), &c) != nil || c.Binding != b || !rfsToken.MatchString(c.Token) {
-		return "", errCredential
-	}
-	return c.Token, nil
-}
-func (s credentialStore) save(b binding, token string) error {
-	p, e := s.path(b.ConnectionID)
-	if e != nil || !rfsToken.MatchString(token) || s.directory(true) != nil {
-		return errCredential
-	}
-	if st, e := os.Lstat(p); e == nil {
-		if !safeOwner(st, 0600, false) {
-			return errCredential
-		}
-	} else if !os.IsNotExist(e) {
-		return errCredential
-	}
-	f, e := os.CreateTemp(s.dir, ".rfs-")
-	if e != nil {
-		return errCredential
-	}
-	defer os.Remove(f.Name())
-	defer f.Close()
-	if json.NewEncoder(f).Encode(credential{b, token}) != nil || f.Sync() != nil || f.Close() != nil || os.Rename(f.Name(), p) != nil {
-		return errCredential
-	}
-	return nil
-}
-func (s credentialStore) remove(id string) error {
-	p, e := s.path(id)
-	if e != nil {
-		return errCredential
-	}
-	if _, e = os.Lstat(s.dir); os.IsNotExist(e) {
-		return nil
-	}
-	if s.directory(false) != nil {
-		return errCredential
-	}
-	st, e := os.Lstat(p)
-	if os.IsNotExist(e) {
-		return nil
-	}
-	if e != nil || !safeOwner(st, 0600, false) {
-		return errCredential
-	}
-	return os.Remove(p)
 }
 func (m *monitor) configured(s contract.State, id string) bool {
 	b, ok := connectionBinding(s, id)

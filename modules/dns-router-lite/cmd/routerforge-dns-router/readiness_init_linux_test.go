@@ -4,11 +4,12 @@ import (
 	"context"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Fifth-Ace/routerforge/internal/safety"
 )
 
 // Run the actual packaged readiness functions with a simulated monotonic clock.
@@ -84,7 +85,10 @@ fake_probe() {
 `
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, "sh", "-c", fixture+functions+"\nwait_ready\n", "fixture", tc.name, socket, filepath.Join(dir, "marker"))
+			cmd, err := safety.CommandContext(ctx, "sh", "-c", fixture+functions+"\nwait_ready\n", "fixture", tc.name, socket, filepath.Join(dir, "marker"))
+			if err != nil {
+				t.Fatal(err)
+			}
 			out, err := cmd.CombinedOutput()
 			if ctx.Err() != nil || (err == nil) != tc.ok || !strings.Contains(string(out), tc.want) {
 				t.Fatalf("result=%v, output=%s", err, out)

@@ -11,7 +11,7 @@
   let settingsOpen = false, selectedId = '', detailTab = 'overview', interfaces = {}, checksError = false, checkSequence = 0;
   let credentialEditor = null, credentialToken = '', credentialBusy = false;
   let localAccessAllowed = false, localHTTPAllowed = false;
-  $: secureCredentialUI = typeof window !== 'undefined' && ((localAccessAllowed && (!$authState.required || ($authState.authenticated && $authState.user === 'root'))) || (window.location.protocol === 'https:' && $authState.authenticated && $authState.user === 'root'));
+  $: secureCredentialUI = typeof window !== 'undefined' && $authState.ready && $authState.authenticated && ((localAccessAllowed && !$authState.required) || (window.location.protocol === 'https:' && $authState.required && $authState.user === 'root'));
   $: if(!secureCredentialUI) credentialToken='';
   let service = null, checks = [], limited = false, issue = '', notice = '', editor = null, revision = null;
   $: locale = $settings.locale === 'en' ? 'en' : 'ru';

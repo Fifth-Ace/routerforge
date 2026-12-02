@@ -7,9 +7,9 @@ import urllib.parse
 BASE_URL = 'https://routerforge-fixture.invalid'
 TYPES = {'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.mjs':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.svg':'image/svg+xml','.woff':'font/woff','.woff2':'font/woff2','.wasm':'application/wasm','.ico':'image/x-icon'}
 
-def fulfill_static(route, root, served):
+def fulfill_static(route, root, served, *, origin=BASE_URL):
     req=route.request
-    if req.method != 'GET' or not req.url.startswith(BASE_URL+'/'):
+    if req.method != 'GET' or not req.url.startswith(origin+'/'):
         raise RuntimeError('STATIC_REQUEST_REJECTED '+req.method+' '+req.url)
     path=urllib.parse.unquote(urllib.parse.urlsplit(req.url).path,errors='strict')
     parts=path[1:].split('/')

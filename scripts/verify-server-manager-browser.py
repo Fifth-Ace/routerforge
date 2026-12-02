@@ -29,7 +29,7 @@ def browser_test(build, chrome, work):
             try:
                 if path in ('/','/server-hub','/server-hub/','/apps','/apps/','/integrations','/integrations/') and method=='GET':
                     r.fulfill(status=200,content_type='text/html; charset=utf-8',path=str(build/'index.html'));served.append('index.html')
-                else:fulfill_static(r,build,served)
+                else:fulfill_static(r,build,served,origin=origin)
             except Exception as e:
                 transport_errors.append(str(e));r.fulfill(status=404,body='Fixture asset unavailable')
             return
@@ -67,7 +67,9 @@ def browser_test(build, chrome, work):
             else:raise AssertionError('unexpected credential action')
         elif method!='GET':model['mutations'].append(method+' '+path);status=405;v={'error':'fixture read only'}
         elif path=='/api/modules/server-manager/local-access':v={'local_access':bool(model.get('local_http')) and bool(model.get('secure')), 'local_http':bool(model.get('local_http')) and bool(model.get('secure'))}
-        elif path=='/api/auth/status':v={'required':bool(model.get('secure')) and not bool(model.get('local_http')), 'authenticated':True,'user':'' if model.get('local_http') else 'root'}
+        elif path=='/api/auth/status':
+            root_session=bool(model.get('secure')) and not bool(model.get('local_http'))
+            v={'required':root_session, 'authenticated':True,'user':'root' if root_session else ''}
         elif path=='/api/catalog':v=catalogue()
         elif model.get('home') and path=='/api/platform':v={'model':'Fixture router','uptime_seconds':model.get('home_uptime',3600)}
         elif model.get('home') and path=='/api/modules/system/cpu':v={'cpus':[{'usage_pct':41}]}
@@ -249,8 +251,8 @@ def browser_test(build, chrome, work):
                         finally:
                             model['home']=False
                         for transport in ('https','lan'):
-                            # W4.5C: intercepted HTTPS origin with a synthetic root session; no real secrets or network.
-                            origin=BASE_URL.replace('http://','https://',1) if transport=='https' else 'http://192.168.10.1:2233'
+                            # Intercepted HTTPS root session or routed LAN without a login.
+                            origin=BASE_URL if transport=='https' else 'http://192.168.10.1:2233'
                             model.update(secure=True,local_http=(transport=='lan'),mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7,credential_actions=[],profile_revision='',ssh_fixture_id=sshc['id'])
                             model['foundation']['connections'].append(copy.deepcopy(sshc))
                             if transport=='lan':model['foundation']['connections'][0]['adapterId']='rfs-api'
@@ -260,8 +262,10 @@ def browser_test(build, chrome, work):
                                 row=nas.locator('.rf-connection').filter(has=page.get_by_text('SSH',exact=True));expect(row).to_have_count(1)
                                 row.get_by_role('button',name='Учётные данные SSH' if locale=='ru' else 'SSH credentials',exact=True).click()
                                 profile=row.locator('.ssh-credential');user=profile.get_by_label('Имя пользователя' if locale=='ru' else 'Username',exact=True);expect(user).to_be_visible(timeout=15000)
-                                if transport=='lan':
-                                    assert page.evaluate("async()=>{const r=await fetch('/api/auth/status');const a=await r.json();return a.required===false && a.user==='';}")
+                                auth_status=page.evaluate("async()=>await (await fetch('/api/auth/status')).json()")
+                                assert auth_status['authenticated'] is True
+                                assert auth_status['required'] is (transport=='https')
+                                assert auth_status['user']==('root' if transport=='https' else ''),auth_status
                                 user.fill('fixture-user');profile.get_by_label('Пароль SSH' if locale=='ru' else 'SSH password',exact=True).fill('fixture-password')
                                 profile.get_by_role('button',name='Сохранить профиль' if locale=='ru' else 'Save profile',exact=True).click()
                                 expect(profile.get_by_text('Профиль сохранён (вход не проверен)' if locale=='ru' else 'Profile stored (login not tested)',exact=True)).to_be_visible(timeout=15000)
@@ -305,6 +309,7 @@ def browser_test(build, chrome, work):
                             expect(row.get_by_text('Ввод учётных данных SSH доступен по внутреннему IP или через HTTPS с авторизацией root.' if locale=='ru' else 'SSH credential entry is available on the private IP or over HTTPS with root authentication.',exact=True)).to_be_visible()
                             expect(row.locator('.ssh-credential input,.ssh-credential textarea')).to_have_count(0)
                             assert '/api/modules/server-manager/ssh-credential' not in model['calls'][denied_start:]
+                            assert not errors,errors;assert not transport_errors,transport_errors
                             print('W45C_DOMAIN_HTTP_ROOT_GUARD: PASS / '+locale,flush=True)
                         finally:
                             page.goto('about:blank');origin=BASE_URL;model['secure']=False;model['local_http']=False

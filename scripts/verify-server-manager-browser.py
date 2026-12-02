@@ -100,7 +100,7 @@ def browser_test(build, chrome, work):
             b=p.chromium.launch(**({'executable_path':str(chrome)} if chrome else {}),headless=True,args=['--disable-background-networking','--disable-component-update','--no-first-run','--disable-default-apps'])
             try:
                 for locale in ('ru','en'):
-                    model.update(mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7);start_mutations=len(model['mutations']);start_calls=len(model['calls']);ctx=b.new_context(viewport={'width':1280,'height':900},service_workers='block');ctx.route('**/*',route);ctx.add_init_script("localStorage.setItem('routerforge.settings', JSON.stringify({locale:"+json.dumps(locale)+"})); localStorage.setItem('routerforge:announcement:server-intro:v1','dismissed');")
+                    model.update(mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7);start_mutations=len(model['mutations']);start_calls=len(model['calls']);ctx=b.new_context(viewport={'width':1280,'height':900},service_workers='block');ctx.route('**/*',route);ctx.add_init_script("if (window.top === window && ['http:', 'https:'].includes(window.location.protocol) && " + json.dumps([BASE_URL, 'http://192.168.10.1:2233', 'http://routerforge-denied.example']) + ".includes(window.location.origin)) { localStorage.setItem('routerforge.settings', JSON.stringify({locale:"+json.dumps(locale)+"})); localStorage.setItem('routerforge:announcement:server-intro:v1','dismissed'); }")
                     page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept())
                     try:
                         page.goto(origin+'/integrations',wait_until='domcontentloaded');server_card=page.locator('.integration-card').filter(has=page.get_by_role('heading',name='Серверы' if locale=='ru' else 'Servers',exact=True));expect(server_card).to_be_visible(timeout=15000);server_card.locator('a[href="/server-hub"]').click();pane=page.locator('.rf-server-hub-page');expect(pane.get_by_role('heading',name='Fixture NAS')).to_be_visible(timeout=15000)
@@ -313,6 +313,7 @@ def browser_test(build, chrome, work):
                             print('W45C_DOMAIN_HTTP_ROOT_GUARD: PASS / '+locale,flush=True)
                         finally:
                             page.goto('about:blank');origin=BASE_URL;model['secure']=False;model['local_http']=False
+                        assert not errors,errors;assert not transport_errors,transport_errors
                         print('BROWSER_FIXTURE: PASS / '+locale+' / catalogue search empty error schema absent recovery responsive App Center',flush=True)
                     except Exception:
                         print("BROWSER ERRORS:",errors,"TRANSPORT:",transport_errors,"CALLS:",model["calls"],flush=True)

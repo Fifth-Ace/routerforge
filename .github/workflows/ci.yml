@@ -241,7 +241,7 @@ jobs:
                   RELEASE=true
                   ;;
 
-                modules/server-manager/*|scripts/verify-server-manager-browser.py|scripts/verify-server-manager-ipk.py)
+                modules/server-manager/*|scripts/verify-server-manager-browser.py|scripts/verify-server-manager-ipk.py|scripts/verify-server-manager-go.sh)
                   CORE_FRONTEND=true
                   GO=true
                   CROSS=true
@@ -766,6 +766,10 @@ jobs:
       - name: Test
         if: steps.scope.outputs.go == 'true'
         run: go test ./...
+      - name: W4 Server Module isolated Go security and Linux tests
+        if: steps.scope.outputs.go == 'true' || steps.scope.outputs.shell == 'true' || steps.scope.outputs.full_release == 'true'
+        run: sh scripts/verify-server-manager-go.sh
+
       - name: C7 Core and Profiling IPK smoke (no publish)
         if: steps.scope.outputs.go == 'true' || steps.scope.outputs.shell == 'true' || steps.scope.outputs.full_release == 'true'
         run: |

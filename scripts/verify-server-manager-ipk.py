@@ -24,7 +24,9 @@ def verify(path,target,version):
     fields=dict(line.split(': ',1) for line in control['control'][0].decode().splitlines());require(all(fields.get(k)==v for k,v in {'Package':PACKAGE,'Version':version,'Architecture':target,'Depends':'routerforge-core','Maintainer':'Fifth-Ace'}.items()),'control identity')
     binary='opt/bin/'+PACKAGE;init='opt/etc/init.d/S99'+PACKAGE;manifest='opt/share/routerforge/modules/server-manager/manifest.json';license='opt/share/licenses/'+PACKAGE+'/LICENSE'
     crypto_license='opt/share/licenses/'+PACKAGE+'/X-CRYPTO-LICENSE'
-    require(set(data)=={binary,init,manifest,license,crypto_license},'payload scope or implicit activation marker')
+    sys_license='opt/share/licenses/'+PACKAGE+'/X-SYS-LICENSE'
+    require(set(data)=={binary,init,manifest,license,crypto_license,sys_license},'payload scope or implicit activation marker')
+    require(data[sys_license][0]==(ROOT/'modules/server-manager/packaging/X-SYS-LICENSE').read_bytes(),'x/sys license')
     require(data[crypto_license][0]==(ROOT/'modules/server-manager/packaging/X-CRYPTO-LICENSE').read_bytes(),'x/crypto license')
     for f in ['preinst','postinst','prerm']:
         require(control[f][0]==(ROOT/'modules/server-manager/packaging'/f).read_bytes() and control[f][1]&0o111,'control script '+f)

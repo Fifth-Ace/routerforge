@@ -326,9 +326,21 @@ build_server_manager() {
     mkdir -p "$WORK/data/opt/bin" "$WORK/data/opt/etc/init.d" \
         "$WORK/data/opt/share/routerforge/modules/server-manager" \
         "$WORK/data/opt/share/licenses/$PACKAGE" "$WORK/control"
-    (cd "$ROOT"; routerforge_go build -trimpath \
-        -ldflags="-s -w -X main.version=$VERSION" \
-        -o "$WORK/data/opt/bin/$PACKAGE" ./modules/server-manager/runtime)
+    (cd "$ROOT/modules/server-manager/runtime"
+        export GOTOOLCHAIN=go1.26.11 GOWORK=off
+        test "$(go env GOVERSION)" = go1.26.11
+        routerforge_go build -mod=readonly -trimpath \
+            -ldflags="-s -w -X main.version=$VERSION" \
+            -o "$WORK/data/opt/bin/$PACKAGE" .
+        info="$(go version -m "$WORK/data/opt/bin/$PACKAGE")"
+        printf '%s\n' "$info" | awk '$2=="go1.26.11" {ok=1} END {exit !ok}'
+        printf '%s\n' "$info" | awk '$1=="dep" && $2=="golang.org/x/crypto" && $3=="v0.59.0" {ok=1} END {exit !ok}'
+        for dep in crypto sys; do
+            dir="$(go list -mod=readonly -m -f '{{.Dir}}' "golang.org/x/$dep")"
+            test -n "$dir"
+            case "$dep" in crypto) license=X-CRYPTO-LICENSE;; sys) license=X-SYS-LICENSE;; esac
+            cmp "$dir/LICENSE" "$ROOT/modules/server-manager/packaging/$license"
+        done)
     chmod 0755 "$WORK/data/opt/bin/$PACKAGE"
     sh "$ROOT/scripts/upx-pack.sh" "$TARGET" "$WORK/data/opt/bin/$PACKAGE"
     cp "$ROOT/modules/server-manager/packaging/S99routerforge-server-manager" "$WORK/data/opt/etc/init.d/"
@@ -338,6 +350,7 @@ build_server_manager() {
 MANIFEST
     cp "$ROOT/LICENSE" "$WORK/data/opt/share/licenses/$PACKAGE/LICENSE"
     cp "$ROOT/modules/server-manager/packaging/X-CRYPTO-LICENSE" "$WORK/data/opt/share/licenses/$PACKAGE/X-CRYPTO-LICENSE"
+    cp "$ROOT/modules/server-manager/packaging/X-SYS-LICENSE" "$WORK/data/opt/share/licenses/$PACKAGE/X-SYS-LICENSE"
     cat > "$WORK/control/control" <<CONTROL
 Package: $PACKAGE
 Version: $VERSION

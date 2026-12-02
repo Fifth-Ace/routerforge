@@ -39,7 +39,7 @@ mkdir "$WORK/legacy-server"
 git archive "$LEGACY_SERVER" | tar -x -C "$WORK/legacy-server"
 ROUTERFORGE_CHANNEL=dev ROUTERFORGE_UPX=0 ROUTERFORGE_TARGET=aarch64-3.10 sh "$WORK/legacy-server/scripts/build-module-opkg.sh" server-manager 1~dev.r1.c85d2118e093
 cp "$WORK/legacy-server/dist/routerforge-server-manager_1~dev.r1.c85d2118e093_aarch64-3.10.ipk" "$LAB/server-legacy.ipk"
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$LAB/server-native" ./modules/server-manager/runtime
+(cd modules/server-manager/runtime; GOTOOLCHAIN=go1.26.11 GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath -o "$LAB/server-native" .)
 python3 - "$LAB" <<'PY'
 from pathlib import Path
 import io, tarfile, sys

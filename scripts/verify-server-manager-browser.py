@@ -95,7 +95,7 @@ def browser_test(build, chrome, work):
             b=p.chromium.launch(**({'executable_path':str(chrome)} if chrome else {}),headless=True,args=['--disable-background-networking','--disable-component-update','--no-first-run','--disable-default-apps'])
             try:
                 for locale in ('ru','en'):
-                    model.update(mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7);start_mutations=len(model['mutations']);ctx=b.new_context(viewport={'width':1280,'height':900},service_workers='block');ctx.route('**/*',route);ctx.add_init_script("localStorage.setItem('routerforge.settings', JSON.stringify({locale:"+json.dumps(locale)+"})); localStorage.setItem('routerforge:announcement:server-intro:v1','dismissed');")
+                    model.update(mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7);start_mutations=len(model['mutations']);start_calls=len(model['calls']);ctx=b.new_context(viewport={'width':1280,'height':900},service_workers='block');ctx.route('**/*',route);ctx.add_init_script("localStorage.setItem('routerforge.settings', JSON.stringify({locale:"+json.dumps(locale)+"})); localStorage.setItem('routerforge:announcement:server-intro:v1','dismissed');")
                     page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept())
                     try:
                         page.goto(origin+'/integrations',wait_until='domcontentloaded');server_card=page.locator('.integration-card').filter(has=page.get_by_role('heading',name='Серверы' if locale=='ru' else 'Servers',exact=True));expect(server_card).to_be_visible(timeout=15000);server_card.locator('a[href="/server-hub"]').click();pane=page.locator('.rf-server-hub-page');expect(pane.get_by_role('heading',name='Fixture NAS')).to_be_visible(timeout=15000)
@@ -207,11 +207,11 @@ def browser_test(build, chrome, work):
                         assert not any(p['connectionId']==sshc['id'] for p in model['foundation']['checkPolicies'])
                         row.get_by_role('button',name='Доверие SSH' if locale=='ru' else 'SSH host trust',exact=True).click()
                         expect(row.get_by_text('/opt/bin/routerforge-server-manager --ssh-host-trust '+sshc['id']+' --ssh-host-action probe',exact=True)).to_be_visible()
-                        assert '/api/modules/server-manager/ssh-host-trust' not in model['calls'],model['calls']
+                        assert '/api/modules/server-manager/ssh-host-trust' not in model['calls'][start_calls:],model['calls'][start_calls:]
                         row.get_by_role('button',name='Учётные данные SSH' if locale=='ru' else 'SSH credentials',exact=True).click()
                         expect(row.get_by_text('Ввод учётных данных SSH доступен только через HTTPS с авторизацией root.' if locale=='ru' else 'SSH credential entry requires HTTPS and root authentication.',exact=True)).to_be_visible()
                         expect(row.locator('.ssh-credential input,.ssh-credential textarea')).to_have_count(0)
-                        assert '/api/modules/server-manager/ssh-credential' not in model['calls'],model['calls']
+                        assert '/api/modules/server-manager/ssh-credential' not in model['calls'][start_calls:],model['calls'][start_calls:]
                         print('W45C_SSH_CREDENTIAL_HTTP_GUARD: PASS / '+locale,flush=True)
                         page.set_viewport_size({'width':390,'height':844});assert pane.evaluate('(x)=>x.scrollWidth<=x.clientWidth+2'), 'horizontal overflow in SSH trust';page.set_viewport_size({'width':1280,'height':900})
                         row.get_by_role('button',name='Удалить подключение' if locale=='ru' else 'Delete connection',exact=True).click();click('Проверить и сохранить','Preview and save');expect(row).to_have_count(0,timeout=15000);click('← Все серверы','← All servers')

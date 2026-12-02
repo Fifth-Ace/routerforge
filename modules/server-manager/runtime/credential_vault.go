@@ -122,6 +122,10 @@ func (s credentialStore) vaultKey(create bool) ([]byte, error) {
 		return nil, errCredential
 	}
 	for _, entry := range entries {
+		// SSH ciphertext shares this key. Never recreate it if any SSH record remains.
+		if strings.HasPrefix(entry.Name(), "ssh-") && strings.HasSuffix(entry.Name(), ".json") {
+			return nil, errCredential
+		}
 		id := strings.TrimSuffix(entry.Name(), ".json")
 		if id == entry.Name() || !rfsID.MatchString(id) {
 			continue

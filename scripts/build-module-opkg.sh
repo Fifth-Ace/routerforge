@@ -337,6 +337,7 @@ build_server_manager() {
 {"schema_version":1,"id":"server-manager","version":"$VERSION","api_version":1,"socket":"/opt/var/run/routerforge-server-manager.sock","api_base":"/api/modules/server-manager","ui_entry":"/server-hub","mode":"catalog-read-only","lifecycle_version":2}
 MANIFEST
     cp "$ROOT/LICENSE" "$WORK/data/opt/share/licenses/$PACKAGE/LICENSE"
+    cp "$ROOT/modules/server-manager/packaging/X-CRYPTO-LICENSE" "$WORK/data/opt/share/licenses/$PACKAGE/X-CRYPTO-LICENSE"
     cat > "$WORK/control/control" <<CONTROL
 Package: $PACKAGE
 Version: $VERSION

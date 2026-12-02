@@ -69,7 +69,32 @@ func main() {
 	catalogue := flag.String("catalog", "/opt/etc/routerforge/policy-catalog-v1.json", "existing Core catalogue")
 	bindID := flag.String("rfs-bind", "", "bind RFS token from stdin through local socket")
 	removeID := flag.String("rfs-remove", "", "remove locally bound RFS token")
+	hostID := flag.String("ssh-host-trust", "", "inspect or manage the SSH host key for a catalogue connection")
+	hostAction := flag.String("ssh-host-action", "", "status, probe, trust or forget")
+	hostFingerprint := flag.String("ssh-host-fingerprint", "", "independently verified or previously stored SHA256 fingerprint")
+	helperHost := flag.String("ssh-probe-helper-host", "", "internal isolated Ed25519 probe")
+	helperPort := flag.Int("ssh-probe-helper-port", 0, "internal isolated probe port")
 	flag.Parse()
+	if *helperHost != "" || *helperPort != 0 {
+		if *hostID != "" || *hostAction != "" || *hostFingerprint != "" || *bindID != "" || *removeID != "" || flag.NArg() != 0 || localSSHProbeHelper(*helperHost, *helperPort) != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	if *hostID != "" || *hostAction != "" || *hostFingerprint != "" {
+		if *hostID == "" || *bindID != "" || *removeID != "" || flag.NArg() != 0 {
+			fmt.Fprintln(os.Stderr, "choose one SSH host trust action")
+			os.Exit(2)
+		}
+		if *hostAction == "" {
+			*hostAction = "status"
+		}
+		if err := localHostTrust(*socket, *catalogue, *hostID, *hostAction, *hostFingerprint); err != nil {
+			fmt.Fprintln(os.Stderr, "server-manager:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if *bindID != "" || *removeID != "" {
 		if *bindID != "" && *removeID != "" {
 			fmt.Fprintln(os.Stderr, "choose one credential action")

@@ -27,7 +27,7 @@ export function historySeries(history = [], iface = '') {
 }
 export function deviceStatus(device, histories, polling, readFailed = false) {
   if (!device.enabled || !polling) return 'paused';
-  const rows = device.connections.filter(c => c.enabled).map(c => histories[c.id]?.at(-1)?.status);
+  const rows = device.connections.filter(c => c.enabled && c.purpose !== 'terminal' && c.purpose !== 'files').map(c => histories[c.id]?.at(-1)?.status);
   if (readFailed) return 'unknown';
   const known = rows.filter(Boolean);
   if (!known.length) return 'unknown';

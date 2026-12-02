@@ -58,7 +58,7 @@ def browser_test(build, chrome, work):
         elif model.get('home') and path=='/api/modules/thermal/sensors':v={'sensors':[{'role':'soc','name':'SoC','temp_c':59}]}
         elif path=='/api/platform/foundation/catalog':v={'current':{'etag':'fixture-etag','catalog':model['foundation'],'generation':model['generation']}}
         elif path=='/api/modules/server-manager/health':
-            v={'id':'server-manager','api_version':1,'mode':'catalog-read-only','version':'0.0.0~w4.2.local','monitoring':True,'rfs_api':True,'polling_enabled':model['polling']}
+            v={'id':'server-manager','api_version':1,'mode':'catalog-read-only','version':'0.0.0~w4.2.local','monitoring':True,'rfs_api':True,'ssh_host_trust':True,'polling_enabled':model['polling']}
             if model['mode']=='unavailable' or not model['running']:status=503;v={'installed':model['installed'],'running':False}
         elif path=='/api/modules/server-manager/devices':
             if model['mode']=='error':status=503;v={'error':'CATALOG_UNAVAILABLE'}
@@ -173,6 +173,25 @@ def browser_test(build, chrome, work):
                         click('Закрыть','Close');wizard=pane.locator('.rf-device').filter(has=page.get_by_role('heading',name='Wizard RFS',exact=True));wizard.get_by_role('button',name='Удалить' if locale=='ru' else 'Delete',exact=True).click();click('Проверить и сохранить','Preview and save');expect(wizard).to_have_count(0,timeout=15000);assert model['mutations'][start_mutations+11:]==['preview','save','preview','save'],model['mutations']
                         page.set_viewport_size({'width':390,'height':844});expect(pane.get_by_role('heading',name='Fixture NAS')).to_be_visible();assert pane.evaluate('(x)=>x.scrollWidth<=x.clientWidth+2'), 'horizontal overflow in Server Module'
                         nas=pane.locator('.rf-device').filter(has=page.get_by_role('heading',name='Fixture NAS',exact=True));nas.get_by_role('button',name='Подробнее' if locale=='ru' else 'Details',exact=True).click();click('Подключения','Connections');assert pane.evaluate('(x)=>x.scrollWidth<=x.clientWidth+2'), 'horizontal overflow in detail view';click('← Все серверы','← All servers')
+                        # W4.5B: the real compiled editor creates an SSH terminal profile without a polling policy.
+                        page.set_viewport_size({'width':1280,'height':900})
+                        nas=pane.locator('.rf-device').filter(has=page.get_by_role('heading',name='Fixture NAS',exact=True));nas.get_by_role('button',name='Подробнее' if locale=='ru' else 'Details',exact=True).click();click('Подключения','Connections')
+                        nas.get_by_role('button',name='Добавить подключение' if locale=='ru' else 'Add connection',exact=True).click()
+                        pane.get_by_label('Протокол' if locale=='ru' else 'Protocol',exact=True).select_option('ssh')
+                        expect(pane.get_by_label('Порт' if locale=='ru' else 'Port',exact=True)).to_have_value('22')
+                        expect(pane.get_by_role('checkbox',name='Разрешить автоматические проверки доступности' if locale=='ru' else 'Allow automatic availability checks')).to_have_count(0)
+                        pane.get_by_label('Адрес или домен' if locale=='ru' else 'Address or hostname',exact=True).fill('ssh.example.org')
+                        pane.get_by_label('Порт' if locale=='ru' else 'Port',exact=True).fill('2202');click('Проверить и сохранить','Preview and save')
+                        row=nas.locator('.rf-connection').filter(has=page.get_by_text('SSH',exact=True));expect(row).to_have_count(1,timeout=15000)
+                        sshc=next(c for c in model['foundation']['connections'] if c['protocol']=='ssh');assert sshc['adapterId']=='ssh-linux' and sshc['purpose']=='terminal' and sshc['transport']=='direct' and sshc['credentialRef'] is None,sshc
+                        assert sshc['endpoints'][0]['scheme']=='ssh' and sshc['endpoints'][0]['port']==2202 and sshc['endpoints'][0]['host']=='ssh.example.org',sshc
+                        assert not any(p['connectionId']==sshc['id'] for p in model['foundation']['checkPolicies'])
+                        row.get_by_role('button',name='Доверие SSH' if locale=='ru' else 'SSH host trust',exact=True).click()
+                        expect(row.get_by_text('/opt/bin/routerforge-server-manager --ssh-host-trust '+sshc['id']+' --ssh-host-action probe',exact=True)).to_be_visible()
+                        assert '/api/modules/server-manager/ssh-host-trust' not in model['calls'],model['calls']
+                        page.set_viewport_size({'width':390,'height':844});assert pane.evaluate('(x)=>x.scrollWidth<=x.clientWidth+2'), 'horizontal overflow in SSH trust';page.set_viewport_size({'width':1280,'height':900})
+                        row.get_by_role('button',name='Удалить подключение' if locale=='ru' else 'Delete connection',exact=True).click();click('Проверить и сохранить','Preview and save');expect(row).to_have_count(0,timeout=15000);click('← Все серверы','← All servers')
+                        print('W45B_SSH_PROFILE_HTTP_GUARD: PASS / '+locale,flush=True)
                         page.set_viewport_size({'width':1280,'height':900});page.goto(origin+'/apps?tab=routerforge',wait_until='domcontentloaded');card=page.locator('.catalog-card').filter(has=page.get_by_role('heading',name='RouterForge Server Module',exact=True));expect(card).to_be_visible(timeout=15000);expect(card.locator('a[href="/server-hub"]')).to_be_visible();expect(page.locator('.rf-server-preview-card')).to_have_count(0)
                         model['installed']=False;page.reload(wait_until='domcontentloaded');expect(page.locator('.rf-server-preview-card')).to_be_visible(timeout=15000);expect(card).to_have_count(0)
                         model['available']=True;page.reload(wait_until='domcontentloaded');expect(card).to_be_visible(timeout=15000);expect(page.locator('.rf-server-preview-card')).to_have_count(0)
@@ -211,7 +230,7 @@ def browser_test(build, chrome, work):
                         raise
                     finally:ctx.close()
             finally:b.close()
-        assert len(model['mutations'])==30,model['mutations'];assert '/api/modules/server-manager/devices' in model['calls'];print('W44_BROWSER_FIXTURE: PASS / RU EN / INTEGRATIONS NAVIGATION / RFS METRICS / HTTP SECRET ENTRY BLOCKED / W43 REGRESSION',flush=True)
+        assert len(model['mutations'])==38,model['mutations'];assert '/api/modules/server-manager/devices' in model['calls'];print('W44_BROWSER_FIXTURE: PASS / RU EN / INTEGRATIONS NAVIGATION / RFS METRICS / HTTP SECRET ENTRY BLOCKED / W43 REGRESSION',flush=True)
         print('W44D_BROWSER_FIXTURE: PASS / RU EN / COMPACT DASHBOARD / RESOURCE HISTORY / RFS WIZARD / W43 W44 REGRESSION',flush=True)
         print('W44D2_BROWSER_FIXTURE: PASS / RU EN / BOUNDED CARDS / SVG GAUGES / DETAIL NAVIGATION / GAP-AWARE CHARTS',flush=True)
         # Preserve the workflow success contract after every W44/W43 assertion.

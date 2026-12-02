@@ -92,7 +92,7 @@ func moduleMutationBodyLimit(moduleID string) int64 {
 }
 
 func moduleMutationBodyLimitForRequest(r *http.Request, moduleID string) int64 {
-	if rfsCredentialWrite(r) {
+	if serverManagerProtectedWrite(r) {
 		return 4096
 	}
 	if moduleID == "admin" && r.Method == http.MethodPost && r.URL.Path == "/api/modules/admin/files/write" {
@@ -254,11 +254,19 @@ func adminMutationAuthorized(r *http.Request) bool {
 
 func securedModuleProxy(auth *authManager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if rfsCredentialWrite(r) {
+		if serverManagerProtectedWrite(r) {
 			origin, err := url.Parse(r.Header.Get("Origin"))
 			user, ok := auth.sessionUser(r)
 			if err != nil || origin.Scheme != "https" || !strings.EqualFold(origin.Host, r.Host) || !auth.authRequired() || !ok || user != "root" {
-				writeModuleJSON(w, http.StatusForbidden, map[string]any{"error": "RFS_HTTPS_ROOT_SESSION_REQUIRED"})
+				message := "RFS_HTTPS_ROOT_SESSION_REQUIRED"
+				if sshHostTrustWrite(r) {
+					message = "SSH_HTTPS_ROOT_SESSION_REQUIRED"
+				}
+				writeModuleJSON(w, http.StatusForbidden, map[string]any{"error": message})
+				return
+			}
+			if sshHostTrustWrite(r) && (origin.User != nil || origin.Path != "" || origin.RawQuery != "" || origin.ForceQuery || origin.Fragment != "") {
+				writeModuleJSON(w, http.StatusForbidden, map[string]any{"error": "SSH_HTTPS_ROOT_SESSION_REQUIRED"})
 				return
 			}
 			r = markAdminMutationAuthorized(r)
@@ -513,11 +521,15 @@ func proxyModuleAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if rfsCredentialWrite(r) && !adminMutationAuthorized(r) {
-		writeModuleJSON(w, http.StatusForbidden, map[string]any{"error": "RFS_ROOT_SESSION_REQUIRED"})
+	if serverManagerProtectedWrite(r) && !adminMutationAuthorized(r) {
+		message := "RFS_ROOT_SESSION_REQUIRED"
+		if sshHostTrustWrite(r) {
+			message = "SSH_ROOT_SESSION_REQUIRED"
+		}
+		writeModuleJSON(w, http.StatusForbidden, map[string]any{"error": message})
 		return
 	}
-	if !moduleMethodAllowed(moduleID, r.Method) && !rfsCredentialWrite(r) {
+	if !moduleMethodAllowed(moduleID, r.Method) && !serverManagerProtectedWrite(r) {
 		allow := "GET, HEAD"
 		if moduleID == "dns" {
 			allow = "GET, HEAD, POST, PATCH, DELETE"
@@ -672,7 +684,15 @@ func writeModuleJSON(w http.ResponseWriter, status int, value any) {
 	_ = json.NewEncoder(w).Encode(value)
 }
 
-// Only this exact route gains a mutation method. All other Server Module APIs remain read-only.
+// Only the two exact protected routes gain a mutation method. Other Server Module APIs remain read-only.
 func rfsCredentialWrite(r *http.Request) bool {
 	return r.Method == http.MethodPost && r.URL.Path == "/api/modules/server-manager/rfs-credential" && r.URL.RawQuery == ""
+}
+
+func sshHostTrustWrite(r *http.Request) bool {
+	return r.Method == http.MethodPost && r.URL.EscapedPath() == "/api/modules/server-manager/ssh-host-trust" && r.URL.RawQuery == "" && !r.URL.ForceQuery
+}
+
+func serverManagerProtectedWrite(r *http.Request) bool {
+	return rfsCredentialWrite(r) || sshHostTrustWrite(r)
 }

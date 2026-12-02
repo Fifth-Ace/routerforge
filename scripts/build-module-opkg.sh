@@ -327,20 +327,35 @@ build_server_manager() {
         "$WORK/data/opt/share/routerforge/modules/server-manager" \
         "$WORK/data/opt/share/licenses/$PACKAGE" "$WORK/control"
     (cd "$ROOT/modules/server-manager/runtime"
-        export GOTOOLCHAIN=go1.26.11 GOWORK=off
+        unset GOROOT
+        export GOTOOLCHAIN=go1.26.11 GOWORK=off GOENV=off
+        SDK_ROOT="$(go env GOROOT)"
+        test -x "$SDK_ROOT/bin/go"
+        export GOROOT="$SDK_ROOT" PATH="$SDK_ROOT/bin:$PATH" GOTOOLCHAIN=local
+        printf 'W45B_SEC_SDK: %s\n' "$SDK_ROOT"
+        test "$(command -v go)" = "$SDK_ROOT/bin/go"
         test "$(go env GOVERSION)" = go1.26.11
+        before="$(sha256sum go.mod go.sum)"
+        printf '%s\n' 'SERVER_MANAGER_BUILD: DOWNLOAD PINNED LICENSE SOURCES'
+        go mod download golang.org/x/crypto golang.org/x/sys
+        test "$before" = "$(sha256sum go.mod go.sum)" || { echo 'SERVER_MANAGER_LOCKFILE_CHANGED' >&2; exit 1; }
+        printf 'SERVER_MANAGER_BUILD: COMPILE / %s\n' "$RF_TARGET"
         routerforge_go build -mod=readonly -trimpath \
             -ldflags="-s -w -X main.version=$VERSION" \
             -o "$WORK/data/opt/bin/$PACKAGE" .
         info="$(go version -m "$WORK/data/opt/bin/$PACKAGE")"
-        printf '%s\n' "$info" | awk '$2=="go1.26.11" {ok=1} END {exit !ok}'
-        printf '%s\n' "$info" | awk '$1=="dep" && $2=="golang.org/x/crypto" && $3=="v0.59.0" {ok=1} END {exit !ok}'
+        printf '%s\n' "$info"
+        printf '%s\n' "$info" | awk 'NR==1 && $NF=="go1.26.11" {ok=1} END {exit !ok}' || { echo 'SERVER_MANAGER_BINARY_GO_MISMATCH' >&2; exit 1; }
+        printf '%s\n' "$info" | awk '$1=="dep" && $2=="golang.org/x/crypto" && $3=="v0.59.0" {ok=1} END {exit !ok}' || { echo 'SERVER_MANAGER_BINARY_CRYPTO_MISMATCH' >&2; exit 1; }
         for dep in crypto sys; do
             dir="$(go list -mod=readonly -m -f '{{.Dir}}' "golang.org/x/$dep")"
-            test -n "$dir"
+            printf 'SERVER_MANAGER_BUILD: LICENSE / %s / %s\n' "$dep" "$dir"
+            test -n "$dir" && test -f "$dir/LICENSE" || { echo "SERVER_MANAGER_LICENSE_MISSING: $dep" >&2; exit 1; }
             case "$dep" in crypto) license=X-CRYPTO-LICENSE;; sys) license=X-SYS-LICENSE;; esac
-            cmp "$dir/LICENSE" "$ROOT/modules/server-manager/packaging/$license"
-        done)
+            cmp "$dir/LICENSE" "$ROOT/modules/server-manager/packaging/$license" || { echo "SERVER_MANAGER_LICENSE_MISMATCH: $dep" >&2; exit 1; }
+        done
+        test "$before" = "$(sha256sum go.mod go.sum)" || { echo 'SERVER_MANAGER_LOCKFILE_CHANGED' >&2; exit 1; }
+        printf '%s\n' 'SERVER_MANAGER_BUILD: TOOLCHAIN / DEPENDENCIES / LICENSES PASS')
     chmod 0755 "$WORK/data/opt/bin/$PACKAGE"
     sh "$ROOT/scripts/upx-pack.sh" "$TARGET" "$WORK/data/opt/bin/$PACKAGE"
     cp "$ROOT/modules/server-manager/packaging/S99routerforge-server-manager" "$WORK/data/opt/etc/init.d/"

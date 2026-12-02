@@ -50,7 +50,7 @@
           {#if result.method}<small>{result.method==='password'?tr('Пароль','Password'):tr('Приватный ключ','Private key')}</small>{/if}
           {#if result.enabled && result.fingerprint && ['empty','stored'].includes(result.state)}
             <label>{tr('Имя пользователя','Username')}<input class="rfu-control" bind:value={username} maxlength="128" autocomplete="off" disabled={busy||disabled}/></label>
-            <label>{tr('Метод входа','Authentication method')}<select class="rfu-control" bind:value={method} onchange={()=>{password='';privateKey='';passphrase='';}} disabled={busy||disabled}><option value="password">{tr('Пароль','Password')}</option><option value="private-key">{tr('Приватный ключ','Private key')}</option></select></label>
+            <label for={'rf-ssh-method-'+connectionId}><span id={'rf-ssh-method-label-'+connectionId}>{tr('Метод входа','Authentication method')}</span><select id={'rf-ssh-method-'+connectionId} aria-labelledby={'rf-ssh-method-label-'+connectionId} class="rfu-control" bind:value={method} onchange={()=>{password='';privateKey='';passphrase='';}} disabled={busy||disabled}><option value="password">{tr('Пароль','Password')}</option><option value="private-key">{tr('Приватный ключ','Private key')}</option></select></label>
             {#if method==='password'}
               <label>{tr('Пароль SSH','SSH password')}<input type="password" class="rfu-control" bind:value={password} maxlength="1024" autocomplete="new-password" disabled={busy||disabled}/></label>
             {:else}

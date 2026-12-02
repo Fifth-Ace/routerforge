@@ -91,6 +91,7 @@ profiling.go
 routerforge_registry.go
 routerforge_release.go
 server_manager_catalog.go
+server_manager_local_access.go
 release_notes_remote.go
 frontend_assets_embed.go
 "

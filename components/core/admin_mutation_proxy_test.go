@@ -53,6 +53,7 @@ func TestSecuredModuleProxyAllowsSameOriginMutationWhenAuthDisabled(t *testing.T
 	auth, _ := testAdminAuthManager()
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/modules/admin/processes/123/signal", strings.NewReader(`{"signal":"TERM","confirm_pid":123}`))
+	req = withRouterForgeLAN(req, true)
 	req.Host = "router.local"
 	req.Header.Set("Origin", "http://router.local")
 	securedModuleProxy(auth)(rec, req)

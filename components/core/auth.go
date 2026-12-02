@@ -82,11 +82,17 @@ func (a *authManager) authRequired() bool {
 	return a.config.AuthRequired
 }
 
+func (a *authManager) requiredFor(r *http.Request) bool {
+	return !routerForgeTrustedLAN(r)
+}
+
 func (a *authManager) status(r *http.Request) authStatus {
-	required := a.authRequired()
+	required := a.requiredFor(r)
 	user, authenticated := a.sessionUser(r)
+	authenticated = authenticated && user == "root"
 	if !required {
 		authenticated = true
+		user = "" // LAN access is not a password-authenticated session.
 	}
 	return authStatus{
 		Required:      required,
@@ -98,6 +104,11 @@ func (a *authManager) status(r *http.Request) authStatus {
 }
 
 func (a *authManager) sessionUser(r *http.Request) (string, bool) {
+	// Only server-verified direct LAN requests receive the local admin principal.
+	// No cookie or persistent root session is created for this principal.
+	if routerForgeTrustedLAN(r) {
+		return "root", true
+	}
 	cookie, err := r.Cookie(authCookieName)
 	if err != nil || cookie.Value == "" {
 		return "", false
@@ -168,11 +179,20 @@ func (a *authManager) cleanupSessionsLocked(now time.Time) {
 
 func (a *authManager) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.Path, "/api/") || authPublicPath(r.URL.Path) || authLoopbackModuleHealth(r) || !a.authRequired() {
+		if !strings.HasPrefix(r.URL.Path, "/api/") {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if _, ok := a.sessionUser(r); !ok {
+		r = withRouterForgeLAN(r, routerForgeTrustedLAN(r))
+		if !a.requiredFor(r) && !routerForgeLANOrigin(r) {
+			writeAuthJSON(w, http.StatusForbidden, map[string]any{"error": "cross-origin request rejected"})
+			return
+		}
+		if authPublicPath(r.URL.Path) || authLoopbackModuleHealth(r) || !a.requiredFor(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if !serverManagerRootSession(a, r) {
 			writeAuthJSON(w, http.StatusUnauthorized, map[string]any{
 				"error":         "authentication required",
 				"auth_required": true,
@@ -299,47 +319,22 @@ func (a *authManager) handleConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The old config endpoint cannot disable external authentication or require
+	// a login on trusted local IPs. Preserve the persisted legacy setting.
+	if a.requiredFor(r) && !serverManagerRootSession(a, r) {
+		writeAuthJSON(w, http.StatusUnauthorized, map[string]any{"error": "authentication required", "auth_required": true})
+		return
+	}
 	var request authConfigRequest
 	if err := decodeSmallJSON(w, r, &request); err != nil {
 		writeAuthJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid auth configuration request"})
 		return
 	}
-
-	currentlyRequired := a.authRequired()
-	if request.Required {
-		if !currentlyRequired {
-			ok, err := verifyEntwareRoot(strings.TrimSpace(request.Username), request.Password)
-			if err != nil || !ok {
-				writeAuthJSON(w, http.StatusUnauthorized, map[string]any{"error": "valid Entware root credentials are required before enabling authentication"})
-				return
-			}
-			if err := a.saveConfig(securityConfig{AuthRequired: true}); err != nil {
-				writeAuthJSON(w, http.StatusInternalServerError, map[string]any{"error": "cannot save security settings"})
-				return
-			}
-			if err := a.createSession(w, "root"); err != nil {
-				writeAuthJSON(w, http.StatusInternalServerError, map[string]any{"error": "session creation failed"})
-				return
-			}
-			writeAuthJSON(w, http.StatusOK, authStatus{Required: true, Authenticated: true, User: "root", Backend: "entware-root", SessionHours: int(authSessionTTL / time.Hour)})
-			return
-		}
-		writeAuthJSON(w, http.StatusOK, a.status(r))
+	if request.Required != a.requiredFor(r) {
+		writeAuthJSON(w, http.StatusConflict, map[string]any{"error": "AUTH_POLICY_FIXED"})
 		return
 	}
-
-	if currentlyRequired {
-		if _, ok := a.sessionUser(r); !ok {
-			writeAuthJSON(w, http.StatusUnauthorized, map[string]any{"error": "authentication required to disable authentication"})
-			return
-		}
-	}
-	if err := a.saveConfig(securityConfig{AuthRequired: false}); err != nil {
-		writeAuthJSON(w, http.StatusInternalServerError, map[string]any{"error": "cannot save security settings"})
-		return
-	}
-	a.clearSession(w, r)
-	writeAuthJSON(w, http.StatusOK, authStatus{Required: false, Authenticated: true, Backend: "entware-root", SessionHours: int(authSessionTTL / time.Hour)})
+	writeAuthJSON(w, http.StatusOK, a.status(r))
 }
 
 func (a *authManager) saveConfig(config securityConfig) error {

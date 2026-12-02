@@ -79,6 +79,8 @@ jobs:
         run: python3 -m unittest discover -s tests -p test_identity_hooks.py -v
       - name: P0.1 CI frontend scope regression fixtures
         run: python3 -m unittest discover -s tests -p test_ci_frontend_scope.py -v
+      - name: Dev scope and publication contract
+        run: python3 -m unittest discover -s tests -p test_ci_dev_scope.py -v
       - name: P0.4 DNS staging isolation regression (Linux)
         run: python3 -m unittest discover -s tests -p test_dns_router_staging.py -v
       - name: Release notes catalog contracts
@@ -208,7 +210,7 @@ jobs:
                 ;;
             esac
 
-            git diff --name-only "$BASE" "$GITHUB_SHA" \
+            git diff --no-renames --name-only "$BASE" "$GITHUB_SHA" \
               > /tmp/routerforge-changed-files.txt
 
             while IFS= read -r path; do
@@ -241,7 +243,7 @@ jobs:
                   RELEASE=true
                   ;;
 
-                modules/server-manager/*|scripts/verify-server-manager-browser.py|scripts/verify-server-manager-ipk.py|scripts/verify-server-manager-go.sh)
+                modules/server-manager/*|scripts/verify-server-manager-browser.py|scripts/verify-server-manager-ipk.py|scripts/verify-server-manager-go.sh|components/core/auth.go|components/core/web.go|components/core/server_manager_local_access.go|components/core/server_manager_local_access_test.go|components/core/server_manager_ssh_credential_proxy_test.go|components/core/server_manager_ssh_trust_proxy_test.go|components/core/server_manager_proxy_test.go)
                   CORE_FRONTEND=true
                   GO=true
                   CROSS=true
@@ -321,6 +323,12 @@ jobs:
             --changed-files /tmp/routerforge-changed-files.txt \
             --github-output "$GITHUB_OUTPUT" \
             --full-release "$FULL_RELEASE"
+          DEV_PUSH=false
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/dev" ]; then DEV_PUSH=true; fi
+          python3 scripts/ci-dev-scope.py \
+            --changed-files /tmp/routerforge-changed-files.txt \
+            --github-output "$GITHUB_OUTPUT" \
+            --full-release "$FULL_RELEASE" --dev-push "$DEV_PUSH"
 
 
           echo "CORE_FRONTEND=$CORE_FRONTEND"
@@ -351,30 +359,37 @@ jobs:
           fi
           python3 scripts/verify-commit-identity.py range "$BASE" "$GITHUB_SHA"
       - name: Verify Port Access UI contract (P40A)
+        if: steps.scope.outputs.server_only != 'true'
         run: python3 scripts/verify-port-access-ui.py
 
       - name: Verify RF Delivery v3 self-tests
         run: python3 -m unittest discover -s tests -p test_delivery.py -v
 
       - name: P40D Port Access release source gates
+        if: steps.scope.outputs.server_only != 'true'
         run: python3 scripts/verify-port-access-release-gates.py
 
       - name: P40D Port Access watchdog and IPK smoke
+        if: steps.scope.outputs.server_only != 'true'
         run: sh scripts/verify-port-access-watchdog-package.sh
 
       - name: P43 Verify real Port Access IPK contents
+        if: steps.scope.outputs.server_only != 'true'
         run: python3 scripts/verify-port-access-ipk.py dist/routerforge-port-access-manager_0.0.0-k3i_aarch64-3.10.ipk
 
       - name: P44 Offline Port Access IPK lifecycle acceptance
+        if: steps.scope.outputs.server_only != 'true'
         run: python3 scripts/verify-port-access-lifecycle.py dist/routerforge-port-access-manager_0.0.0-k3i_aarch64-3.10.ipk
 
       - name: Set up Go for Port Access log race tests
+        if: steps.scope.outputs.server_only != 'true'
         uses: actions/setup-go@v5
         with:
           go-version: '1.21.x'
           cache: false
 
       - name: Verify Port Access operation log race (P40C)
+        if: steps.scope.outputs.server_only != 'true'
         run: go test -race -count=1 -run '^TestP40C' ./modules/port-access-manager/runtime
 
 
@@ -750,7 +765,7 @@ jobs:
           test "$(upx --version | head -n 1)" = "upx 5.2.1"
 
       - name: Verify Port Access IPK and watchdog smoke
-        if: steps.scope.outputs.shell == 'true' || steps.scope.outputs.full_release == 'true'
+        if: steps.scope.outputs.server_only != 'true' && (steps.scope.outputs.shell == 'true' || steps.scope.outputs.full_release == 'true')
         run: sh scripts/verify-port-access-watchdog-package.sh
 
       - name: Check formatting
@@ -792,11 +807,11 @@ jobs:
           python3 scripts/verify-server-manager-ipk.py --contract
 
       - name: R7 DNS Router experimental IPK matrix (no publish)
-        if: steps.scope.outputs.go == 'true'
+        if: steps.scope.outputs.server_only != 'true' && (steps.scope.outputs.go == 'true')
         run: sh scripts/verify-dns-router-experimental.sh
 
       - name: R7 DNS Router DEV Preview packaging contract (no publish)
-        if: steps.scope.outputs.go == 'true'
+        if: steps.scope.outputs.server_only != 'true' && (steps.scope.outputs.go == 'true')
         run: |
           set -eu
           ROUTERFORGE_CHANNEL=dev sh scripts/build-dns-router-experimental.sh '1~dev.r1.smoke' 'aarch64-3.10'
@@ -813,7 +828,7 @@ jobs:
           dpkg --compare-versions '1~dev.r101.aaa' lt '1~dev.r102.bbb'
 
       - name: DNS Router Lite independent DNS and profile rollback tests
-        if: steps.scope.outputs.go == 'true'
+        if: steps.scope.outputs.server_only != 'true' && (steps.scope.outputs.go == 'true')
         working-directory: modules/dns-router-lite
         run: |
           go build -tags dns_router_lite -o "$RUNNER_TEMP/rf-dns-lite-test" ./cmd/routerforge-dns-router
@@ -822,7 +837,7 @@ jobs:
           go vet -tags dns_router_lite ./...
 
       - name: DNS Router Lite shipped UI behavior
-        if: steps.scope.outputs.go == 'true' || steps.scope.outputs.dns_frontend == 'true' || steps.scope.outputs.layout == 'true' || steps.scope.outputs.dns_lite_frontend == 'true'
+        if: steps.scope.outputs.server_only != 'true' && (steps.scope.outputs.go == 'true' || steps.scope.outputs.dns_frontend == 'true' || steps.scope.outputs.layout == 'true' || steps.scope.outputs.dns_lite_frontend == 'true')
         run: |
           set -euo pipefail
           # This gate also runs for layout-only changes. P0.1's DNS Lite build
@@ -835,6 +850,7 @@ jobs:
           npm ci --prefix modules/dns-router-lite/frontend-tests --ignore-scripts --no-audit --no-fund
           npm test --prefix modules/dns-router-lite/frontend-tests
       - name: P19.5 DNS UI and upgrade contracts
+        if: steps.scope.outputs.server_only != 'true'
         run: |
           python3 scripts/verify-p195-dns-ui.py
           go test ./components/core -run 'TestP195DNSRouter|TestP195CatalogDNSRouter' -count=1
@@ -853,7 +869,7 @@ jobs:
           test -s /tmp/routerforge-embed-check
 
       - name: Verify monitoring provider cross-build
-        if: steps.scope.outputs.cross == 'true'
+        if: steps.scope.outputs.server_only != 'true' && (steps.scope.outputs.cross == 'true')
         run: |
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build \
             -ldflags="-X main.version=0.0.0-ci" \
@@ -910,7 +926,7 @@ jobs:
         run: sh scripts/verify-mips-qemu.sh
 
       - name: Smoke test monitoring runtime
-        if: steps.scope.outputs.go == 'true'
+        if: steps.scope.outputs.server_only != 'true' && (steps.scope.outputs.go == 'true')
         run: |
           go build -ldflags="-X main.version=0.0.0-ci" -o /tmp/routerforge-module ./modules/monitoring-runtime
 
@@ -1611,7 +1627,7 @@ jobs:
 
   execution_acceptance:
     name: Execution acceptance (isolated Entware OPKG)
-    if: github.event_name == 'push' && github.ref == 'refs/heads/dev' && contains(github.event.head_commit.message, '[rf-ci-only]')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev' && (contains(github.event.head_commit.message, '[rf-ci-only]') || !startsWith(github.event.head_commit.message, 'docs:'))
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -1632,8 +1648,8 @@ jobs:
 
   publish_dev:
     name: Publish rolling ARM64 Dev channel
-    needs: [test, changes]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.test.result == 'success' && !startsWith(github.event.head_commit.message, 'docs:') && !contains(github.event.head_commit.message, '[rf-ci-only]')
+    needs: [test, changes, execution_acceptance]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.test.result == 'success' && needs.execution_acceptance.result == 'success' && !startsWith(github.event.head_commit.message, 'docs:') && !contains(github.event.head_commit.message, '[rf-ci-only]')
     runs-on: ubuntu-latest
 
     concurrency:

@@ -49,6 +49,8 @@ def browser_test(build, chrome, work):
             if path.endswith('/preview'):model['preview']=body;v={'candidate':{'etag':'fixture-preview'}}
             else:
                 assert h['x-rf-confirm']=='SAVE_DRAFT' and h['x-rf-preview']=='fixture-preview' and model['preview']==body;model['foundation']=body;model['generation']+=1;v={'current':{'etag':'fixture-etag','catalog':body,'generation':model['generation']}}
+        elif method=='POST' and path=='/api/modules/server-manager/ssh-host-trust' and model.get('secure') and model.get('local_http'):
+            request=json.loads(r.request.post_data);assert request['action']=='status' and request['connectionId']==request['confirm']==model['ssh_fixture_id'];v={'state':'trusted','enabled':True,'host':'ssh.example.org','port':2202,'storedFingerprint':'SHA256:'+'A'*43,'storedAlgorithm':'ssh-ed25519'}
         elif method=='POST' and path=='/api/modules/server-manager/ssh-credential' and model.get('secure'):
             request=json.loads(r.request.post_data);assert request['connectionId']==request['confirm']==model['ssh_fixture_id'] and request['etag']=='fixture-etag'
             action=request['action'];model['credential_actions'].append(action);fp='SHA256:'+'A'*43
@@ -64,7 +66,8 @@ def browser_test(build, chrome, work):
                 assert request['profile'] is None and request['revision']==model['profile_revision'] and not request['fingerprint'];model['profile_revision']='';v={'state':'removed','enabled':False}
             else:raise AssertionError('unexpected credential action')
         elif method!='GET':model['mutations'].append(method+' '+path);status=405;v={'error':'fixture read only'}
-        elif path=='/api/auth/status':v={'required':bool(model.get('secure')), 'authenticated':True,'user':'root'}
+        elif path=='/api/modules/server-manager/local-access':v={'local_access':bool(model.get('local_http')) and bool(model.get('secure')), 'local_http':bool(model.get('local_http')) and bool(model.get('secure'))}
+        elif path=='/api/auth/status':v={'required':bool(model.get('secure')) and not bool(model.get('local_http')), 'authenticated':True,'user':'' if model.get('local_http') else 'root'}
         elif path=='/api/catalog':v=catalogue()
         elif model.get('home') and path=='/api/platform':v={'model':'Fixture router','uptime_seconds':model.get('home_uptime',3600)}
         elif model.get('home') and path=='/api/modules/system/cpu':v={'cpus':[{'usage_pct':41}]}
@@ -209,7 +212,7 @@ def browser_test(build, chrome, work):
                         expect(row.get_by_text('/opt/bin/routerforge-server-manager --ssh-host-trust '+sshc['id']+' --ssh-host-action probe',exact=True)).to_be_visible()
                         assert '/api/modules/server-manager/ssh-host-trust' not in model['calls'][start_calls:],model['calls'][start_calls:]
                         row.get_by_role('button',name='Учётные данные SSH' if locale=='ru' else 'SSH credentials',exact=True).click()
-                        expect(row.get_by_text('Ввод учётных данных SSH доступен только через HTTPS с авторизацией root.' if locale=='ru' else 'SSH credential entry requires HTTPS and root authentication.',exact=True)).to_be_visible()
+                        expect(row.get_by_text('Ввод учётных данных SSH доступен по внутреннему IP или через HTTPS с авторизацией root.' if locale=='ru' else 'SSH credential entry is available on the private IP or over HTTPS with root authentication.',exact=True)).to_be_visible()
                         expect(row.locator('.ssh-credential input,.ssh-credential textarea')).to_have_count(0)
                         assert '/api/modules/server-manager/ssh-credential' not in model['calls'][start_calls:],model['calls'][start_calls:]
                         print('W45C_SSH_CREDENTIAL_HTTP_GUARD: PASS / '+locale,flush=True)
@@ -245,38 +248,66 @@ def browser_test(build, chrome, work):
                             print('W4H_HOME_RELOAD: PASS / '+locale,flush=True)
                         finally:
                             model['home']=False
-                        # W4.5C: intercepted HTTPS origin with a synthetic root session; no real secrets or network.
-                        origin=BASE_URL.replace('http://','https://',1)
-                        model.update(secure=True,mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7,credential_actions=[],profile_revision='',ssh_fixture_id=sshc['id'])
+                        for transport in ('https','lan'):
+                            # W4.5C: intercepted HTTPS origin with a synthetic root session; no real secrets or network.
+                            origin=BASE_URL.replace('http://','https://',1) if transport=='https' else 'http://192.168.10.1:2233'
+                            model.update(secure=True,local_http=(transport=='lan'),mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7,credential_actions=[],profile_revision='',ssh_fixture_id=sshc['id'])
+                            model['foundation']['connections'].append(copy.deepcopy(sshc))
+                            if transport=='lan':model['foundation']['connections'][0]['adapterId']='rfs-api'
+                            try:
+                                page.goto(origin+'/server-hub',wait_until='domcontentloaded');pane=page.locator('.rf-server-hub-page');expect(pane.get_by_role('heading',name='Fixture NAS')).to_be_visible(timeout=15000)
+                                nas=pane.locator('.rf-device').filter(has=page.get_by_role('heading',name='Fixture NAS',exact=True));nas.get_by_role('button',name='Подробнее' if locale=='ru' else 'Details',exact=True).click();click('Подключения','Connections')
+                                row=nas.locator('.rf-connection').filter(has=page.get_by_text('SSH',exact=True));expect(row).to_have_count(1)
+                                row.get_by_role('button',name='Учётные данные SSH' if locale=='ru' else 'SSH credentials',exact=True).click()
+                                profile=row.locator('.ssh-credential');user=profile.get_by_label('Имя пользователя' if locale=='ru' else 'Username',exact=True);expect(user).to_be_visible(timeout=15000)
+                                if transport=='lan':
+                                    assert page.evaluate("async()=>{const r=await fetch('/api/auth/status');const a=await r.json();return a.required===false && a.user==='';}")
+                                user.fill('fixture-user');profile.get_by_label('Пароль SSH' if locale=='ru' else 'SSH password',exact=True).fill('fixture-password')
+                                profile.get_by_role('button',name='Сохранить профиль' if locale=='ru' else 'Save profile',exact=True).click()
+                                expect(profile.get_by_text('Профиль сохранён (вход не проверен)' if locale=='ru' else 'Profile stored (login not tested)',exact=True)).to_be_visible(timeout=15000)
+                                expect(user).to_have_value('');expect(profile.get_by_label('Пароль SSH' if locale=='ru' else 'SSH password',exact=True)).to_have_value('')
+                                user.fill('fixture-user')
+                                method=profile.get_by_role('combobox',name='Метод входа' if locale=='ru' else 'Authentication method',exact=True)
+                                expect(method).to_have_count(1)
+                                expect(method).to_be_visible()
+                                method.select_option('private-key')
+                                expect(method).to_have_value('private-key')
+                                profile.get_by_label('Приватный ключ SSH (PEM / OpenSSH)' if locale=='ru' else 'SSH private key (PEM / OpenSSH)',exact=True).fill('-----BEGIN OPENSSH PRIVATE KEY-----\nZml4dHVyZQ==\n-----END OPENSSH PRIVATE KEY-----')
+                                profile.get_by_label('Passphrase (необязательно)' if locale=='ru' else 'Passphrase (optional)',exact=True).fill('fixture-passphrase')
+                                profile.get_by_role('button',name='Сохранить профиль' if locale=='ru' else 'Save profile',exact=True).click()
+                                expect(user).to_have_value('');expect(profile.locator('small').filter(has_text=re.compile('^'+('Приватный ключ' if locale=='ru' else 'Private key')+'$'))).to_be_visible(timeout=15000)
+                                profile.get_by_role('button',name='Удалить профиль' if locale=='ru' else 'Remove profile',exact=True).click()
+                                expect(profile.get_by_text('Профиль удалён' if locale=='ru' else 'Profile removed',exact=True)).to_be_visible(timeout=15000)
+                                assert model['credential_actions']==['status','save','save','remove'],model['credential_actions']
+                                assert not page.evaluate("() => ['fixture-password','fixture-passphrase','fixture-user'].some(s=>JSON.stringify(localStorage).includes(s)||JSON.stringify(sessionStorage).includes(s))")
+                                assert not errors,errors;assert not transport_errors,transport_errors
+                                if transport=='lan':
+                                    expect(profile.get_by_text('Локальный HTTP: данные передаются без транспортного шифрования.' if locale=='ru' else 'Local HTTP: data is transmitted without transport encryption.',exact=True)).to_be_visible()
+                                    row.get_by_role('button',name='Доверие SSH' if locale=='ru' else 'SSH host trust',exact=True).click()
+                                    expect(row.locator('.ssh-trust').get_by_text('SHA256:'+'A'*43,exact=True)).to_be_visible(timeout=15000)
+                                    rfs=nas.locator('.rf-connection').filter(has=page.get_by_text('RFS API',exact=True));rfs.get_by_role('button',name='Настроить токен' if locale=='ru' else 'Configure token',exact=True).click()
+                                    expect(pane.get_by_label('Новый токен' if locale=='ru' else 'New token',exact=True)).to_be_visible(timeout=15000)
+                                    expect(pane.locator('.rf-editor').get_by_text('Локальный HTTP: данные передаются без транспортного шифрования.' if locale=='ru' else 'Local HTTP: data is transmitted without transport encryption.',exact=True)).to_be_visible()
+                                    click('Закрыть','Close')
+                                    print('W45C_LOCAL_IP_HTTP_FIXTURE: PASS / '+locale,flush=True)
+                                else:
+                                    print('W45C_SSH_CREDENTIAL_HTTPS_FIXTURE: PASS / '+locale,flush=True)
+                            finally:
+                                page.goto('about:blank');origin=BASE_URL;model['secure']=False;model['local_http']=False
+                        model.update(secure=True,local_http=False,mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7,credential_actions=[],profile_revision='',ssh_fixture_id=sshc['id'])
                         model['foundation']['connections'].append(copy.deepcopy(sshc))
+                        origin='http://routerforge-denied.example'
+                        denied_start=len(model['calls'])
                         try:
                             page.goto(origin+'/server-hub',wait_until='domcontentloaded');pane=page.locator('.rf-server-hub-page');expect(pane.get_by_role('heading',name='Fixture NAS')).to_be_visible(timeout=15000)
                             nas=pane.locator('.rf-device').filter(has=page.get_by_role('heading',name='Fixture NAS',exact=True));nas.get_by_role('button',name='Подробнее' if locale=='ru' else 'Details',exact=True).click();click('Подключения','Connections')
-                            row=nas.locator('.rf-connection').filter(has=page.get_by_text('SSH',exact=True));expect(row).to_have_count(1)
-                            row.get_by_role('button',name='Учётные данные SSH' if locale=='ru' else 'SSH credentials',exact=True).click()
-                            profile=row.locator('.ssh-credential');user=profile.get_by_label('Имя пользователя' if locale=='ru' else 'Username',exact=True);expect(user).to_be_visible(timeout=15000)
-                            user.fill('fixture-user');profile.get_by_label('Пароль SSH' if locale=='ru' else 'SSH password',exact=True).fill('fixture-password')
-                            profile.get_by_role('button',name='Сохранить профиль' if locale=='ru' else 'Save profile',exact=True).click()
-                            expect(profile.get_by_text('Профиль сохранён (вход не проверен)' if locale=='ru' else 'Profile stored (login not tested)',exact=True)).to_be_visible(timeout=15000)
-                            expect(user).to_have_value('');expect(profile.get_by_label('Пароль SSH' if locale=='ru' else 'SSH password',exact=True)).to_have_value('')
-                            user.fill('fixture-user')
-                            method=profile.get_by_role('combobox',name='Метод входа' if locale=='ru' else 'Authentication method',exact=True)
-                            expect(method).to_have_count(1)
-                            expect(method).to_be_visible()
-                            method.select_option('private-key')
-                            expect(method).to_have_value('private-key')
-                            profile.get_by_label('Приватный ключ SSH (PEM / OpenSSH)' if locale=='ru' else 'SSH private key (PEM / OpenSSH)',exact=True).fill('-----BEGIN OPENSSH PRIVATE KEY-----\nZml4dHVyZQ==\n-----END OPENSSH PRIVATE KEY-----')
-                            profile.get_by_label('Passphrase (необязательно)' if locale=='ru' else 'Passphrase (optional)',exact=True).fill('fixture-passphrase')
-                            profile.get_by_role('button',name='Сохранить профиль' if locale=='ru' else 'Save profile',exact=True).click()
-                            expect(user).to_have_value('');expect(profile.locator('small').filter(has_text=re.compile('^'+('Приватный ключ' if locale=='ru' else 'Private key')+'$'))).to_be_visible(timeout=15000)
-                            profile.get_by_role('button',name='Удалить профиль' if locale=='ru' else 'Remove profile',exact=True).click()
-                            expect(profile.get_by_text('Профиль удалён' if locale=='ru' else 'Profile removed',exact=True)).to_be_visible(timeout=15000)
-                            assert model['credential_actions']==['status','save','save','remove'],model['credential_actions']
-                            assert not page.evaluate("() => ['fixture-password','fixture-passphrase','fixture-user'].some(s=>JSON.stringify(localStorage).includes(s)||JSON.stringify(sessionStorage).includes(s))")
-                            assert not errors,errors;assert not transport_errors,transport_errors
-                            print('W45C_SSH_CREDENTIAL_HTTPS_FIXTURE: PASS / '+locale,flush=True)
+                            row=nas.locator('.rf-connection').filter(has=page.get_by_text('SSH',exact=True));row.get_by_role('button',name='Учётные данные SSH' if locale=='ru' else 'SSH credentials',exact=True).click()
+                            expect(row.get_by_text('Ввод учётных данных SSH доступен по внутреннему IP или через HTTPS с авторизацией root.' if locale=='ru' else 'SSH credential entry is available on the private IP or over HTTPS with root authentication.',exact=True)).to_be_visible()
+                            expect(row.locator('.ssh-credential input,.ssh-credential textarea')).to_have_count(0)
+                            assert '/api/modules/server-manager/ssh-credential' not in model['calls'][denied_start:]
+                            print('W45C_DOMAIN_HTTP_ROOT_GUARD: PASS / '+locale,flush=True)
                         finally:
-                            origin=BASE_URL;model['secure']=False
+                            page.goto('about:blank');origin=BASE_URL;model['secure']=False;model['local_http']=False
                         print('BROWSER_FIXTURE: PASS / '+locale+' / catalogue search empty error schema absent recovery responsive App Center',flush=True)
                     except Exception:
                         print("BROWSER ERRORS:",errors,"TRANSPORT:",transport_errors,"CALLS:",model["calls"],flush=True)

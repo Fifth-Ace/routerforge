@@ -266,7 +266,7 @@ func startWeb(listen string, version string) error {
 	registerDNSCertificatePreview(mux, auth)
 	registerEventEngineHandlers(mux, version)
 	registerFoundationHandlers(mux, func(r *http.Request) bool {
-		if !auth.authRequired() {
+		if !auth.requiredFor(r) {
 			return true
 		}
 		user, ok := auth.sessionUser(r)
@@ -332,7 +332,7 @@ func startWeb(listen string, version string) error {
 		send := func() bool {
 			// Preserve the 0.3.x security guarantee: enabling auth closes anonymous
 			// SSE streams even though DNS state now lives in another process.
-			if auth.authRequired() {
+			if auth.requiredFor(r) {
 				if _, authenticated := auth.sessionUser(r); !authenticated {
 					return false
 				}

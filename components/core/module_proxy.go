@@ -257,19 +257,17 @@ func adminMutationAuthorized(r *http.Request) bool {
 
 func securedModuleProxy(auth *authManager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if serverManagerAccessRead(r) {
+			writeModuleJSON(w, http.StatusOK, map[string]any{"local_access": routerForgeTrustedLAN(r) && serverManagerAccessAllowed(auth, r), "local_http": serverManagerLocalHTTP(r) && serverManagerAccessAllowed(auth, r)})
+			return
+		}
 		if serverManagerProtectedWrite(r) {
-			origin, err := url.Parse(r.Header.Get("Origin"))
-			user, ok := auth.sessionUser(r)
-			if err != nil || origin.Scheme != "https" || !strings.EqualFold(origin.Host, r.Host) || !auth.authRequired() || !ok || user != "root" {
+			if !serverManagerAccessAllowed(auth, r) || !serverManagerProtectedOrigin(r, serverManagerLocalHTTP) {
 				message := "RFS_HTTPS_ROOT_SESSION_REQUIRED"
 				if sshHostTrustWrite(r) || sshCredentialWrite(r) {
 					message = "SSH_HTTPS_ROOT_SESSION_REQUIRED"
 				}
 				writeModuleJSON(w, http.StatusForbidden, map[string]any{"error": message})
-				return
-			}
-			if (sshHostTrustWrite(r) || sshCredentialWrite(r)) && (origin.User != nil || origin.Path != "" || origin.RawQuery != "" || origin.ForceQuery || origin.Fragment != "") {
-				writeModuleJSON(w, http.StatusForbidden, map[string]any{"error": "SSH_HTTPS_ROOT_SESSION_REQUIRED"})
 				return
 			}
 			r = markAdminMutationAuthorized(r)
@@ -305,7 +303,7 @@ func securedModuleProxy(auth *authManager) http.HandlerFunc {
 			// boundary and the Admin module's own exact-target/confirm/path guards
 			// remain authoritative. If RouterForge authentication is enabled,
 			// every guarded Admin action still requires an authenticated root user.
-			requireRootSession := auth.authRequired()
+			requireRootSession := auth.requiredFor(r)
 			if requireRootSession {
 				user, authenticated := auth.sessionUser(r)
 				if !authenticated || user != "root" {
@@ -689,7 +687,7 @@ func writeModuleJSON(w http.ResponseWriter, status int, value any) {
 
 // Only exact protected routes gain a mutation method. Other Server Module APIs remain read-only.
 func rfsCredentialWrite(r *http.Request) bool {
-	return r.Method == http.MethodPost && r.URL.Path == "/api/modules/server-manager/rfs-credential" && r.URL.RawQuery == ""
+	return r.Method == http.MethodPost && r.URL.EscapedPath() == "/api/modules/server-manager/rfs-credential" && r.URL.RawQuery == "" && !r.URL.ForceQuery
 }
 
 func sshHostTrustWrite(r *http.Request) bool {

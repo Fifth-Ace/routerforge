@@ -20,17 +20,13 @@
   import { snapshot } from '$lib/stores/snapshot.js';
   import { settings, themes, settingsPersistence } from '$lib/stores/settings.js';
   import { catalog, refreshCatalog } from '$lib/stores/catalog.js';
-  import { authState, setAuthRequired } from '$lib/stores/auth.js';
+  import { authState } from '$lib/stores/auth.js';
   import { getSystem } from '$lib/api.js';
   import { fmtInt, fmtDuration, fmtAgo } from '$lib/utils.js';
   import { t } from '$lib/i18n/index.js';
-  import AuthEnableModal from '$lib/components/AuthEnableModal.svelte';
   import RfToggle from '$lib/components/RfToggle.svelte';
 
   let system = {};
-  let showEnableAuth = false;
-  let authBusy = false;
-  let authError = '';
   let loggingMode = 'entware';
   let loggingCustomPath = '';
   let loggingActivePath = '';
@@ -173,40 +169,6 @@
     ]);
     return () => { mounted = false; settingsReads.dispose(); };
   });
-
-  function requestAuthToggle() {
-    authError = '';
-    if ($authState.required) disableAuth();
-    else showEnableAuth = true;
-  }
-
-  async function enableAuth(password) {
-    if (authBusy) return;
-    authBusy = true;
-    authError = '';
-    try {
-      await setAuthRequired(true, 'root', password);
-      showEnableAuth = false;
-    } catch (error) {
-      authError = error?.payload?.error || error?.message || t(locale, 'settings.enableAuthError');
-    } finally {
-      authBusy = false;
-    }
-  }
-
-  async function disableAuth() {
-    if (authBusy) return;
-    if (!window.confirm(t(locale, 'settings.disableAuthConfirm'))) return;
-    authBusy = true;
-    authError = '';
-    try {
-      await setAuthRequired(false);
-    } catch (error) {
-      authError = error?.payload?.error || error?.message || t(locale, 'settings.disableAuthError');
-    } finally {
-      authBusy = false;
-    }
-  }
 
   function previewPalette(id) {
     if (id === 'custom') {
@@ -440,20 +402,11 @@
       <div class="rf-p1-pane-intro"><h2>{t(locale, 'settings.l1a.securityIntroTitle')}</h2><p>{t(locale, 'settings.l1a.securityIntroDescription')}</p></div>
 <section class="settings-section panel">
         <div class="settings-title">{t(locale, 'settings.security')}</div>
-        <div class="setting-row security-setting-row">
-          <div><strong>{t(locale, 'settings.requireAuth')}</strong><span>{t(locale, 'settings.requireAuthHint')}</span></div>
-          <div class="security-control setting-control-slot">
-            <RfToggle checked={$authState.required} busy={authBusy} ariaLabel={t(locale, 'settings.requireAuth')} onToggle={() => requestAuthToggle()} />
-          </div>
-        </div>
+        <div class="setting-row static"><div><strong>{locale === 'ru' ? 'Внутренний IP' : 'Private IP'}</strong><span>{locale === 'ru' ? 'Прямой доступ из частной сети, включая маршрутизируемые подсети.' : 'Direct access from a private network, including routed subnets.'}</span></div><code>{locale === 'ru' ? 'Без входа' : 'No login'}</code></div>
+        <div class="setting-row static"><div><strong>{locale === 'ru' ? 'Домен или внешний IP' : 'Domain or external IP'}</strong><span>{locale === 'ru' ? 'Вход администратора обязателен.' : 'Administrator login is required.'}</span></div><code>root</code></div>
         <div class="setting-row static"><div><strong>{t(locale, 'settings.session')}</strong><span>{t(locale, 'settings.sessionHint')}</span></div><code>{t(locale, 'common.hours', { count: $authState.session_hours || 12 })}</code></div>
         <div class="setting-row static"><div><strong>{t(locale, 'settings.backend')}</strong><span>{t(locale, 'settings.backendHint')}</span></div><code>entware-root</code></div>
-        {#if authError}<div class="settings-security-error">{authError}</div>{/if}
       </section>
     </section>
   </div>
 </div>
-
-{#if showEnableAuth}
-  <AuthEnableModal busy={authBusy} error={authError} oncancel={() => { if (!authBusy) { showEnableAuth = false; authError = ''; } }} onconfirm={enableAuth}/>
-{/if}

@@ -101,6 +101,7 @@ func TestSecuredModuleProxyInjectsCanonicalMarkerForRootFileAccess(t *testing.T)
 	auth, _ := testAdminAuthManager()
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/api/modules/admin/files/list?path=%2Fopt", nil)
+	req = withRouterForgeLAN(req, true)
 	req.Host = "router.local"
 	req.Header.Set("Origin", "http://router.local")
 	req.Header.Set(adminMutationAuthorizationHeader, "spoofed")

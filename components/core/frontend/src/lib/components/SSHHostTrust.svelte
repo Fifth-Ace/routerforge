@@ -3,6 +3,7 @@
   export let connectionId;
   export let locale = 'ru';
   export let secure = false;
+  export let localHTTP = false;
   export let disabled = false;
   export let req;
 
@@ -48,9 +49,10 @@
   <button type="button" class="button" aria-expanded={opened} disabled={disabled||busy} onclick={toggle}>{tr('Доверие SSH','SSH host trust')}</button>
   {#if opened}
     <div class="ssh-body">
+      {#if secure && localHTTP}<small>{tr('Локальный HTTP: данные передаются без транспортного шифрования.','Local HTTP: data is transmitted without transport encryption.')}</small>{/if}
       <small>{tr('Ключ сервера проверяется до аутентификации. Сверяйте fingerprint через независимый доверенный канал.','The host key is checked before authentication. Verify its fingerprint through an independent trusted channel.')}</small>
       {#if !secure}
-        <p>{tr('Для управления доверием в браузере необходим HTTPS и авторизация root. При HTTP используйте локальную команду на роутере.','Browser trust management requires HTTPS and root authentication. On HTTP use the local router command.')}</p>
+        <p>{tr('Управление доверием доступно по внутреннему IP или через HTTPS с авторизацией root. Иначе используйте локальную команду на роутере.','Trust management is available on the private IP or over HTTPS with root authentication. Otherwise use the local router command.')}</p>
         <code>{cli+'probe'}</code>
         <small>{tr('После независимой сверки используйте trust с точным fingerprint; status показывает сохранённый ключ, forget отзывает доверие.','After independent verification use trust with the exact fingerprint; status shows the stored key, forget revokes trust.')}</small>
         <code>{cli+"trust --ssh-host-fingerprint 'SHA256:...'"}</code>

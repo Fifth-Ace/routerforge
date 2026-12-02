@@ -3,6 +3,7 @@
   export let connectionId;
   export let locale = 'ru';
   export let secure = false;
+  export let localHTTP = false;
   export let disabled = false;
   export let req;
   let opened = false, busy = false, result = null, issue = '', etag = '', controller;
@@ -39,8 +40,9 @@
   <button type="button" class="button" aria-expanded={opened} disabled={disabled||busy} onclick={toggle}>{tr('Учётные данные SSH','SSH credentials')}</button>
   {#if opened}
     <div class="ssh-credential-body">
+      {#if secure && localHTTP}<small>{tr('Локальный HTTP: данные передаются без транспортного шифрования.','Local HTTP: data is transmitted without transport encryption.')}</small>{/if}
       {#if !secure}
-        <p>{tr('Ввод учётных данных SSH доступен только через HTTPS с авторизацией root.','SSH credential entry requires HTTPS and root authentication.')}</p>
+        <p>{tr('Ввод учётных данных SSH доступен по внутреннему IP или через HTTPS с авторизацией root.','SSH credential entry is available on the private IP or over HTTPS with root authentication.')}</p>
       {:else}
         <small>{tr('Секреты сохраняются в локальном зашифрованном хранилище. Вход на сервер пока не выполняется.','Secrets are stored in the local encrypted vault. Server login is not performed yet.')}</small>
         {#if issue}<p role="alert">{issue}</p>{/if}

@@ -53,3 +53,39 @@ func TestW45CSSHCredentialProxyGuard(t *testing.T) {
 		t.Fatal("broad module mutation enabled")
 	}
 }
+
+func TestW45ERemoteTerminalProxyGuard(t *testing.T) {
+	const route = "/api/modules/server-manager/terminal/ws"
+	auth := &authManager{config: securityConfig{AuthRequired: true}, sessions: map[string]authSession{"root-fixture": {User: "root", ExpiresAt: time.Now().Add(time.Hour)}}}
+	for _, tc := range []struct {
+		origin string
+		cookie bool
+	}{{"", true}, {"http://router", true}, {"https://elsewhere", true}, {"https://router", false}} {
+		r := httptest.NewRequest(http.MethodGet, "http://router"+route+"?connectionId=fixture", nil)
+		r.Header.Set("Origin", tc.origin)
+		r.Header.Set(moduleMutationAuthorizationHeader, moduleMutationAuthorizationValue)
+		if tc.cookie {
+			r.AddCookie(&http.Cookie{Name: authCookieName, Value: "root-fixture"})
+		}
+		w := httptest.NewRecorder()
+		securedModuleProxy(auth).ServeHTTP(w, r)
+		if w.Code != 403 {
+			t.Fatal(tc, w.Code)
+		}
+	}
+	r := httptest.NewRequest(http.MethodGet, "http://router"+route, nil)
+	r.Header.Set(moduleMutationAuthorizationHeader, moduleMutationAuthorizationValue)
+	w := httptest.NewRecorder()
+	proxyModuleAPI(w, r)
+	if w.Code != 403 {
+		t.Fatal("direct spoof", w.Code)
+	}
+	for _, p := range []string{route + "/", route + "/other", "/api/modules/server-manager/%74erminal/ws"} {
+		if serverManagerTerminalRequest(httptest.NewRequest(http.MethodGet, p, nil)) {
+			t.Fatal("unexpected terminal route", p)
+		}
+	}
+	if serverManagerTerminalRequest(httptest.NewRequest(http.MethodPost, route, nil)) || moduleMutationAPI("server-manager") {
+		t.Fatal("broad module mutation enabled")
+	}
+}

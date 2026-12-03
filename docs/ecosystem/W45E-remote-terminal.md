@@ -1,0 +1,13 @@
+# W4.5E — Remote SSH terminal
+
+The existing Server Manager catalogue, SSH host trust, encrypted credential vault and manual connection checks remain authoritative. The terminal is opened only by an explicit action on a configured SSH connection. No remote command runs automatically, no local Entware shell is used, and SFTP is not included in this stage.
+
+## Transport and lifecycle
+
+- Exact Core GET `/api/modules/server-manager/terminal/ws`, protected by existing direct-private-LAN or authenticated same-origin HTTPS root policy. No credentials in the URL; only connection ID, catalogue ETag and terminal geometry. Core strips/replaces the internal authorization marker. External root session is rechecked every five seconds.
+- Server Manager selects a validated, enabled, direct SSH connection, verifies the pinned Ed25519 host key and the bound vault profile. Secret input is passed to the existing executable's isolated helper through private stdin only. A 16-second initial worker deadline covers key parsing, resolution, SSH login and PTY/shell establishment. Host mismatch prevents authentication.
+- Binary terminal frames, JSON resize frames and a fixed JSON status message. `connected` is emitted only after the actual remote PTY and shell are accepted. Bounded masked frames; extensions and fragmented messages are not supported. The xterm versions match Admin, and terminal JavaScript is lazy loaded. OSC 52 clipboard writes are blocked.
+- Two concurrent sessions per router, at most one per catalogue connection; 30-minute hard lifetime; ping/timeout, cancellation on navigation, browser closure and external login revocation. Every five seconds, catalogue ETag and local trust/profile/vault-key file digests are revalidated. Any change closes the session; no automatic reconnect. Input/output and credentials are not persisted by the terminal.
+- Session status refers to the current browser terminal, distinct from the last manual network/authentication check. Private routed LAN HTTP remains permitted by the agreed policy and therefore has no browser-to-router transport encryption; external access requires HTTPS/root. Reverse proxies must support WebSocket upgrades and preserve the existing origin/host contract.
+
+Existing CI, package topology and Go module versions remain unchanged. The existing Go test suite now exercises actual loopback SSH PTY, input, window change, host-key refusal and WebSocket boundaries; the existing RU/EN browser fixture exercises mocked transport in HTTPS and LAN. No new workflow or full release dispatch. Hardware acceptance must verify actual DS terminal, interactive input, Ctrl+C, resize, disconnect and reconnect.

@@ -21,6 +21,18 @@ def browser_test(build, chrome, work):
         if model.get('home'):
             rows.append(dict(item,id='monitoring',name='RouterForge Monitoring',installed=True,enabled=True,service_running=True,autostart=True))
         return {'modules':rows,'integrations':[],'read_only':True,'package_management_enabled':False,'phase':'fixture','release':{'channel':'dev','target':'aarch64-3.10'}}
+    def terminal_route(ws):
+        parsed=urllib.parse.urlsplit(ws.url);query=urllib.parse.parse_qs(parsed.query)
+        assert model.get('secure') and query['connectionId']==[model['ssh_fixture_id']] and query['etag']==['fixture-etag'],query
+        assert set(query)=={'connectionId','etag','cols','rows'} and 2<=int(query['cols'][0])<=300 and 2<=int(query['rows'][0])<=150,query
+        assert model.get('profile_revision'), 'terminal requires stored profile'
+        model.setdefault('terminal_calls',[]).append(query)
+        def message(value):
+            if isinstance(value,bytes):model['terminal_input'].extend(value)
+            else:
+                resize=json.loads(value);assert resize['type']=='resize' and 2<=resize['cols']<=300 and 2<=resize['rows']<=150,resize
+        ws.on_message(message)
+        ws.send(json.dumps({'state':'connected','error':''}));ws.send(b'fixture-shell$ ')
     def route(r):
         url=r.request.url;path=urllib.parse.urlsplit(url).path;method=r.request.method
         if not url.startswith(origin+'/'):
@@ -89,7 +101,7 @@ def browser_test(build, chrome, work):
         elif model.get('home') and path=='/api/modules/thermal/sensors':v={'sensors':[{'role':'soc','name':'SoC','temp_c':59}]}
         elif path=='/api/platform/foundation/catalog':v={'current':{'etag':'fixture-etag','catalog':model['foundation'],'generation':model['generation']}}
         elif path=='/api/modules/server-manager/health':
-            v={'id':'server-manager','api_version':1,'mode':'catalog-read-only','version':'0.0.0~w4.2.local','monitoring':True,'rfs_api':True,'ssh_host_trust':True,'ssh_credentials':True,'manual_checks':bool(model.get('secure')),'polling_enabled':model['polling']}
+            v={'id':'server-manager','api_version':1,'mode':'catalog-read-only','version':'0.0.0~w4.2.local','monitoring':True,'rfs_api':True,'ssh_host_trust':True,'ssh_credentials':True,'ssh_terminal':bool(model.get('secure')),'manual_checks':bool(model.get('secure')),'polling_enabled':model['polling']}
             if model['mode']=='unavailable' or not model['running']:status=503;v={'installed':model['installed'],'running':False}
         elif path=='/api/modules/server-manager/devices':
             if model['mode']=='error':status=503;v={'error':'CATALOG_UNAVAILABLE'}
@@ -113,7 +125,7 @@ def browser_test(build, chrome, work):
             try:
                 for locale in ('ru','en'):
                     model.update(mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7);start_mutations=len(model['mutations']);start_calls=len(model['calls']);ctx=b.new_context(viewport={'width':1280,'height':900},service_workers='block');ctx.route('**/*',route);ctx.add_init_script("if (window.top === window && ['http:', 'https:'].includes(window.location.protocol) && " + json.dumps([BASE_URL, 'http://192.168.10.1:2233', 'http://routerforge-denied.example']) + ".includes(window.location.origin)) { localStorage.setItem('routerforge.settings', JSON.stringify({locale:"+json.dumps(locale)+"})); localStorage.setItem('routerforge:announcement:server-intro:v1','dismissed'); }")
-                    page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept())
+                    page=ctx.new_page();page.route_web_socket(re.compile(r'/api/modules/server-manager/terminal/ws\?'),terminal_route);errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept())
                     try:
                         page.goto(origin+'/integrations',wait_until='domcontentloaded');server_card=page.locator('.integration-card').filter(has=page.get_by_role('heading',name='Серверы' if locale=='ru' else 'Servers',exact=True));expect(server_card).to_be_visible(timeout=15000);server_card.locator('a[href="/server-hub"]').click();pane=page.locator('.rf-server-hub-page');expect(pane.get_by_role('heading',name='Fixture NAS')).to_be_visible(timeout=15000)
                         expect(pane.get_by_text('Доступность не проверялась' if locale=='ru' else 'Availability not checked',exact=True)).to_be_visible();expect(page.locator('nav.main-nav a[href="/integrations"].active')).to_be_visible();expect(page.locator('.global-tree-row a[href="/server-hub"]')).to_be_visible()
@@ -285,6 +297,20 @@ def browser_test(build, chrome, work):
                                 row.get_by_role('button',name='Проверить подключение' if locale=='ru' else 'Check connection',exact=True).click()
                                 expect(row.locator('.rf-check-summary').get_by_text('● Авторизация: Вход успешен' if locale=='ru' else '● Authentication: Login successful',exact=True)).to_be_visible(timeout=15000)
                                 all_button=pane.get_by_role('button',name='Проверить все подключения' if locale=='ru' else 'Check all connections',exact=True);before_checks=model['calls'].count('/api/modules/server-manager/manual-check');all_button.click();expect(nas.locator('.rf-check-summary').filter(has_text='Вручную' if locale=='ru' else 'Manual')).to_have_count(2,timeout=20000);expect(all_button).to_be_enabled(timeout=20000);assert model['calls'].count('/api/modules/server-manager/manual-check')==before_checks+2
+                                model['terminal_calls']=[];model['terminal_input']=bytearray()
+                                row.get_by_role('button',name='Открыть терминал' if locale=='ru' else 'Open terminal',exact=True).click()
+                                panel=row.locator('.rf-remote-terminal');expect(panel.locator('.terminal-head [role=status]')).to_have_text('● Подключено' if locale=='ru' else '● Connected',timeout=20000)
+                                expect(row.locator('.rf-check-summary').get_by_text('● Сессия: подключено' if locale=='ru' else '● Session: connected',exact=True)).to_be_visible()
+                                panel.locator('.xterm-helper-textarea').focus();page.keyboard.type('pwd');page.keyboard.press('Enter')
+                                for _ in range(20):
+                                    if b'pwd\r' in model['terminal_input']:break
+                                    page.wait_for_timeout(50)
+                                panel.get_by_role('button',name='Отключиться' if locale=='ru' else 'Disconnect',exact=True).click()
+                                expect(panel.locator('.terminal-head [role=status]')).to_have_text('● Не подключено' if locale=='ru' else '● Disconnected')
+                                assert len(model['terminal_calls'])==1 and b'pwd\r' in model['terminal_input'],model['terminal_calls']
+                                panel.get_by_role('button',name='Закрыть терминал' if locale=='ru' else 'Close terminal',exact=True).click();expect(panel).to_have_count(0)
+                                expect(row.locator('.rf-check-summary').get_by_text('● Сессия: не подключено' if locale=='ru' else '● Session: not connected',exact=True)).to_be_visible()
+                                print('W45E_REMOTE_TERMINAL_FIXTURE: PASS / '+locale+' / '+transport,flush=True)
                                 profile.get_by_role('button',name='Изменить профиль' if locale=='ru' else 'Edit profile',exact=True).click()
                                 expect(user).to_have_value('');expect(profile.get_by_label('Пароль SSH' if locale=='ru' else 'SSH password',exact=True)).to_have_value('')
                                 user.fill('fixture-user')

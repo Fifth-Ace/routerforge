@@ -261,10 +261,39 @@ func securedModuleProxy(auth *authManager) http.HandlerFunc {
 			writeModuleJSON(w, http.StatusOK, map[string]any{"local_access": routerForgeTrustedLAN(r) && serverManagerAccessAllowed(auth, r), "local_http": serverManagerLocalHTTP(r) && serverManagerAccessAllowed(auth, r)})
 			return
 		}
+		if serverManagerTerminalRequest(r) {
+			if !serverManagerAccessAllowed(auth, r) || !serverManagerProtectedOrigin(r, serverManagerLocalHTTP) {
+				writeModuleJSON(w, http.StatusForbidden, map[string]any{"error": "SSH_HTTPS_ROOT_SESSION_REQUIRED"})
+				return
+			}
+			// An upgraded connection must not outlive an external login. The
+			// reverse proxy closes its upstream on context cancellation.
+			ctx, cancel := context.WithTimeout(r.Context(), 30*time.Minute)
+			defer cancel()
+			if auth.requiredFor(r) {
+				go func() {
+					ticker := time.NewTicker(5 * time.Second)
+					defer ticker.Stop()
+					for {
+						select {
+						case <-ctx.Done():
+							return
+						case <-ticker.C:
+							if !serverManagerRootSession(auth, r) {
+								cancel()
+								return
+							}
+						}
+					}
+				}()
+			}
+			proxyModuleAPI(w, markAdminMutationAuthorized(r.WithContext(ctx)))
+			return
+		}
 		if serverManagerProtectedWrite(r) {
 			if !serverManagerAccessAllowed(auth, r) || !serverManagerProtectedOrigin(r, serverManagerLocalHTTP) {
 				message := "RFS_HTTPS_ROOT_SESSION_REQUIRED"
-				if sshHostTrustWrite(r) || sshCredentialWrite(r) || serverManagerManualCheck(r) {
+				if sshHostTrustWrite(r) || sshCredentialWrite(r) || serverManagerManualCheck(r) || serverManagerTerminalRequest(r) {
 					message = "SSH_HTTPS_ROOT_SESSION_REQUIRED"
 				}
 				writeModuleJSON(w, http.StatusForbidden, map[string]any{"error": message})
@@ -522,9 +551,9 @@ func proxyModuleAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if serverManagerProtectedWrite(r) && !adminMutationAuthorized(r) {
+	if (serverManagerProtectedWrite(r) || serverManagerTerminalRequest(r)) && !adminMutationAuthorized(r) {
 		message := "RFS_ROOT_SESSION_REQUIRED"
-		if sshHostTrustWrite(r) || sshCredentialWrite(r) || serverManagerManualCheck(r) {
+		if sshHostTrustWrite(r) || sshCredentialWrite(r) || serverManagerManualCheck(r) || serverManagerTerminalRequest(r) {
 			message = "SSH_ROOT_SESSION_REQUIRED"
 		}
 		writeModuleJSON(w, http.StatusForbidden, map[string]any{"error": message})
@@ -700,6 +729,11 @@ func sshCredentialWrite(r *http.Request) bool {
 
 func serverManagerManualCheck(r *http.Request) bool {
 	return r.Method == http.MethodPost && r.URL.EscapedPath() == "/api/modules/server-manager/manual-check" && r.URL.RawQuery == "" && !r.URL.ForceQuery
+}
+
+// Exact GET upgrade endpoint; all other Server Manager reads remain unchanged.
+func serverManagerTerminalRequest(r *http.Request) bool {
+	return r.Method == http.MethodGet && r.URL.EscapedPath() == "/api/modules/server-manager/terminal/ws"
 }
 
 func serverManagerProtectedWrite(r *http.Request) bool {

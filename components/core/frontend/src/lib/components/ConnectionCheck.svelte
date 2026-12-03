@@ -7,6 +7,7 @@
   export let checking = false;
   export let run;
   export let deviceEnabled = true;
+  export let sessionState = 'closed';
   let tr;
   $: tr = locale === 'en' ? (ru,en)=>en : (ru,en)=>ru;
   $: ssh = connection.protocol==='ssh';
@@ -30,7 +31,7 @@
     <span class={'rf-state '+(['match','trusted'].includes(trust)?'good':trust?'warn':'neutral')}><span aria-hidden="true">●</span> {tr('Доверие','Trust')}: {trustText}</span>
     <span class={'rf-state '+(credentials==='stored'?'good':credentials?'warn':'neutral')}><span aria-hidden="true">●</span> {tr('Учётные данные','Credentials')}: {credText}</span>
     <span class={'rf-state '+(authentication==='ok'?'good':authentication==='failed'?'bad':'neutral')}><span aria-hidden="true">●</span> {tr('Авторизация','Authentication')}: {authText}</span>
-    <span class="rf-state neutral"><span aria-hidden="true">●</span> {tr('Сессия: не подключено','Session: not connected')}</span>
+    <span class={'rf-state '+(sessionState==='connected'?'good':sessionState==='error'?'bad':['connecting','loading'].includes(sessionState)?'warn':'neutral')}><span aria-hidden="true">●</span> {sessionState==='connected'?tr('Сессия: подключено','Session: connected'):['connecting','loading'].includes(sessionState)?tr('Сессия: подключение…','Session: connecting…'):sessionState==='error'?tr('Сессия: ошибка','Session: failed'):tr('Сессия: не подключено','Session: not connected')}</span>
   </div>{/if}
   {#if connection.adapterId==='rfs-api'&&recent?.status==='up'}<small class="good">{tr('RFS API ответил','RFS API responded')}</small>{/if}
   {#if recent?.error}<small class="warn" role="status">{errorText(recent.error)}</small>{/if}

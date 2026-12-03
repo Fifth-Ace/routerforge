@@ -337,7 +337,7 @@ build_server_manager() {
         test "$(go env GOVERSION)" = go1.26.11
         before="$(sha256sum go.mod go.sum)"
         printf '%s\n' 'SERVER_MANAGER_BUILD: DOWNLOAD PINNED LICENSE SOURCES'
-        go mod download golang.org/x/crypto golang.org/x/sys
+        go mod download golang.org/x/crypto golang.org/x/sys github.com/pkg/sftp github.com/kr/fs
         test "$before" = "$(sha256sum go.mod go.sum)" || { echo 'SERVER_MANAGER_LOCKFILE_CHANGED' >&2; exit 1; }
         printf 'SERVER_MANAGER_BUILD: COMPILE / %s\n' "$RF_TARGET"
         routerforge_go build -mod=readonly -trimpath \
@@ -347,6 +347,13 @@ build_server_manager() {
         printf '%s\n' "$info"
         printf '%s\n' "$info" | awk 'NR==1 && $NF=="go1.26.11" {ok=1} END {exit !ok}' || { echo 'SERVER_MANAGER_BINARY_GO_MISMATCH' >&2; exit 1; }
         printf '%s\n' "$info" | awk '$1=="dep" && $2=="golang.org/x/crypto" && $3=="v0.59.0" {ok=1} END {exit !ok}' || { echo 'SERVER_MANAGER_BINARY_CRYPTO_MISMATCH' >&2; exit 1; }
+        printf '%s\n' "$info" | awk '$1=="dep" && $2=="github.com/pkg/sftp" && $3=="v1.13.13" {ok=1} END {exit !ok}' || { echo 'SERVER_MANAGER_BINARY_SFTP_MISMATCH' >&2; exit 1; }
+        for dep in github.com/pkg/sftp github.com/kr/fs; do
+            dir="$(go list -mod=readonly -m -f '{{.Dir}}' "$dep")"
+            case "$dep" in github.com/pkg/sftp) license=PKG-SFTP-LICENSE;; github.com/kr/fs) license=KR-FS-LICENSE;; esac
+            test -n "$dir" && test -f "$dir/LICENSE" || { echo "SERVER_MANAGER_LICENSE_MISSING: $dep" >&2; exit 1; }
+            cmp "$dir/LICENSE" "$ROOT/modules/server-manager/packaging/$license" || { echo "SERVER_MANAGER_LICENSE_MISMATCH: $dep" >&2; exit 1; }
+        done
         for dep in crypto sys; do
             dir="$(go list -mod=readonly -m -f '{{.Dir}}' "golang.org/x/$dep")"
             printf 'SERVER_MANAGER_BUILD: LICENSE / %s / %s\n' "$dep" "$dir"
@@ -366,6 +373,8 @@ MANIFEST
     cp "$ROOT/LICENSE" "$WORK/data/opt/share/licenses/$PACKAGE/LICENSE"
     cp "$ROOT/modules/server-manager/packaging/X-CRYPTO-LICENSE" "$WORK/data/opt/share/licenses/$PACKAGE/X-CRYPTO-LICENSE"
     cp "$ROOT/modules/server-manager/packaging/X-SYS-LICENSE" "$WORK/data/opt/share/licenses/$PACKAGE/X-SYS-LICENSE"
+    cp "$ROOT/modules/server-manager/packaging/PKG-SFTP-LICENSE" "$WORK/data/opt/share/licenses/$PACKAGE/PKG-SFTP-LICENSE"
+    cp "$ROOT/modules/server-manager/packaging/KR-FS-LICENSE" "$WORK/data/opt/share/licenses/$PACKAGE/KR-FS-LICENSE"
     cat > "$WORK/control/control" <<CONTROL
 Package: $PACKAGE
 Version: $VERSION

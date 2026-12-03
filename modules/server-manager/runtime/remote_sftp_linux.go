@@ -1,0 +1,616 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"path"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/Fifth-Ace/routerforge/internal/platform/contract"
+	"github.com/pkg/sftp"
+	"golang.org/x/crypto/ssh"
+)
+
+// A separate authenticated SFTP subsystem, never a local shell or command.
+// All transfers are bounded and streaming. No files are staged on the router.
+const sftpMaxFile = int64(32 << 20)
+const sftpMaxEdit = int64(256 << 10)
+const sftpMaxEntries = 2048
+const sftpChunk = 32 << 10
+
+var errSFTPProtocol = errors.New("SFTP_PROTOCOL_INVALID")
+
+type sftpRequest struct {
+	ID       uint32 `json:"id"`
+	Op       string `json:"op"`
+	Path     string `json:"path"`
+	Dest     string `json:"dest,omitempty"`
+	Size     int64  `json:"size,omitempty"`
+	Mode     string `json:"mode,omitempty"`
+	Revision string `json:"revision,omitempty"`
+}
+type sftpEntry struct {
+	Name     string `json:"name"`
+	Kind     string `json:"kind"`
+	Size     int64  `json:"size"`
+	Mode     string `json:"mode"`
+	Modified string `json:"modified"`
+}
+type sftpResponse struct {
+	ID       uint32     `json:"id"`
+	Type     string     `json:"type"`
+	Error    string     `json:"error,omitempty"`
+	Path     string     `json:"path,omitempty"`
+	Size     int64      `json:"size,omitempty"`
+	Bytes    int64      `json:"bytes,omitempty"`
+	Revision string     `json:"revision,omitempty"`
+	Entry    *sftpEntry `json:"entry,omitempty"`
+}
+
+func sftpMessage(w *terminalWriter, m sftpResponse) error {
+	b, e := json.Marshal(m)
+	if e != nil {
+		return e
+	}
+	return w.frame(1, b)
+}
+func sftpPath(p string) bool {
+	return len(p) > 0 && len(p) <= 4096 && utf8.ValidString(p) && strings.HasPrefix(p, "/") && path.Clean(p) == p && strings.IndexFunc(p, unicode.IsControl) < 0
+}
+func sftpName(p string) bool {
+	return p != "" && p != "." && p != ".." && len(p) <= 1024 && utf8.ValidString(p) && !strings.Contains(p, "/") && strings.IndexFunc(p, unicode.IsControl) < 0
+}
+func sftpMode(s string) (os.FileMode, bool) {
+	if len(s) != 3 {
+		return 0, false
+	}
+	for _, c := range s {
+		if c < '0' || c > '7' {
+			return 0, false
+		}
+	}
+	n, e := strconv.ParseUint(s, 8, 12)
+	return os.FileMode(n), e == nil
+}
+func sftpValidRequest(a sftpRequest) bool {
+	if a.ID == 0 || (a.Path == "" && a.Op != "list") || (a.Path != "" && !sftpPath(a.Path)) {
+		return false
+	}
+	if a.Op != "list" && a.Path == "/" {
+		return false
+	}
+	if a.Dest != "" && (!sftpPath(a.Dest) || a.Dest == "/") {
+		return false
+	}
+	if a.Op != "rename" && a.Dest != "" || a.Op != "chmod" && a.Mode != "" || a.Op != "edit" && a.Revision != "" {
+		return false
+	}
+	if a.Op != "upload" && a.Op != "edit" && a.Size != 0 {
+		return false
+	}
+	switch a.Op {
+	case "list", "download", "read", "mkdir", "touch", "remove":
+		return true
+	case "rename":
+		return a.Dest != "" && a.Dest != a.Path
+	case "chmod":
+		_, ok := sftpMode(a.Mode)
+		return ok
+	case "upload":
+		return a.Size >= 0 && a.Size <= sftpMaxFile
+	case "edit":
+		_, e := hex.DecodeString(a.Revision)
+		return len(a.Revision) == 64 && e == nil && a.Size >= 0 && a.Size <= sftpMaxEdit
+	}
+	return false
+}
+func sftpKind(fi os.FileInfo) string {
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return "link"
+	}
+	if fi.IsDir() {
+		return "directory"
+	}
+	if fi.Mode().IsRegular() {
+		return "file"
+	}
+	return "special"
+}
+func sftpError(e error) string {
+	switch {
+	case errors.Is(e, os.ErrNotExist):
+		return "SFTP_NOT_FOUND"
+	case errors.Is(e, os.ErrPermission):
+		return "SFTP_PERMISSION_DENIED"
+	case errors.Is(e, os.ErrExist):
+		return "SFTP_EXISTS"
+	}
+	return "SFTP_OPERATION_FAILED"
+}
+func sftpRegular(c *sftp.Client, p string, limit int64) (os.FileInfo, string) {
+	fi, e := c.Lstat(p)
+	if e != nil {
+		return nil, sftpError(e)
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, "SFTP_REGULAR_FILE_REQUIRED"
+	}
+	if fi.Size() < 0 || fi.Size() > limit {
+		return nil, "SFTP_FILE_TOO_LARGE"
+	}
+	return fi, ""
+}
+func sftpDigest(c *sftp.Client, p string) (string, error) {
+	fi, code := sftpRegular(c, p, sftpMaxEdit)
+	if code != "" {
+		return "", errSFTPProtocol
+	}
+	f, e := c.Open(p)
+	if e != nil {
+		return "", e
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, e := io.Copy(h, io.LimitReader(f, sftpMaxEdit+1))
+	if e != nil || n != fi.Size() {
+		return "", errSFTPProtocol
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+func sftpAbsent(c *sftp.Client, p string) string {
+	_, e := c.Lstat(p)
+	if e == nil {
+		return "SFTP_EXISTS"
+	}
+	if !errors.Is(e, os.ErrNotExist) {
+		return sftpError(e)
+	}
+	return ""
+}
+
+// An upload must be explicitly initiated and then stream exactly the declared
+// length. Ping/pong can interleave; unexpected commands close the session.
+func sftpDataFrame(r io.Reader, w *terminalWriter) ([]byte, error) {
+	for {
+		op, b, e := readTerminalFrame(r)
+		if e != nil {
+			return nil, e
+		}
+		switch op {
+		case 2:
+			if len(b) == 0 || len(b) > sftpChunk {
+				return nil, errSFTPProtocol
+			}
+			return b, nil
+		case 9:
+			if e = w.frame(10, b); e != nil {
+				return nil, e
+			}
+		case 10:
+		default:
+			return nil, errSFTPProtocol
+		}
+	}
+}
+
+// Use a sibling temporary file and publish only after a complete transfer.
+// On disconnect the normal cleanup is best-effort; hard kill can leave a
+// .routerforge-upload-* file on the remote host, never on the router.
+func sftpUpload(c *sftp.Client, r io.Reader, w *terminalWriter, a sftpRequest) (string, error) {
+	edit := a.Op == "edit"
+	var old os.FileInfo
+	if edit {
+		var code string
+		old, code = sftpRegular(c, a.Path, sftpMaxEdit)
+		if code != "" {
+			return code, nil
+		}
+		if _, ok := c.HasExtension("posix-rename@openssh.com"); !ok {
+			return "SFTP_ATOMIC_RENAME_UNSUPPORTED", nil
+		}
+		got, e := sftpDigest(c, a.Path)
+		if e != nil || got != a.Revision {
+			return "SFTP_EDIT_CONFLICT", nil
+		}
+	} else if code := sftpAbsent(c, a.Path); code != "" {
+		return code, nil
+	}
+	var nonce [16]byte
+	if _, e := rand.Read(nonce[:]); e != nil {
+		return "SFTP_OPERATION_FAILED", nil
+	}
+	temp := path.Join(path.Dir(a.Path), ".routerforge-upload-"+hex.EncodeToString(nonce[:]))
+	f, e := c.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
+	if e != nil {
+		return sftpError(e), nil
+	}
+	published := false
+	defer func() {
+		_ = f.Close()
+		if !published {
+			_ = c.Remove(temp)
+		}
+	}()
+	if e = f.Chmod(0600); e != nil {
+		return sftpError(e), nil
+	}
+	if e = sftpMessage(w, sftpResponse{ID: a.ID, Type: "ready", Size: a.Size}); e != nil {
+		return "", e
+	}
+	var written int64
+	for written < a.Size {
+		b, e := sftpDataFrame(r, w)
+		if e != nil {
+			return "", e
+		}
+		if int64(len(b)) > a.Size-written {
+			return "", errSFTPProtocol
+		}
+		n, e := f.Write(b)
+		clear(b)
+		if e != nil || n != len(b) {
+			return "SFTP_WRITE_FAILED", nil
+		}
+		written += int64(n)
+		if e = sftpMessage(w, sftpResponse{ID: a.ID, Type: "progress", Bytes: written, Size: a.Size}); e != nil {
+			return "", e
+		}
+	}
+	if edit {
+		// Preserve owner/group and ordinary permission bits. Do not silently drop
+		// special bits. ACLs/xattrs and hard-link identity cannot be preserved by
+		// SFTP v3 atomic replacement, so those remain outside this editor contract.
+		stat, ok := old.Sys().(*sftp.FileStat)
+		if !ok {
+			return "SFTP_METADATA_UNAVAILABLE", nil
+		}
+		tmpstat, e := f.Stat()
+		if e != nil {
+			return sftpError(e), nil
+		}
+		ts, ok := tmpstat.Sys().(*sftp.FileStat)
+		if !ok {
+			return "SFTP_METADATA_UNAVAILABLE", nil
+		}
+		if stat.UID != ts.UID || stat.GID != ts.GID {
+			if e = f.Chown(int(stat.UID), int(stat.GID)); e != nil {
+				return sftpError(e), nil
+			}
+		}
+		if old.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
+			return "SFTP_SPECIAL_MODE_UNSUPPORTED", nil
+		}
+		if e = f.Chmod(old.Mode().Perm()); e != nil {
+			return sftpError(e), nil
+		}
+	}
+	if e = f.Close(); e != nil {
+		return sftpError(e), nil
+	}
+	if edit {
+		got, e := sftpDigest(c, a.Path)
+		if e != nil || got != a.Revision {
+			return "SFTP_EDIT_CONFLICT", nil
+		}
+		e = c.PosixRename(temp, a.Path)
+	} else {
+		if code := sftpAbsent(c, a.Path); code != "" {
+			return code, nil
+		}
+		e = c.Rename(temp, a.Path)
+	}
+	if e != nil {
+		return sftpError(e), nil
+	}
+	published = true
+	return "", nil
+}
+
+func sftpOperation(ctx context.Context, c *sftp.Client, r io.Reader, w *terminalWriter, a sftpRequest) (string, error) {
+	send := func(m sftpResponse) error { m.ID = a.ID; return sftpMessage(w, m) }
+	switch a.Op {
+	case "list":
+		p := a.Path
+		if p == "" {
+			var e error
+			p, e = c.Getwd()
+			if e != nil {
+				return sftpError(e), nil
+			}
+		}
+		if !sftpPath(p) {
+			return "SFTP_PATH_UNSUPPORTED", nil
+		}
+		rows, e := c.ReadDirContext(ctx, p)
+		if e != nil {
+			return sftpError(e), nil
+		}
+		if len(rows) > sftpMaxEntries {
+			return "SFTP_DIRECTORY_TOO_LARGE", nil
+		}
+		if e = send(sftpResponse{Type: "meta", Path: p}); e != nil {
+			return "", e
+		}
+		for _, fi := range rows {
+			if !sftpName(fi.Name()) {
+				continue
+			}
+			if e = send(sftpResponse{Type: "entry", Entry: &sftpEntry{Name: fi.Name(), Kind: sftpKind(fi), Size: fi.Size(), Mode: strconv.FormatUint(uint64(fi.Mode().Perm()), 8), Modified: fi.ModTime().UTC().Format(time.RFC3339)}}); e != nil {
+				return "", e
+			}
+		}
+	case "download", "read":
+		limit := sftpMaxFile
+		if a.Op == "read" {
+			limit = sftpMaxEdit
+		}
+		fi, code := sftpRegular(c, a.Path, limit)
+		if code != "" {
+			return code, nil
+		}
+		f, e := c.Open(a.Path)
+		if e != nil {
+			return sftpError(e), nil
+		}
+		defer f.Close()
+		if e = send(sftpResponse{Type: "meta", Size: fi.Size()}); e != nil {
+			return "", e
+		}
+		h := sha256.New()
+		n, e := io.CopyBuffer(io.MultiWriter(w, h), io.LimitReader(f, fi.Size()), make([]byte, sftpChunk))
+		if e != nil || n != fi.Size() {
+			return "SFTP_READ_FAILED", nil
+		}
+		var extra [1]byte
+		nn, ee := f.Read(extra[:])
+		if nn != 0 || ee != io.EOF {
+			return "SFTP_FILE_CHANGED", nil
+		}
+		return "", send(sftpResponse{Type: "done", Revision: hex.EncodeToString(h.Sum(nil)), Size: n})
+	case "upload", "edit":
+		return sftpUpload(c, r, w, a)
+	case "mkdir":
+		if e := c.Mkdir(a.Path); e != nil {
+			return sftpError(e), nil
+		}
+	case "touch":
+		f, e := c.OpenFile(a.Path, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
+		if e != nil {
+			return sftpError(e), nil
+		}
+		if e = f.Close(); e != nil {
+			return sftpError(e), nil
+		}
+	case "rename":
+		if code := sftpAbsent(c, a.Dest); code != "" {
+			return code, nil
+		}
+		if e := c.Rename(a.Path, a.Dest); e != nil {
+			return sftpError(e), nil
+		}
+	case "remove":
+		fi, e := c.Lstat(a.Path)
+		if e != nil {
+			return sftpError(e), nil
+		}
+		if fi.IsDir() {
+			e = c.RemoveDirectory(a.Path)
+		} else {
+			e = c.Remove(a.Path)
+		}
+		if e != nil {
+			return sftpError(e), nil
+		}
+	case "chmod":
+		fi, e := c.Lstat(a.Path)
+		if e != nil {
+			return sftpError(e), nil
+		}
+		if !fi.IsDir() && !fi.Mode().IsRegular() {
+			return "SFTP_REGULAR_FILE_REQUIRED", nil
+		}
+		if fi.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
+			return "SFTP_SPECIAL_MODE_UNSUPPORTED", nil
+		}
+		mode, _ := sftpMode(a.Mode)
+		if e = c.Chmod(a.Path, mode); e != nil {
+			return sftpError(e), nil
+		}
+	default:
+		return "", errSFTPProtocol
+	}
+	return "", nil
+}
+
+func serveSFTP(ctx context.Context, conn net.Conn, c *sftp.Client, r io.Reader, w *terminalWriter) error {
+	if e := w.state("connected", ""); e != nil {
+		return e
+	}
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		tick := time.NewTicker(20 * time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				if w.frame(9, nil) != nil {
+					_ = conn.Close()
+					return
+				}
+			}
+		}
+	}()
+	var last uint32
+	for {
+		op, b, e := readTerminalFrame(r)
+		if e != nil {
+			return e
+		}
+		switch op {
+		case 8:
+			return nil
+		case 9:
+			if e = w.frame(10, b); e != nil {
+				return e
+			}
+		case 10:
+			continue
+		case 1:
+			var a sftpRequest
+			if len(b) > 12288 {
+				return errSFTPProtocol
+			}
+			decoded, de := contract.Decode(b)
+			keys, ok := decoded.(map[string]any)
+			if de != nil || !ok {
+				return errSFTPProtocol
+			}
+			for k := range keys {
+				switch k {
+				case "id", "op", "path", "dest", "size", "mode", "revision":
+				default:
+					return errSFTPProtocol
+				}
+			}
+			if keys["id"] == nil || keys["op"] == nil || keys["path"] == nil || strictJSON(bytes.NewReader(b), &a) != nil || !sftpValidRequest(a) || a.ID <= last {
+				return errSFTPProtocol
+			}
+			last = a.ID
+			_ = conn.SetDeadline(time.Now().Add(5 * time.Minute))
+			opCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+			stopOperation := context.AfterFunc(opCtx, func() {
+				_ = conn.Close()
+				if closer, ok := r.(io.Closer); ok {
+					_ = closer.Close()
+				}
+			})
+			code, e := sftpOperation(opCtx, c, r, w, a)
+			timedOut := !stopOperation() || opCtx.Err() != nil
+			cancel()
+			if timedOut {
+				return errSFTPProtocol
+			}
+			_ = conn.SetDeadline(time.Time{})
+			if e != nil {
+				return e
+			}
+			if code != "" {
+				if e = sftpMessage(w, sftpResponse{ID: a.ID, Type: "error", Error: code}); e != nil {
+					return e
+				}
+			} else if a.Op != "download" && a.Op != "read" {
+				if e = sftpMessage(w, sftpResponse{ID: a.ID, Type: "done"}); e != nil {
+					return e
+				}
+			}
+		default:
+			return errSFTPProtocol
+		}
+	}
+}
+
+func runRemoteSFTP(ctx context.Context, conn net.Conn, in sshCheckInput, r io.Reader, w *terminalWriter) error {
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	fail := func(code string) error { return w.state("error", code) }
+	if in.Profile == nil || !validSSHProfile(*in.Profile) {
+		return fail("SSH_CREDENTIAL_REQUIRED")
+	}
+	key, e := parseTrustKey(in.Key)
+	if e != nil {
+		return fail("SSH_TRUST_REQUIRED")
+	}
+	p := in.Profile
+	var auth []ssh.AuthMethod
+	if p.Method == "password" {
+		auth = []ssh.AuthMethod{ssh.Password(p.Password)}
+	} else {
+		var signer ssh.Signer
+		if p.Passphrase != "" {
+			signer, e = ssh.ParsePrivateKeyWithPassphrase([]byte(p.PrivateKey), []byte(p.Passphrase))
+		} else {
+			signer, e = ssh.ParsePrivateKey([]byte(p.PrivateKey))
+		}
+		if e != nil {
+			return fail("SSH_PRIVATE_KEY_INVALID")
+		}
+		auth = []ssh.AuthMethod{ssh.PublicKeys(signer)}
+	}
+	var changed atomic.Bool
+	cfg := &ssh.ClientConfig{User: p.Username, Auth: auth, HostKeyAlgorithms: append([]string(nil), sshHostAlgorithms...), HostKeyCallback: func(_ string, _ net.Addr, remote ssh.PublicKey) error {
+		if !validHostKey(remote) || !bytes.Equal(key.Marshal(), remote.Marshal()) {
+			changed.Store(true)
+			return errHostKeyUntrusted
+		}
+		return nil
+	}}
+	_ = conn.SetDeadline(time.Now().Add(8 * time.Second))
+	sc, ch, req, e := ssh.NewClientConn(conn, net.JoinHostPort(in.Binding.Host, strconv.Itoa(in.Binding.Port)), cfg)
+	if e != nil {
+		if changed.Load() {
+			return fail("SSH_HOST_KEY_CHANGED")
+		}
+		return fail("SSH_AUTH_OR_HANDSHAKE_FAILED")
+	}
+	client := ssh.NewClient(sc, ch, req)
+	defer client.Close()
+	c, e := sftp.NewClient(client, sftp.MaxPacket(32768), sftp.UseConcurrentReads(false), sftp.UseConcurrentWrites(false))
+	if e != nil {
+		return fail("SSH_SESSION_FAILED")
+	}
+	defer c.Close()
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Time{})
+	return serveSFTP(ctx, conn, c, r, w)
+}
+func localSFTPHelper() error {
+	if os.Geteuid() != 0 {
+		return errSSHCredential
+	}
+	reader := bufio.NewReaderSize(os.Stdin, sshCredentialBodyLimit+2)
+	raw, e := reader.ReadSlice('\n')
+	var in terminalInput
+	if e != nil || len(raw) > sshCredentialBodyLimit+1 || strictJSON(bytes.NewReader(raw), &in) != nil || !validHostBinding(in.SSH.Binding) || in.SSH.Profile == nil || !validSSHProfile(*in.SSH.Profile) {
+		clear(raw)
+		return errSSHCredential
+	}
+	clear(raw)
+	w := &terminalWriter{out: os.Stdout}
+	ctx, cancel := context.WithTimeout(context.Background(), terminalLifetime)
+	defer cancel()
+	dialCtx, stop := context.WithTimeout(ctx, 5*time.Second)
+	defer stop()
+	ip, e := resolve(dialCtx, in.SSH.Binding.Host)
+	if e != nil {
+		return w.state("error", "RESOLVE_OR_ADDRESS_BLOCKED")
+	}
+	conn, e := (&net.Dialer{}).DialContext(dialCtx, "tcp", net.JoinHostPort(ip.String(), strconv.Itoa(in.SSH.Binding.Port)))
+	if e != nil {
+		return w.state("error", "TCP_FAILED")
+	}
+	stop()
+	return runRemoteSFTP(ctx, conn, in.SSH, struct {
+		io.Reader
+		io.Closer
+	}{reader, os.Stdin}, w)
+}

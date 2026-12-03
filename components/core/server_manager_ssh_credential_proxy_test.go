@@ -55,7 +55,11 @@ func TestW45CSSHCredentialProxyGuard(t *testing.T) {
 }
 
 func TestW45ERemoteTerminalProxyGuard(t *testing.T) {
-	const route = "/api/modules/server-manager/terminal/ws"
+	testRemoteSessionProxyGuard(t, "/api/modules/server-manager/terminal/ws")
+	testRemoteSessionProxyGuard(t, "/api/modules/server-manager/sftp/ws")
+}
+
+func testRemoteSessionProxyGuard(t *testing.T, route string) {
 	auth := &authManager{config: securityConfig{AuthRequired: true}, sessions: map[string]authSession{"root-fixture": {User: "root", ExpiresAt: time.Now().Add(time.Hour)}}}
 	for _, tc := range []struct {
 		origin string
@@ -80,7 +84,7 @@ func TestW45ERemoteTerminalProxyGuard(t *testing.T) {
 	if w.Code != 403 {
 		t.Fatal("direct spoof", w.Code)
 	}
-	for _, p := range []string{route + "/", route + "/other", "/api/modules/server-manager/%74erminal/ws"} {
+	for _, p := range []string{route + "/", route + "/other", "/api/modules/server-manager/%74erminal/ws", "/api/modules/server-manager/%73ftp/ws"} {
 		if serverManagerTerminalRequest(httptest.NewRequest(http.MethodGet, p, nil)) {
 			t.Fatal("unexpected terminal route", p)
 		}

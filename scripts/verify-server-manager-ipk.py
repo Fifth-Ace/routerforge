@@ -25,7 +25,11 @@ def verify(path,target,version):
     binary='opt/bin/'+PACKAGE;init='opt/etc/init.d/S99'+PACKAGE;manifest='opt/share/routerforge/modules/server-manager/manifest.json';license='opt/share/licenses/'+PACKAGE+'/LICENSE'
     crypto_license='opt/share/licenses/'+PACKAGE+'/X-CRYPTO-LICENSE'
     sys_license='opt/share/licenses/'+PACKAGE+'/X-SYS-LICENSE'
-    require(set(data)=={binary,init,manifest,license,crypto_license,sys_license},'payload scope or implicit activation marker')
+    sftp_license='opt/share/licenses/'+PACKAGE+'/PKG-SFTP-LICENSE'
+    fs_license='opt/share/licenses/'+PACKAGE+'/KR-FS-LICENSE'
+    require(set(data)=={binary,init,manifest,license,crypto_license,sys_license,sftp_license,fs_license},'payload scope or implicit activation marker')
+    require(data[sftp_license][0]==(ROOT/'modules/server-manager/packaging/PKG-SFTP-LICENSE').read_bytes(),'pkg/sftp license')
+    require(data[fs_license][0]==(ROOT/'modules/server-manager/packaging/KR-FS-LICENSE').read_bytes(),'kr/fs license')
     require(data[sys_license][0]==(ROOT/'modules/server-manager/packaging/X-SYS-LICENSE').read_bytes(),'x/sys license')
     require(data[crypto_license][0]==(ROOT/'modules/server-manager/packaging/X-CRYPTO-LICENSE').read_bytes(),'x/crypto license')
     for f in ['preinst','postinst','prerm']:

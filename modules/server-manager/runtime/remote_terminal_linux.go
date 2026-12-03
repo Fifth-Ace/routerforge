@@ -237,11 +237,15 @@ func (m *monitor) remoteTerminal(h *hostTrust, store catalogueReader, w http.Res
 		return
 	}
 	id := parsed.id
-	if !takeTerminal(id) {
+	slot, helper := id, "--ssh-terminal-helper"
+	if r.URL.EscapedPath() == "/v1/sftp/ws" {
+		slot, helper = id+"/sftp", "--sftp-helper"
+	}
+	if !takeTerminal(slot) {
 		fail(429, "TERMINAL_BUSY")
 		return
 	}
-	defer releaseTerminal(id)
+	defer releaseTerminal(slot)
 	state, err := store.Get()
 	if err != nil || state.Current.ETag != parsed.etag {
 		fail(409, "CATALOG_CHANGED")
@@ -302,12 +306,15 @@ func (m *monitor) remoteTerminal(h *hostTrust, store catalogueReader, w http.Res
 		fail(500, "TERMINAL_WORKER_FAILED")
 		return
 	}
-	cmd, err := safety.CommandContext(ctx, exe, "--ssh-terminal-helper")
+	cmd, err := safety.CommandContext(ctx, exe, helper)
 	if err != nil {
 		fail(500, "TERMINAL_WORKER_FAILED")
 		return
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+	if helper == "--sftp-helper" {
+		cmd.Env = append(os.Environ(), "GOMEMLIMIT=64MiB")
+	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		fail(500, "TERMINAL_WORKER_FAILED")

@@ -33,6 +33,19 @@ def browser_test(build, chrome, work):
                 resize=json.loads(value);assert resize['type']=='resize' and 2<=resize['cols']<=300 and 2<=resize['rows']<=150,resize
         ws.on_message(message)
         ws.send(json.dumps({'state':'connected','error':''}));ws.send(b'fixture-shell$ ')
+    def sftp_route(ws):
+        query=urllib.parse.parse_qs(urllib.parse.urlsplit(ws.url).query)
+        assert model.get('secure') and query['connectionId']==[model['ssh_fixture_id']] and query['etag']==['fixture-etag'],query
+        model.setdefault('sftp_calls',[]).append(query)
+        def message(value):
+            assert isinstance(value,str),value
+            a=json.loads(value);ident=a['id'];op=a['op'];model['sftp_ops'].append(op)
+            if op=='list':
+                ws.send(json.dumps({'id':ident,'type':'meta','path':'/root'}));ws.send(json.dumps({'id':ident,'type':'entry','entry':{'name':'fixture.txt','kind':'file','size':7,'mode':'644','modified':'2026-12-03T12:00:00Z'}}));ws.send(json.dumps({'id':ident,'type':'done'}))
+            elif op=='read':
+                ws.send(json.dumps({'id':ident,'type':'meta','size':7}));ws.send(b'fixture');ws.send(json.dumps({'id':ident,'type':'done','size':7,'revision':'a'*64}))
+            else:raise AssertionError(op)
+        ws.on_message(message);ws.send(json.dumps({'state':'connected','error':''}))
     def route(r):
         url=r.request.url;path=urllib.parse.urlsplit(url).path;method=r.request.method
         if not url.startswith(origin+'/'):
@@ -101,7 +114,7 @@ def browser_test(build, chrome, work):
         elif model.get('home') and path=='/api/modules/thermal/sensors':v={'sensors':[{'role':'soc','name':'SoC','temp_c':59}]}
         elif path=='/api/platform/foundation/catalog':v={'current':{'etag':'fixture-etag','catalog':model['foundation'],'generation':model['generation']}}
         elif path=='/api/modules/server-manager/health':
-            v={'id':'server-manager','api_version':1,'mode':'catalog-read-only','version':'0.0.0~w4.2.local','monitoring':True,'rfs_api':True,'ssh_host_trust':True,'ssh_credentials':True,'ssh_terminal':bool(model.get('secure')),'manual_checks':bool(model.get('secure')),'polling_enabled':model['polling']}
+            v={'id':'server-manager','api_version':1,'mode':'catalog-read-only','version':'0.0.0~w4.2.local','monitoring':True,'rfs_api':True,'ssh_host_trust':True,'ssh_credentials':True,'ssh_terminal':bool(model.get('secure')),'sftp':bool(model.get('secure')),'manual_checks':bool(model.get('secure')),'polling_enabled':model['polling']}
             if model['mode']=='unavailable' or not model['running']:status=503;v={'installed':model['installed'],'running':False}
         elif path=='/api/modules/server-manager/devices':
             if model['mode']=='error':status=503;v={'error':'CATALOG_UNAVAILABLE'}
@@ -125,7 +138,7 @@ def browser_test(build, chrome, work):
             try:
                 for locale in ('ru','en'):
                     model.update(mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7);start_mutations=len(model['mutations']);start_calls=len(model['calls']);ctx=b.new_context(viewport={'width':1280,'height':900},service_workers='block');ctx.route('**/*',route);ctx.add_init_script("if (window.top === window && ['http:', 'https:'].includes(window.location.protocol) && " + json.dumps([BASE_URL, 'http://192.168.10.1:2233', 'http://routerforge-denied.example']) + ".includes(window.location.origin)) { localStorage.setItem('routerforge.settings', JSON.stringify({locale:"+json.dumps(locale)+"})); localStorage.setItem('routerforge:announcement:server-intro:v1','dismissed'); }")
-                    page=ctx.new_page();page.route_web_socket(re.compile(r'/api/modules/server-manager/terminal/ws\?'),terminal_route);errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept())
+                    page=ctx.new_page();page.route_web_socket(re.compile(r'/api/modules/server-manager/terminal/ws\?'),terminal_route);page.route_web_socket(re.compile(r'/api/modules/server-manager/sftp/ws\?'),sftp_route);errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept())
                     try:
                         page.goto(origin+'/integrations',wait_until='domcontentloaded');server_card=page.locator('.integration-card').filter(has=page.get_by_role('heading',name='Серверы' if locale=='ru' else 'Servers',exact=True));expect(server_card).to_be_visible(timeout=15000);server_card.locator('a[href="/server-hub"]').click();pane=page.locator('.rf-server-hub-page');expect(pane.get_by_role('heading',name='Fixture NAS')).to_be_visible(timeout=15000)
                         expect(pane.get_by_text('Доступность не проверялась' if locale=='ru' else 'Availability not checked',exact=True)).to_be_visible();expect(page.locator('nav.main-nav a[href="/integrations"].active')).to_be_visible();expect(page.locator('.global-tree-row a[href="/server-hub"]')).to_be_visible()
@@ -311,6 +324,15 @@ def browser_test(build, chrome, work):
                                 panel.get_by_role('button',name='Закрыть терминал' if locale=='ru' else 'Close terminal',exact=True).click();expect(panel).to_have_count(0)
                                 expect(row.locator('.rf-check-summary').get_by_text('● Сессия: не подключено' if locale=='ru' else '● Session: not connected',exact=True)).to_be_visible()
                                 print('W45E_REMOTE_TERMINAL_FIXTURE: PASS / '+locale+' / '+transport,flush=True)
+                                model['sftp_calls']=[];model['sftp_ops']=[]
+                                row.get_by_role('button',name='Открыть файлы' if locale=='ru' else 'Open files',exact=True).click()
+                                files=row.locator('.rf-remote-files');entry=files.get_by_role('button').filter(has_text='fixture.txt');expect(entry).to_have_count(1,timeout=20000);entry.click()
+                                expect(row.locator('.rf-check-summary').get_by_text('● Авторизация: Вход успешен' if locale=='ru' else '● Authentication: Login successful',exact=True)).to_be_visible()
+                                files.get_by_role('button',name='Редактировать текст' if locale=='ru' else 'Edit text',exact=True).click()
+                                expect(files.get_by_label('Содержимое файла' if locale=='ru' else 'File contents',exact=True)).to_have_value('fixture',timeout=15000)
+                                files.get_by_role('button',name='Закрыть файлы' if locale=='ru' else 'Close files',exact=True).click();expect(files).to_have_count(0)
+                                assert len(model['sftp_calls'])==1 and model['sftp_ops']==['list','read'],model['sftp_ops']
+                                print('W45F_REMOTE_SFTP_FIXTURE: PASS / '+locale+' / '+transport,flush=True)
                                 profile.get_by_role('button',name='Изменить профиль' if locale=='ru' else 'Edit profile',exact=True).click()
                                 expect(user).to_have_value('');expect(profile.get_by_label('Пароль SSH' if locale=='ru' else 'SSH password',exact=True)).to_have_value('')
                                 user.fill('fixture-user')

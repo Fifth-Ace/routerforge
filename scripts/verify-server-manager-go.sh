@@ -15,6 +15,9 @@ export GOFLAGS=-mod=readonly
 unset GOOS GOARCH GOMIPS GOARM64 CGO_ENABLED
 before="$(sha256sum go.mod go.sum)"
 test "$(go list -m -f '{{.Version}}' golang.org/x/crypto)" = v0.59.0
+test "$(go list -m -f '{{.Version}}' github.com/pkg/sftp)" = v1.13.13
+test "$(go list -m -f '{{.Version}}' github.com/kr/fs)" = v0.1.0
+go mod download github.com/pkg/sftp github.com/kr/fs
 go mod verify
 go test -count=1 -v ./...
 CGO_ENABLED=1 go test -race -count=1 ./...

@@ -733,7 +733,7 @@ func serverManagerManualCheck(r *http.Request) bool {
 
 // Exact GET upgrade endpoint; all other Server Manager reads remain unchanged.
 func serverManagerTerminalRequest(r *http.Request) bool {
-	return r.Method == http.MethodGet && r.URL.EscapedPath() == "/api/modules/server-manager/terminal/ws"
+	return r.Method == http.MethodGet && (r.URL.EscapedPath() == "/api/modules/server-manager/terminal/ws" || r.URL.EscapedPath() == "/api/modules/server-manager/sftp/ws")
 }
 
 func serverManagerProtectedWrite(r *http.Request) bool {

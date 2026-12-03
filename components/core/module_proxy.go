@@ -264,7 +264,7 @@ func securedModuleProxy(auth *authManager) http.HandlerFunc {
 		if serverManagerProtectedWrite(r) {
 			if !serverManagerAccessAllowed(auth, r) || !serverManagerProtectedOrigin(r, serverManagerLocalHTTP) {
 				message := "RFS_HTTPS_ROOT_SESSION_REQUIRED"
-				if sshHostTrustWrite(r) || sshCredentialWrite(r) {
+				if sshHostTrustWrite(r) || sshCredentialWrite(r) || serverManagerManualCheck(r) {
 					message = "SSH_HTTPS_ROOT_SESSION_REQUIRED"
 				}
 				writeModuleJSON(w, http.StatusForbidden, map[string]any{"error": message})
@@ -524,7 +524,7 @@ func proxyModuleAPI(w http.ResponseWriter, r *http.Request) {
 
 	if serverManagerProtectedWrite(r) && !adminMutationAuthorized(r) {
 		message := "RFS_ROOT_SESSION_REQUIRED"
-		if sshHostTrustWrite(r) || sshCredentialWrite(r) {
+		if sshHostTrustWrite(r) || sshCredentialWrite(r) || serverManagerManualCheck(r) {
 			message = "SSH_ROOT_SESSION_REQUIRED"
 		}
 		writeModuleJSON(w, http.StatusForbidden, map[string]any{"error": message})
@@ -698,6 +698,10 @@ func sshCredentialWrite(r *http.Request) bool {
 	return r.Method == http.MethodPost && r.URL.EscapedPath() == "/api/modules/server-manager/ssh-credential" && r.URL.RawQuery == "" && !r.URL.ForceQuery
 }
 
+func serverManagerManualCheck(r *http.Request) bool {
+	return r.Method == http.MethodPost && r.URL.EscapedPath() == "/api/modules/server-manager/manual-check" && r.URL.RawQuery == "" && !r.URL.ForceQuery
+}
+
 func serverManagerProtectedWrite(r *http.Request) bool {
-	return rfsCredentialWrite(r) || sshHostTrustWrite(r) || sshCredentialWrite(r)
+	return rfsCredentialWrite(r) || sshHostTrustWrite(r) || sshCredentialWrite(r) || serverManagerManualCheck(r)
 }

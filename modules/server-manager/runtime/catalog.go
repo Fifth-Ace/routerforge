@@ -33,6 +33,8 @@ type connection struct {
 	Purpose              string `json:"purpose"`
 	Enabled              bool   `json:"enabled"`
 	CredentialConfigured bool   `json:"credentialConfigured,omitempty"`
+	SSHTrust             string `json:"sshTrust,omitempty"`
+	SSHProfile           string `json:"sshProfile,omitempty"`
 }
 type response struct {
 	SchemaVersion int      `json:"schemaVersion"`
@@ -103,6 +105,10 @@ func handler(store catalogueReader, monitors ...*monitor) http.Handler {
 		trust = newHostTrust()
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.EscapedPath() == "/v1/manual-check" && r.URL.RawQuery == "" && !r.URL.ForceQuery && trust != nil {
+			m.manualCheck(trust, store, w, r)
+			return
+		}
 		if r.Method == http.MethodPost && r.URL.EscapedPath() == "/v1/ssh-credential" && r.URL.RawQuery == "" && !r.URL.ForceQuery && trust != nil {
 			m.credentials.sshAction(trust, store, w, r)
 			return
@@ -126,7 +132,7 @@ func handler(store catalogueReader, monitors ...*monitor) http.Handler {
 		}
 		switch r.URL.Path {
 		case "/v1/health":
-			reply(w, r, 200, map[string]any{"schema_version": 1, "api_version": 1, "id": "server-manager", "version": version, "status": "ok", "mode": "catalog-read-only", "monitoring": m != nil, "polling_enabled": m != nil && pollingEnabled(), "ssh": false, "sftp": false, "ssh_host_trust": trust != nil, "ssh_credentials": trust != nil, "rfs_api": m != nil})
+			reply(w, r, 200, map[string]any{"schema_version": 1, "api_version": 1, "id": "server-manager", "version": version, "status": "ok", "mode": "catalog-read-only", "monitoring": m != nil, "polling_enabled": m != nil && pollingEnabled(), "ssh": false, "sftp": false, "ssh_host_trust": trust != nil, "ssh_credentials": trust != nil, "rfs_api": m != nil, "manual_checks": m != nil})
 		case "/v1/checks":
 			if m == nil {
 				reply(w, r, 503, map[string]string{"error": "MONITOR_UNAVAILABLE"})
@@ -158,6 +164,9 @@ func handler(store catalogueReader, monitors ...*monitor) http.Handler {
 				for i := range p.Devices {
 					for j := range p.Devices[i].Connections {
 						c := &p.Devices[i].Connections[j]
+						if trust != nil {
+							trust.summary(m.credentials, s, c)
+						}
 						if c.AdapterID == "rfs-api" {
 							c.CredentialConfigured = m.configured(s, c.ID)
 						}

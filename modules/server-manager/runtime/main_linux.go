@@ -74,7 +74,14 @@ func main() {
 	hostFingerprint := flag.String("ssh-host-fingerprint", "", "independently verified or previously stored SHA256 fingerprint")
 	helperHost := flag.String("ssh-probe-helper-host", "", "internal isolated Ed25519 probe")
 	helperPort := flag.Int("ssh-probe-helper-port", 0, "internal isolated probe port")
+	sshAuthHelper := flag.Bool("ssh-auth-helper", false, "internal isolated authentication check")
 	flag.Parse()
+	if *sshAuthHelper {
+		if *helperHost != "" || *helperPort != 0 || *hostID != "" || *hostAction != "" || *hostFingerprint != "" || *bindID != "" || *removeID != "" || flag.NArg() != 0 || localSSHAuthHelper() != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if *helperHost != "" || *helperPort != 0 {
 		if *hostID != "" || *hostAction != "" || *hostFingerprint != "" || *bindID != "" || *removeID != "" || flag.NArg() != 0 || localSSHProbeHelper(*helperHost, *helperPort) != nil {
 			os.Exit(1)

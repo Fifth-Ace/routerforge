@@ -24,12 +24,14 @@ import (
 
 func TestW45FSFTPRequestGuard(t *testing.T) {
 	good := []sftpRequest{{ID: 1, Op: "list"}, {ID: 1, Op: "list", Path: "/"}, {ID: 1, Op: "upload", Path: "/tmp/test", Size: sftpMaxFile}, {ID: 1, Op: "edit", Path: "/tmp/test", Revision: strings.Repeat("a", 64), Size: sftpMaxEdit}, {ID: 1, Op: "chmod", Path: "/tmp/test", Mode: "640"}, {ID: 1, Op: "rename", Path: "/a", Dest: "/b"}}
+	good = append(good, sftpRequest{ID: 1, Op: "copy", Path: "/a", Dest: "/b"}, sftpRequest{ID: 1, Op: "hash", Path: "/a"})
 	for _, a := range good {
 		if !sftpValidRequest(a) {
 			t.Fatalf("valid request denied: %+v", a)
 		}
 	}
 	bad := []sftpRequest{{Op: "list"}, {ID: 1, Op: "exec", Path: "/tmp"}, {ID: 1, Op: "remove", Path: "/"}, {ID: 1, Op: "download", Path: "relative"}, {ID: 1, Op: "download", Path: "/tmp/../etc"}, {ID: 1, Op: "rename", Path: "/a", Dest: "/"}, {ID: 1, Op: "upload", Path: "/a", Size: sftpMaxFile + 1}, {ID: 1, Op: "edit", Path: "/a", Revision: "wrong"}, {ID: 1, Op: "chmod", Path: "/a", Mode: "4755"}, {ID: 1, Op: "touch", Path: "/a\x00"}, {ID: 1, Op: "read", Path: "/a", Size: 1}, {ID: 1, Op: "list", Path: "/a", Dest: "/b"}}
+	bad = append(bad, sftpRequest{ID: 1, Op: "copy", Path: "/a", Dest: "/a"}, sftpRequest{ID: 1, Op: "copy", Path: "/a", Dest: "/a/b"}, sftpRequest{ID: 1, Op: "copy", Path: "/a", Dest: "/b", Size: 1}, sftpRequest{ID: 1, Op: "hash", Path: "/a", Dest: "/b"})
 	for _, a := range bad {
 		if sftpValidRequest(a) {
 			t.Fatalf("invalid request accepted: %+v", a)
@@ -73,6 +75,9 @@ func TestW45FRemoteSFTPOperations(t *testing.T) {
 			p := filepath.ToSlash(dir)
 			initial := p + "/initial.txt"
 			if e := os.WriteFile(initial, []byte("old\n"), 0640); e != nil {
+				t.Fatal(e)
+			}
+			if e := os.Symlink(initial, p+"/link.txt"); e != nil {
 				t.Fatal(e)
 			}
 			listener, e := net.Listen("tcp", "127.0.0.1:0")
@@ -148,6 +153,14 @@ func TestW45FRemoteSFTPOperations(t *testing.T) {
 				frame(sftpRequest{ID: 12, Op: "remove", Path: p + "/folder"})
 				frame(sftpRequest{ID: 13, Op: "remove", Path: p + "/folder/empty"})
 				frame(sftpRequest{ID: 14, Op: "remove", Path: p + "/folder"})
+				frame(sftpRequest{ID: 15, Op: "copy", Path: initial, Dest: p + "/copy.txt"})
+				frame(sftpRequest{ID: 16, Op: "copy", Path: initial, Dest: p + "/copy.txt"})
+				frame(sftpRequest{ID: 17, Op: "hash", Path: p + "/copy.txt"})
+				frame(sftpRequest{ID: 18, Op: "touch", Path: p + "/zero"})
+				frame(sftpRequest{ID: 19, Op: "copy", Path: p + "/zero", Dest: p + "/zero-copy"})
+				frame(sftpRequest{ID: 20, Op: "hash", Path: p + "/zero-copy"})
+				frame(sftpRequest{ID: 21, Op: "copy", Path: p + "/link.txt", Dest: p + "/link-copy"})
+				frame(sftpRequest{ID: 22, Op: "copy", Path: p, Dest: p + "-copy"})
 				input.Write(maskedTerminalFrame(8, []byte{3, 232}))
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
@@ -215,7 +228,7 @@ func TestW45FRemoteSFTPOperations(t *testing.T) {
 					}
 				}
 			}
-			for _, id := range []uint32{1, 2, 3, 4, 5, 6, 7, 9, 10, 13, 14} {
+			for _, id := range []uint32{1, 2, 3, 4, 5, 6, 7, 9, 10, 13, 14, 15, 17, 18, 19, 20} {
 				if results[id].Type != "done" {
 					t.Fatalf("operation %d: %+v", id, results[id])
 				}
@@ -241,6 +254,23 @@ func TestW45FRemoteSFTPOperations(t *testing.T) {
 			}
 			if _, e = os.Stat(p + "/folder"); !os.IsNotExist(e) {
 				t.Fatal("folder not removed", e)
+			}
+			copyBytes, e := os.ReadFile(p + "/copy.txt")
+			if e != nil || string(copyBytes) != "new\n" {
+				t.Fatal("copy bytes", e, string(copyBytes))
+			}
+			copyInfo, e := os.Stat(p + "/copy.txt")
+			if e != nil || copyInfo.Mode().Perm() != 0640 {
+				t.Fatal("copy mode", e)
+			}
+			zero, e := os.Stat(p + "/zero-copy")
+			if e != nil || zero.Size() != 0 {
+				t.Fatal("zero copy", e)
+			}
+			h := sha256.Sum256(copyBytes)
+			z := sha256.Sum256(nil)
+			if results[16].Error != "SFTP_EXISTS" || results[17].Revision != hex.EncodeToString(h[:]) || results[20].Revision != hex.EncodeToString(z[:]) || results[21].Error != "SFTP_REGULAR_FILE_REQUIRED" || results[22].Error != "SFTP_REGULAR_FILE_REQUIRED" {
+				t.Fatal("copy/hash guards", results)
 			}
 			debris, e := filepath.Glob(p + "/.routerforge-upload-*")
 			if e != nil || len(debris) != 0 {

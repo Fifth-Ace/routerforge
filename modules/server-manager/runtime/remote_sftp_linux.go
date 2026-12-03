@@ -96,17 +96,17 @@ func sftpValidRequest(a sftpRequest) bool {
 	if a.Dest != "" && (!sftpPath(a.Dest) || a.Dest == "/") {
 		return false
 	}
-	if a.Op != "rename" && a.Dest != "" || a.Op != "chmod" && a.Mode != "" || a.Op != "edit" && a.Revision != "" {
+	if a.Op != "rename" && a.Op != "copy" && a.Dest != "" || a.Op != "chmod" && a.Mode != "" || a.Op != "edit" && a.Revision != "" {
 		return false
 	}
 	if a.Op != "upload" && a.Op != "edit" && a.Size != 0 {
 		return false
 	}
 	switch a.Op {
-	case "list", "download", "read", "mkdir", "touch", "remove":
+	case "list", "download", "read", "mkdir", "touch", "remove", "hash":
 		return true
-	case "rename":
-		return a.Dest != "" && a.Dest != a.Path
+	case "rename", "copy":
+		return a.Dest != "" && a.Dest != a.Path && !strings.HasPrefix(a.Dest, a.Path+"/")
 	case "chmod":
 		_, ok := sftpMode(a.Mode)
 		return ok
@@ -320,6 +320,128 @@ func sftpUpload(c *sftp.Client, r io.Reader, w *terminalWriter, a sftpRequest) (
 	return "", nil
 }
 
+// Copy through the already authenticated SFTP connection. Bounded buffer, no
+// shell, browser round trip or router-side temporary file. As with upload,
+// standard SFTP rename must refuse existing destinations.
+func sftpCopy(ctx context.Context, c *sftp.Client, w *terminalWriter, a sftpRequest) (string, error) {
+	old, code := sftpRegular(c, a.Path, sftpMaxFile)
+	if code != "" {
+		return code, nil
+	}
+	if old.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
+		return "SFTP_SPECIAL_MODE_UNSUPPORTED", nil
+	}
+	if code = sftpAbsent(c, a.Dest); code != "" {
+		return code, nil
+	}
+	src, e := c.Open(a.Path)
+	if e != nil {
+		return sftpError(e), nil
+	}
+	defer src.Close()
+	st, e := src.Stat()
+	if e != nil || !st.Mode().IsRegular() || st.Size() != old.Size() || !st.ModTime().Equal(old.ModTime()) {
+		return "SFTP_FILE_CHANGED", nil
+	}
+	var nonce [16]byte
+	if _, e = rand.Read(nonce[:]); e != nil {
+		return "SFTP_OPERATION_FAILED", nil
+	}
+	temp := path.Join(path.Dir(a.Dest), ".routerforge-upload-"+hex.EncodeToString(nonce[:]))
+	dst, e := c.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
+	if e != nil {
+		return sftpError(e), nil
+	}
+	published := false
+	defer func() {
+		_ = dst.Close()
+		if !published {
+			_ = c.Remove(temp)
+		}
+	}()
+	if e = dst.Chmod(0600); e != nil {
+		return sftpError(e), nil
+	}
+	buf := make([]byte, sftpChunk)
+	defer clear(buf)
+	var written int64
+	for written < old.Size() {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		want := int64(len(buf))
+		if left := old.Size() - written; left < want {
+			want = left
+		}
+		n, e := io.ReadFull(src, buf[:int(want)])
+		if e != nil || int64(n) != want {
+			return "SFTP_READ_FAILED", nil
+		}
+		m, e := dst.Write(buf[:n])
+		if e != nil || m != n {
+			return "SFTP_WRITE_FAILED", nil
+		}
+		written += int64(m)
+		if e = sftpMessage(w, sftpResponse{ID: a.ID, Type: "progress", Bytes: written, Size: old.Size()}); e != nil {
+			return "", e
+		}
+	}
+	var extra [1]byte
+	if n, e := src.Read(extra[:]); n != 0 || e != io.EOF {
+		return "SFTP_FILE_CHANGED", nil
+	}
+	st, e = src.Stat()
+	if e != nil || st.Size() != old.Size() || !st.ModTime().Equal(old.ModTime()) {
+		return "SFTP_FILE_CHANGED", nil
+	}
+	if e = dst.Chmod(old.Mode().Perm()); e != nil {
+		return sftpError(e), nil
+	}
+	if e = dst.Close(); e != nil {
+		return sftpError(e), nil
+	}
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if code = sftpAbsent(c, a.Dest); code != "" {
+		return code, nil
+	}
+	if e = c.Rename(temp, a.Dest); e != nil {
+		return sftpError(e), nil
+	}
+	published = true
+	return "", nil
+}
+
+func sftpHash(ctx context.Context, c *sftp.Client, w *terminalWriter, a sftpRequest) (string, error) {
+	old, code := sftpRegular(c, a.Path, sftpMaxFile)
+	if code != "" {
+		return code, nil
+	}
+	f, e := c.Open(a.Path)
+	if e != nil {
+		return sftpError(e), nil
+	}
+	defer f.Close()
+	st, e := f.Stat()
+	if e != nil || !st.Mode().IsRegular() || st.Size() != old.Size() || !st.ModTime().Equal(old.ModTime()) {
+		return "SFTP_FILE_CHANGED", nil
+	}
+	h := sha256.New()
+	n, e := io.CopyBuffer(h, io.LimitReader(f, old.Size()+1), make([]byte, sftpChunk))
+	if e != nil || n != old.Size() {
+		return "SFTP_FILE_CHANGED", nil
+	}
+	st, e = f.Stat()
+	if e != nil || st.Size() != old.Size() || !st.ModTime().Equal(old.ModTime()) {
+		return "SFTP_FILE_CHANGED", nil
+	}
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	return "", sftpMessage(w, sftpResponse{ID: a.ID, Type: "done", Revision: hex.EncodeToString(h.Sum(nil)), Size: n})
+}
+
 func sftpOperation(ctx context.Context, c *sftp.Client, r io.Reader, w *terminalWriter, a sftpRequest) (string, error) {
 	send := func(m sftpResponse) error { m.ID = a.ID; return sftpMessage(w, m) }
 	switch a.Op {
@@ -383,6 +505,10 @@ func sftpOperation(ctx context.Context, c *sftp.Client, r io.Reader, w *terminal
 		return "", send(sftpResponse{Type: "done", Revision: hex.EncodeToString(h.Sum(nil)), Size: n})
 	case "upload", "edit":
 		return sftpUpload(c, r, w, a)
+	case "copy":
+		return sftpCopy(ctx, c, w, a)
+	case "hash":
+		return sftpHash(ctx, c, w, a)
 	case "mkdir":
 		if e := c.Mkdir(a.Path); e != nil {
 			return sftpError(e), nil
@@ -517,7 +643,7 @@ func serveSFTP(ctx context.Context, conn net.Conn, c *sftp.Client, r io.Reader, 
 				if e = sftpMessage(w, sftpResponse{ID: a.ID, Type: "error", Error: code}); e != nil {
 					return e
 				}
-			} else if a.Op != "download" && a.Op != "read" {
+			} else if a.Op != "download" && a.Op != "read" && a.Op != "hash" {
 				if e = sftpMessage(w, sftpResponse{ID: a.ID, Type: "done"}); e != nil {
 					return e
 				}

@@ -37,13 +37,44 @@ def browser_test(build, chrome, work):
         query=urllib.parse.parse_qs(urllib.parse.urlsplit(ws.url).query)
         assert model.get('secure') and query['connectionId']==[model['ssh_fixture_id']] and query['etag']==['fixture-etag'],query
         model.setdefault('sftp_calls',[]).append(query)
+        upload=None
         def message(value):
-            assert isinstance(value,str),value
-            a=json.loads(value);ident=a['id'];op=a['op'];model['sftp_ops'].append(op)
+            nonlocal upload
+            def send(ident,kind,**extra):ws.send(json.dumps({'id':ident,'type':kind,**extra}))
+            if isinstance(value,bytes):
+                assert upload is not None
+                upload['data']+=value;assert len(upload['data'])<=upload['size']
+                send(upload['id'],'progress',bytes=len(upload['data']),size=upload['size'])
+                if len(upload['data'])==upload['size']:
+                    directory,name=upload['path'].rsplit('/',1);model['sftp_fs'][directory][name]=upload['data'];send(upload['id'],'done');upload=None
+                return
+            a=json.loads(value);ident=a['id'];op=a['op'];model['sftp_ops'].append(op);model['sftp_requests'].append(a)
+            fs=model['sftp_fs'];path=a.get('path') or '/root'
             if op=='list':
-                ws.send(json.dumps({'id':ident,'type':'meta','path':'/root'}));ws.send(json.dumps({'id':ident,'type':'entry','entry':{'name':'fixture.txt','kind':'file','size':7,'mode':'644','modified':'2026-12-03T12:00:00Z'}}));ws.send(json.dumps({'id':ident,'type':'done'}))
-            elif op=='read':
-                ws.send(json.dumps({'id':ident,'type':'meta','size':7}));ws.send(b'fixture');ws.send(json.dumps({'id':ident,'type':'done','size':7,'revision':'a'*64}))
+                if path not in fs:send(ident,'error',error='SFTP_NOT_FOUND');return
+                send(ident,'meta',path=path)
+                for name,data in fs[path].items():send(ident,'entry',entry={'name':name,'kind':'directory' if data is None else 'file','size':len(data) if data is not None else 0,'mode':'755' if data is None else '644','modified':'2026-12-03T12:00:00Z'})
+                send(ident,'done')
+            elif op in ('read','hash'):
+                directory,name=path.rsplit('/',1);data=fs[directory][name]
+                if op=='read':
+                    send(ident,'meta',size=len(data))
+                    if data:ws.send(data)
+                import hashlib
+                send(ident,'done',size=len(data),revision=hashlib.sha256(data).hexdigest())
+            elif op=='upload':
+                directory,name=path.rsplit('/',1)
+                if name in fs[directory]:send(ident,'error',error='SFTP_EXISTS');return
+                upload={'id':ident,'size':a['size'],'data':b'','path':path};send(ident,'ready',size=a['size'])
+                if a['size']==0:fs[directory][name]=b'';send(ident,'done');upload=None
+            elif op in ('copy','rename'):
+                directory,name=path.rsplit('/',1);target,target_name=a['dest'].rsplit('/',1)
+                if target_name in fs[target]:send(ident,'error',error='SFTP_EXISTS');return
+                data=fs[directory][name];assert data is not None
+                fs[target][target_name]=data
+                if op=='rename':del fs[directory][name]
+                elif data:send(ident,'progress',bytes=len(data),size=len(data))
+                send(ident,'done')
             else:raise AssertionError(op)
         ws.on_message(message);ws.send(json.dumps({'state':'connected','error':''}))
     def route(r):
@@ -324,14 +355,45 @@ def browser_test(build, chrome, work):
                                 panel.get_by_role('button',name='Закрыть терминал' if locale=='ru' else 'Close terminal',exact=True).click();expect(panel).to_have_count(0)
                                 expect(row.locator('.rf-check-summary').get_by_text('● Сессия: не подключено' if locale=='ru' else '● Session: not connected',exact=True)).to_be_visible()
                                 print('W45E_REMOTE_TERMINAL_FIXTURE: PASS / '+locale+' / '+transport,flush=True)
-                                model['sftp_calls']=[];model['sftp_ops']=[]
+                                model['sftp_calls']=[];model['sftp_ops']=[];model['sftp_requests']=[];model['sftp_fs']={'/root':{'fixture.txt':b'fixture','folder':None},'/root/folder':{}};sftp_calls_start=len(model['calls'])
+                                page.evaluate("id=>localStorage.removeItem('rf.sftp.ui.v1.'+id)",sshc['id'])
                                 row.get_by_role('button',name='Открыть файлы' if locale=='ru' else 'Open files',exact=True).click()
                                 files=row.locator('.rf-remote-files');entry=files.get_by_role('button').filter(has_text='fixture.txt');expect(entry).to_have_count(1,timeout=20000);entry.click()
                                 expect(row.locator('.rf-check-summary').get_by_text('● Авторизация: Вход успешен' if locale=='ru' else '● Authentication: Login successful',exact=True)).to_be_visible()
                                 files.get_by_role('button',name='Редактировать текст' if locale=='ru' else 'Edit text',exact=True).click()
                                 expect(files.get_by_label('Содержимое файла' if locale=='ru' else 'File contents',exact=True)).to_have_value('fixture',timeout=15000)
-                                files.get_by_role('button',name='Закрыть файлы' if locale=='ru' else 'Close files',exact=True).click();expect(files).to_have_count(0)
+                                files.locator('.editor-sheet .close').click();expect(files.locator('.editor-sheet')).to_have_count(0)
                                 assert len(model['sftp_calls'])==1 and model['sftp_ops']==['list','read'],model['sftp_ops']
+                                # Commander: one SFTP connection, independent paths.
+                                files.get_by_role('button',name='◫ Commander',exact=True).click();expect(files.locator('.file-pane')).to_have_count(2)
+                                left=files.locator('.file-pane').nth(0);right=files.locator('.file-pane').nth(1)
+                                path_input=right.get_by_label('Путь 2' if locale=='ru' else 'Path 2',exact=True)
+                                expect(path_input).to_have_value('/root',timeout=15000)
+                                path_input.fill('/root/folder');right.get_by_role('button',name='Перейти' if locale=='ru' else 'Go',exact=True).click();expect(right.locator('.pane-status')).to_contain_text('/root/folder')
+                                expect(left.get_by_role('button').filter(has_text='fixture.txt')).to_be_enabled(timeout=15000)
+                                # Native HTML5 drag events with DataTransfer, same-component token.
+                                source=left.get_by_role('button').filter(has_text='fixture.txt');target=right.locator('.drop-zone')
+                                dt=page.evaluate_handle('new DataTransfer()')
+                                source.dispatch_event('dragstart',{'dataTransfer':dt});target.dispatch_event('dragover',{'dataTransfer':dt});target.dispatch_event('drop',{'dataTransfer':dt});source.dispatch_event('dragend',{'dataTransfer':dt});dt.dispose()
+                                expect(right.get_by_role('button').filter(has_text='fixture.txt')).to_be_visible(timeout=15000)
+                                assert any(a['op']=='copy' and a['path']=='/root/fixture.txt' and a['dest']=='/root/folder/fixture.txt' for a in model['sftp_requests']),model['sftp_requests']
+                                assert model['sftp_fs']['/root']['fixture.txt']==model['sftp_fs']['/root/folder']['fixture.txt']==b'fixture'
+                                expect(right.get_by_role('button').filter(has_text='fixture.txt')).to_be_enabled(timeout=15000)
+                                # Desktop -> SFTP: two files, including zero-length, one queue.
+                                target.evaluate('''el=>{const dt=new DataTransfer();dt.items.add(new File(['alpha'],'a.txt'));dt.items.add(new File([],'empty.txt'));el.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:dt}));}''')
+                                expect(right.get_by_role('button').filter(has_text='empty.txt')).to_be_enabled(timeout=15000)
+                                assert model['sftp_fs']['/root/folder']['a.txt']==b'alpha' and model['sftp_fs']['/root/folder']['empty.txt']==b''
+                                assert len(model['sftp_calls'])==1,model['sftp_calls']
+                                # Properties must never call local Admin file endpoints.
+                                right.get_by_role('button').filter(has_text='fixture.txt').click()
+                                files.get_by_role('button',name='Свойства' if locale=='ru' else 'Properties',exact=True).click()
+                                props=files.locator('.properties-drawer');expect(props).to_be_visible()
+                                props.locator('.hash-row button').click();expect(props.locator('.hash-row code')).to_have_text(__import__('hashlib').sha256(b'fixture').hexdigest(),timeout=15000)
+                                props.get_by_role('button',name='×',exact=True).click();expect(props).to_have_count(0)
+                                assert not any('/api/modules/admin/files/' in call for call in model['calls'][sftp_calls_start:]),model['calls'][sftp_calls_start:]
+                                page.set_viewport_size({'width':390,'height':844});assert files.evaluate('(x)=>x.scrollWidth<=x.clientWidth+2'), 'horizontal overflow in remote file manager';page.set_viewport_size({'width':1280,'height':900})
+                                files.get_by_role('button',name='Закрыть файлы' if locale=='ru' else 'Close files',exact=True).click();expect(files).to_have_count(0)
+                                print('W45G_REMOTE_FILES_FIXTURE: PASS / '+locale+' / '+transport,flush=True)
                                 print('W45F_REMOTE_SFTP_FIXTURE: PASS / '+locale+' / '+transport,flush=True)
                                 profile.get_by_role('button',name='Изменить профиль' if locale=='ru' else 'Edit profile',exact=True).click()
                                 expect(user).to_have_value('');expect(profile.get_by_label('Пароль SSH' if locale=='ru' else 'SSH password',exact=True)).to_have_value('')

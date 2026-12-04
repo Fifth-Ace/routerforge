@@ -1,0 +1,13 @@
+# W4.7SM — Software operations
+
+RFS is the execution authority; RouterForge is a thin trusted-SSH RPC client. No extra listener or arbitrary shell API. Inventory remains a read-only snapshot with optional managementVersion=1 and a last-operation record. Existing RFS clients and old inventory are compatible.
+
+## Available capabilities
+- Fixed known systemd units: explicit bounded journalctl query (40 lines / 12000 characters), common credential patterns redacted. Logs may still be sensitive; do not export or share automatically. Unknown units are not executable targets.
+- APT: explicit installed package and exact newer candidate from local cache, simulated apt-get --only-upgrade --no-remove. Only package operation names are returned. No download/install or apt update. No promise of rollback for a future package transaction.
+- Nginx: start/stop/restart only if the standard package-owned forking unit is loaded, without drop-ins, with stable state, permitted manual operations, and trusted unit/binary files. Custom units fail closed. Plans bind action, unit state, unit/binary digest and time bucket; expiry at the next 120-second boundary. A config check (nginx -t -q) is required before start/restart. It may open configured logs. Stop may interrupt hosted traffic. Explicit confirmation required. Plan is revalidated under the existing reverse proxy lock. No config edits or automatic service operations.
+- A pending record is durably written to the private RFS proxy-managed directory before systemctl is invoked; last result is persisted. No replay. A restart is verified using a changed invocation ID or activation timestamp as well as running state. An ambiguous outcome blocks further operations until explicit acknowledgement of a stable observed state. Acknowledgement does not execute any service action. Native operations are not automatically rolled back; inspect the observed state first. This lock does not coordinate manual external systemctl commands.
+- UI: category-scoped counters, all Docker containers in Containers (including grouped children), translated provenance and service states, distinct icon families, honest x-ui family label when fork is ambiguous, service journal and APT preview, action confirmation and read-only refresh.
+
+## Not supported yet
+Actual third-party updates, RFS self-update installation, third-party upstream mapping and version extraction for arbitrary binaries, service actions for non-Nginx applications, autostart changes, live log streaming, multi-server batch actions and recovery backups for package updates. No live service mutation during build or deployment. Test fixtures never operate on production services. Full Linux/Windows browser and CI gates remain mandatory.

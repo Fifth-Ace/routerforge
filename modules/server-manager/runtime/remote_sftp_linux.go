@@ -773,6 +773,31 @@ func validProxyRPC(raw []byte) bool {
 	switch a.Op {
 	case "inventory", "list", "software-inventory", "software-check-updates":
 		return a.Action == "" && a.Name == "" && len(a.Profile) == 0 && a.Token == "" && !a.Confirm && !a.AckFullReload && !a.AckPublicListener
+	case "software-journal", "software-apt-plan":
+		if len(a.Name) < 1 || len(a.Name) > 120 || a.Name[0] < 'a' || a.Name[0] > 'z' || a.Action != "" || len(a.Profile) != 0 || a.Token != "" || a.Confirm || a.AckFullReload || a.AckPublicListener {
+			return false
+		}
+		for _, c := range a.Name {
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '.' || c == '+') {
+				return false
+			}
+		}
+		return true // exact supported unit/package is revalidated by RFS
+	case "software-service-plan", "software-service-apply", "software-service-reconcile":
+		if a.Name != "nginx.service" || len(a.Profile) != 0 || a.AckFullReload || a.AckPublicListener {
+			return false
+		}
+		if a.Op == "software-service-reconcile" {
+			return a.Action == "" && a.Token == "" && a.Confirm
+		}
+		if a.Action != "start" && a.Action != "stop" && a.Action != "restart" {
+			return false
+		}
+		if a.Op == "software-service-plan" {
+			return a.Token == "" && !a.Confirm
+		}
+		_, e := hex.DecodeString(a.Token)
+		return len(a.Token) == 64 && e == nil && a.Token == strings.ToLower(a.Token) && a.Confirm
 	case "recover":
 		return a.Action == "" && a.Name == "" && len(a.Profile) == 0 && a.Token == "" && a.Confirm && a.AckFullReload && a.AckPublicListener
 	case "plan", "apply":

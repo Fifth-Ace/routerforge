@@ -51,6 +51,25 @@ def browser_test(build, chrome, work):
                 data={'inventory':{'schemaVersion':1,'mode':'read_only','mutationsSupported':False,'scannedAt':'2026-12-04T00:00:00Z','updateSource':'local_apt_cache','truncated':False,'warnings':[],'rows':[{'name':'3x-ui','kind':'application','services':[{'name':'x-ui.service','state':'active','enablement':'enabled'}],'packages':[],'containers':[],'evidence':['systemd']},{'name':'Nginx','kind':'application','services':[],'packages':[{'name':'nginx','installed':'1.2','candidate':'1.3','update':'available_cache'}],'containers':[],'evidence':['dpkg']}]}}
                 data['inventory']['rows'].append({'name':'fixture-oneshot.service','kind':'service','services':[{'name':'fixture-oneshot.service','state':'active','substate':'exited','enablement':'enabled'}],'packages':[],'containers':[],'evidence':['systemd']})
                 if op=='software-check-updates':data['inventory']['rows'].append({'name':'RouterForge Server','kind':'application','services':[],'packages':[],'containers':[],'evidence':['revision_marker'],'revision':'a'*40,'channel':'dev','releaseCheck':{'state':'available','candidate':'b'*40,'checkedAt':'2026-12-04T00:00:00Z'}})
+                data['inventory']['managementVersion']=1
+                data['inventory']['lastOperation']=None
+                for item in data['inventory']['rows']:
+                    if item['name']=='3x-ui':item['services'][0]['journal']=True
+                    if item['name']=='Nginx':
+                        item['packages'][0]['preview']=True
+                        item['services']=[{'name':'nginx.service','state':'active','substate':'running','enablement':'enabled','journal':True,'actions':['stop','restart']}]
+            elif op=='software-journal':
+                assert a=={'op':op,'name':'x-ui.service'},a
+                data={'journal':{'name':'x-ui.service','text':'fixture journal entry','limited':True,'sensitive':True}}
+            elif op=='software-apt-plan':
+                assert a=={'op':op,'name':'nginx'},a
+                data={'aptPlan':{'name':'nginx','installed':'1.2','candidate':'1.3','changes':[{'operation':'Inst','package':'nginx'}],'simulationOnly':True}}
+            elif op=='software-service-plan':
+                assert a=={'op':op,'name':'nginx.service','action':'restart'},a
+                data={'servicePlan':{'name':'nginx.service','action':'restart','state':'active','substate':'running','expiresAt':int(__import__('time').time())+120,'token':'c'*64,'disruptive':True,'configCheck':True,'applied':False}}
+            elif op=='software-service-apply':
+                assert a=={'op':op,'name':'nginx.service','action':'restart','token':'c'*64,'confirm':True},a
+                data={'operation':{'name':'nginx.service','action':'restart','state':'applied','observedState':'active'}}
             elif op=='list':data={'profiles':copy.deepcopy(model.get('proxy_profiles',[])),'recoveryRequired':False}
             elif op=='inventory':data={'inventory':{'services':{'nginx':{'binaryPresent':True,'serviceState':'active'}},'nginx':{'state':'parsed','servers':[{'source':'/etc/nginx/conf.d/fixture.conf','names':['fixture.invalid'],'listen':[{'address':'127.0.0.1:8080','tls':False}],'routes':[],'certificates':[]}],'warnings':[]},'tcpListeners':['127.0.0.1:8080']}}
             elif op=='plan':
@@ -505,6 +524,23 @@ def browser_test(build, chrome, work):
                                 row.get_by_role('button',name='Software Manager',exact=True).click()
                                 software=row.locator('.rf-remote-software');expect(software.get_by_text('3x-ui',exact=True)).to_be_visible(timeout=20000)
                                 expect(software.get_by_text('1.2 → 1.3',exact=True)).to_be_visible()
+                                # W4.7SM: bounded journals, simulation, explicit service plan and apply fixture.
+                                software.get_by_role('button',name='Журнал x-ui.service' if locale=='ru' else 'Journal x-ui.service',exact=True).click()
+                                expect(software.get_by_text('fixture journal entry',exact=True)).to_be_visible(timeout=20000)
+                                software.get_by_role('button',name='Закрыть сведения' if locale=='ru' else 'Close details',exact=True).click()
+                                software.get_by_role('button',name='План APT nginx' if locale=='ru' else 'APT plan nginx',exact=True).click()
+                                expect(software.get_by_text('Установка / обновление · nginx' if locale=='ru' else 'Install / upgrade · nginx',exact=True)).to_be_visible(timeout=20000)
+                                software.get_by_role('button',name='Закрыть сведения' if locale=='ru' else 'Close details',exact=True).click()
+                                software.get_by_role('button',name='Перезапустить nginx.service' if locale=='ru' else 'Restart nginx.service',exact=True).click()
+                                execute=software.get_by_role('button',name='Выполнить операцию' if locale=='ru' else 'Execute operation',exact=True)
+                                expect(execute).to_be_disabled(timeout=20000)
+                                assert model['proxy_requests'][-1]=={'op':'software-service-plan','name':'nginx.service','action':'restart'}
+                                software.get_by_role('checkbox',name='Подтверждаю операцию и возможный перерыв' if locale=='ru' else 'I confirm the operation and possible interruption',exact=True).check()
+                                expect(execute).to_be_enabled();execute.click()
+                                expect(software.get_by_text(re.compile('Выполнено, состояние проверено' if locale=='ru' else 'Applied, state verified'))).to_be_visible(timeout=20000)
+                                expect(software.get_by_text('3x-ui',exact=True)).to_be_visible(timeout=20000)
+                                assert [a['op'] for a in model['proxy_requests'][before:]]==['software-inventory','software-journal','software-apt-plan','software-service-plan','software-service-apply','software-inventory'],model['proxy_requests'][before:]
+                                print('W47SM_SOFTWARE_MANAGEMENT: PASS / '+locale+' / '+transport,flush=True)
                                 expect(software.get_by_text('fixture-oneshot.service',exact=True)).to_have_count(0)
                                 software.locator('button[data-category=service]').click();expect(software.get_by_text('fixture-oneshot.service',exact=True).first).to_be_visible()
                                 expect(software.get_by_text('Завершено' if locale=='ru' else 'Completed',exact=True)).to_be_visible()
@@ -515,7 +551,7 @@ def browser_test(build, chrome, work):
                                 software.get_by_role('button',name='Проверить обновления' if locale=='ru' else 'Check updates',exact=True).click();expect(software.get_by_text('RouterForge Server',exact=True)).to_be_visible(timeout=20000)
                                 expect(software.get_by_text('Доступна новая ревизия' if locale=='ru' else 'New revision available',exact=False)).to_be_visible()
                                 software.get_by_role('button',name='Закрыть приложения' if locale=='ru' else 'Close software',exact=True).click();expect(software).to_have_count(0)
-                                assert model['proxy_requests'][before:]==[{'op':'software-inventory'},{'op':'software-check-updates'}],model['proxy_requests'][before:]
+                                assert [a['op'] for a in model['proxy_requests'][before:]]==['software-inventory','software-journal','software-apt-plan','software-service-plan','software-service-apply','software-inventory','software-check-updates'],model['proxy_requests'][before:]
                                 print('W47S_SOFTWARE_INVENTORY: PASS / '+locale+' / '+transport,flush=True)
                                 print('W45F_REMOTE_SFTP_FIXTURE: PASS / '+locale+' / '+transport,flush=True)
                                 profile.get_by_role('button',name='Изменить профиль' if locale=='ru' else 'Edit profile',exact=True).click()

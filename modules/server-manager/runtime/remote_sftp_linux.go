@@ -771,8 +771,25 @@ func validProxyRPC(raw []byte) bool {
 		return false
 	}
 	switch a.Op {
-	case "inventory", "list", "software-inventory", "software-check-updates", "software-update-plan", "software-update-status":
+	case "inventory", "list", "software-inventory", "software-check-updates", "software-update-plan", "software-update-status", "software-package-status":
 		return a.Action == "" && a.Name == "" && len(a.Profile) == 0 && a.Token == "" && !a.Confirm && !a.AckFullReload && !a.AckPublicListener
+	case "software-package-plan", "software-package-start", "software-package-reconcile":
+		if a.Action != "" || len(a.Profile) != 0 || a.AckFullReload || a.AckPublicListener {
+			return false
+		}
+		if a.Op == "software-package-reconcile" {
+			return a.Name == "" && a.Token == "" && a.Confirm
+		}
+		switch a.Name {
+		case "nginx", "nginx-common", "nginx-core", "nginx-full", "caddy", "haproxy":
+		default:
+			return false
+		}
+		if a.Op == "software-package-plan" {
+			return a.Token == "" && !a.Confirm
+		}
+		_, e := hex.DecodeString(a.Token)
+		return len(a.Token) == 64 && e == nil && a.Token == strings.ToLower(a.Token) && a.Confirm
 	case "software-update-start":
 		_, e := hex.DecodeString(a.Token)
 		return a.Action == "" && a.Name == "" && len(a.Profile) == 0 && len(a.Token) == 64 && e == nil && a.Token == strings.ToLower(a.Token) && a.Confirm && !a.AckFullReload && !a.AckPublicListener

@@ -77,7 +77,14 @@ func main() {
 	sshAuthHelper := flag.Bool("ssh-auth-helper", false, "internal isolated authentication check")
 	sshTerminalHelper := flag.Bool("ssh-terminal-helper", false, "internal isolated SSH terminal")
 	sftpHelper := flag.Bool("sftp-helper", false, "internal isolated SFTP subsystem")
+	proxyHelper := flag.Bool("proxy-helper", false, "internal isolated RFS proxy control")
 	flag.Parse()
+	if *proxyHelper {
+		if *sftpHelper || *sshTerminalHelper || *sshAuthHelper || *helperHost != "" || *helperPort != 0 || *hostID != "" || *hostAction != "" || *hostFingerprint != "" || *bindID != "" || *removeID != "" || flag.NArg() != 0 || localSFTPHelper(true) != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if *sftpHelper {
 		if *sshTerminalHelper || *sshAuthHelper || *helperHost != "" || *helperPort != 0 || *hostID != "" || *hostAction != "" || *hostFingerprint != "" || *bindID != "" || *removeID != "" || flag.NArg() != 0 || localSFTPHelper() != nil {
 			os.Exit(1)

@@ -654,7 +654,7 @@ func serveSFTP(ctx context.Context, conn net.Conn, c *sftp.Client, r io.Reader, 
 	}
 }
 
-func runRemoteSFTP(ctx context.Context, conn net.Conn, in sshCheckInput, r io.Reader, w *terminalWriter) error {
+func runRemoteSFTP(ctx context.Context, conn net.Conn, in sshCheckInput, r io.Reader, w *terminalWriter, proxyMode ...bool) error {
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
@@ -700,6 +700,10 @@ func runRemoteSFTP(ctx context.Context, conn net.Conn, in sshCheckInput, r io.Re
 	}
 	client := ssh.NewClient(sc, ch, req)
 	defer client.Close()
+	if len(proxyMode) > 0 && proxyMode[0] {
+		_ = conn.SetDeadline(time.Time{})
+		return serveRFSProxy(ctx, conn, client, r, w)
+	}
 	c, e := sftp.NewClient(client, sftp.MaxPacket(32768), sftp.UseConcurrentReads(false), sftp.UseConcurrentWrites(false))
 	if e != nil {
 		return fail("SSH_SESSION_FAILED")
@@ -709,7 +713,7 @@ func runRemoteSFTP(ctx context.Context, conn net.Conn, in sshCheckInput, r io.Re
 	_ = conn.SetDeadline(time.Time{})
 	return serveSFTP(ctx, conn, c, r, w)
 }
-func localSFTPHelper() error {
+func localSFTPHelper(proxyMode ...bool) error {
 	if os.Geteuid() != 0 {
 		return errSSHCredential
 	}
@@ -738,5 +742,124 @@ func localSFTPHelper() error {
 	return runRemoteSFTP(ctx, conn, in.SSH, struct {
 		io.Reader
 		io.Closer
-	}{reader, os.Stdin}, w)
+	}{reader, os.Stdin}, w, proxyMode...)
+}
+
+// RFS proxy control uses one fixed SSH exec request, not the interactive shell.
+// A request cannot choose the command, executable, path or transport credentials.
+const proxyRPCCommand = "/opt/routerforge-server/manager.sh proxy rpc"
+const proxyRPCRequestLimit = 32 << 10
+const proxyRPCResponseLimit = 256 << 10
+
+type proxyRPCRequest struct {
+	Op                string          `json:"op"`
+	Action            string          `json:"action,omitempty"`
+	Name              string          `json:"name,omitempty"`
+	Profile           json.RawMessage `json:"profile,omitempty"`
+	Token             string          `json:"token,omitempty"`
+	Confirm           bool            `json:"confirm,omitempty"`
+	AckFullReload     bool            `json:"ackFullReload,omitempty"`
+	AckPublicListener bool            `json:"ackPublicListener,omitempty"`
+}
+
+func validProxyRPC(raw []byte) bool {
+	if len(raw) == 0 || len(raw) > proxyRPCRequestLimit || !utf8.Valid(raw) {
+		return false
+	}
+	var a proxyRPCRequest
+	if strictJSON(bytes.NewReader(raw), &a) != nil {
+		return false
+	}
+	switch a.Op {
+	case "inventory", "list":
+		return a.Action == "" && a.Name == "" && len(a.Profile) == 0 && a.Token == "" && !a.Confirm && !a.AckFullReload && !a.AckPublicListener
+	case "recover":
+		return a.Action == "" && a.Name == "" && len(a.Profile) == 0 && a.Token == "" && a.Confirm && a.AckFullReload && a.AckPublicListener
+	case "plan", "apply":
+		if a.Action != "upsert" && a.Action != "disable" && a.Action != "remove" {
+			return false
+		}
+		if len(a.Name) < 1 || len(a.Name) > 40 || a.Name[0] < 'a' || a.Name[0] > 'z' {
+			return false
+		}
+		for _, c := range a.Name {
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+				return false
+			}
+		}
+		if (a.Action == "upsert") != (len(a.Profile) > 0) {
+			return false
+		}
+		if a.Op == "plan" {
+			return a.Token == "" && !a.Confirm && !a.AckFullReload && !a.AckPublicListener
+		}
+		_, e := hex.DecodeString(a.Token)
+		return len(a.Token) == 64 && e == nil && a.Token == strings.ToLower(a.Token) && a.Confirm && a.AckFullReload
+	default:
+		return false
+	}
+}
+
+type proxyRPCBuffer struct {
+	buf      bytes.Buffer
+	overflow bool
+}
+
+func (b *proxyRPCBuffer) Write(p []byte) (int, error) {
+	if len(p) > proxyRPCResponseLimit-b.buf.Len() {
+		b.overflow = true
+		return 0, errors.New("PROXY_RESPONSE_LIMIT")
+	}
+	return b.buf.Write(p)
+}
+
+func serveRFSProxy(ctx context.Context, conn net.Conn, client *ssh.Client, r io.Reader, w *terminalWriter) error {
+	if e := w.state("connected", ""); e != nil {
+		return e
+	}
+	op, raw, e := readTerminalFrame(r)
+	if e != nil {
+		return e
+	}
+	if op != 1 || !validProxyRPC(raw) {
+		return w.state("error", "PROXY_REQUEST_INVALID")
+	}
+	defer clear(raw)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	_ = conn.SetDeadline(time.Now().Add(4 * time.Minute))
+	session, e := client.NewSession()
+	if e != nil {
+		return w.state("error", "PROXY_SSH_SESSION_FAILED")
+	}
+	defer session.Close()
+	// Strict bounded JSON is delivered on stdin; browser fields are never
+	// interpolated into the command string or a shell expression.
+	session.Stdin = bytes.NewReader(raw)
+	var out proxyRPCBuffer
+	session.Stdout = &out
+	session.Stderr = io.Discard
+	if e = session.Run(proxyRPCCommand); e != nil || out.overflow {
+		return w.state("error", "PROXY_REMOTE_RPC_FAILED_OR_OUTCOME_UNKNOWN")
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	var envelope struct {
+		SchemaVersion int             `json:"schemaVersion"`
+		OK            *bool           `json:"ok"`
+		Data          json.RawMessage `json:"data"`
+		Error         string          `json:"error"`
+	}
+	if strictJSON(bytes.NewReader(out.buf.Bytes()), &envelope) != nil || envelope.SchemaVersion != 1 || envelope.OK == nil || (*envelope.OK && len(envelope.Data) == 0) || (!*envelope.OK && envelope.Error == "") {
+		return w.state("error", "PROXY_REMOTE_RPC_INVALID_OR_RFS_UPDATE_REQUIRED")
+	}
+	if _, e = w.Write(out.buf.Bytes()); e != nil {
+		return e
+	}
+	if e = w.state("closed", ""); e != nil {
+		return e
+	}
+	return w.frame(8, []byte{3, 232})
 }

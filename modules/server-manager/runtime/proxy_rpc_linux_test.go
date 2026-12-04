@@ -1,0 +1,160 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"errors"
+	"golang.org/x/crypto/ssh"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestW46CDProxyRPCGuard(t *testing.T) {
+	good := []string{`{"op":"inventory"}`, `{"op":"list"}`, `{"op":"plan","action":"upsert","name":"demo","profile":{}}`, `{"op":"apply","action":"remove","name":"demo","token":"` + strings.Repeat("a", 64) + `","confirm":true,"ackFullReload":true}`, `{"op":"recover","confirm":true,"ackFullReload":true,"ackPublicListener":true}`}
+	bad := []string{`{"op":"exec","command":"id"}`, `{"op":"inventory","path":"/etc/passwd"}`, `{"op":"apply","action":"remove","name":"demo","token":"` + strings.Repeat("a", 64) + `"}`, `{"op":"plan","action":"upsert","name":"x;id","profile":{}}`, `{"op":"plan","action":"remove","name":"demo","profile":{}}`, `{"op":"list","confirm":true}`, `{"op":"recover","confirm":true,"ackFullReload":true}`}
+	for _, s := range good {
+		if !validProxyRPC([]byte(s)) {
+			t.Fatalf("valid request denied: %s", s)
+		}
+	}
+	for _, s := range bad {
+		if validProxyRPC([]byte(s)) {
+			t.Fatalf("invalid request accepted: %s", s)
+		}
+	}
+	if validProxyRPC(bytes.Repeat([]byte("x"), proxyRPCRequestLimit+1)) {
+		t.Fatal("oversize accepted")
+	}
+	var b proxyRPCBuffer
+	if _, e := b.Write(bytes.Repeat([]byte("x"), proxyRPCResponseLimit)); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := b.Write([]byte("x")); e == nil || !b.overflow {
+		t.Fatal("response cap missing")
+	}
+	if proxyRPCCommand != "/opt/routerforge-server/manager.sh proxy rpc" {
+		t.Fatal("unexpected command")
+	}
+	// The runtime entrypoint must reject a forged browser request before using
+	// any catalogue or vault data. The core proxy supplies the internal header.
+	r := httptest.NewRequest(http.MethodGet, "/v1/proxy/ws", nil)
+	w := httptest.NewRecorder()
+	var m monitor
+	m.remoteTerminal(nil, nil, w, r)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("unauthorized status=%d", w.Code)
+	}
+}
+
+func TestW46CDProxyFixedSSHExec(t *testing.T) {
+	_, key, e := ed25519.GenerateKey(rand.Reader)
+	if e != nil {
+		t.Fatal(e)
+	}
+	signer, e := ssh.NewSignerFromKey(key)
+	if e != nil {
+		t.Fatal(e)
+	}
+	cfg := &ssh.ServerConfig{PasswordCallback: func(_ ssh.ConnMetadata, p []byte) (*ssh.Permissions, error) {
+		if string(p) != "fixture" {
+			return nil, errors.New("bad password")
+		}
+		return nil, nil
+	}}
+	cfg.AddHostKey(signer)
+	ln, e := net.Listen("tcp", "127.0.0.1:0")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer ln.Close()
+	done := make(chan error, 1)
+	go func() {
+		conn, e := ln.Accept()
+		if e != nil {
+			done <- e
+			return
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+		sc, channels, requests, e := ssh.NewServerConn(conn, cfg)
+		if e != nil {
+			done <- e
+			return
+		}
+		defer sc.Close()
+		go ssh.DiscardRequests(requests)
+		next, ok := <-channels
+		if !ok || next.ChannelType() != "session" {
+			done <- errors.New("no session")
+			return
+		}
+		ch, reqs, e := next.Accept()
+		if e != nil {
+			done <- e
+			return
+		}
+		defer ch.Close()
+		q, ok := <-reqs
+		if !ok || q.Type != "exec" {
+			done <- errors.New("not fixed exec")
+			return
+		}
+		var cmd struct{ Command string }
+		if ssh.Unmarshal(q.Payload, &cmd) != nil || cmd.Command != proxyRPCCommand {
+			_ = q.Reply(false, nil)
+			done <- errors.New("unexpected exec")
+			return
+		}
+		_ = q.Reply(true, nil)
+		raw, e := io.ReadAll(io.LimitReader(ch, proxyRPCRequestLimit+1))
+		if e != nil || string(raw) != `{"op":"list"}` {
+			done <- errors.New("invalid stdin")
+			return
+		}
+		_, e = ch.Write([]byte(`{"schemaVersion":1,"ok":true,"data":{"profiles":[],"recoveryRequired":false}}`))
+		if e != nil {
+			done <- e
+			return
+		}
+		_, e = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
+		_ = ch.Close()
+		done <- e
+	}()
+	conn, e := net.DialTimeout("tcp", ln.Addr().String(), 3*time.Second)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	sc, channels, requests, e := ssh.NewClientConn(conn, ln.Addr().String(), &ssh.ClientConfig{User: "fixture", Auth: []ssh.AuthMethod{ssh.Password("fixture")}, HostKeyCallback: ssh.FixedHostKey(signer.PublicKey())})
+	if e != nil {
+		t.Fatal(e)
+	}
+	client := ssh.NewClient(sc, channels, requests)
+	defer client.Close()
+	var out bytes.Buffer
+	w := &terminalWriter{out: &out}
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	if e := serveRFSProxy(ctx, conn, client, bytes.NewReader(maskedTerminalFrame(1, []byte(`{"op":"list"}`))), w); e != nil {
+		t.Fatal(e)
+	}
+	if !bytes.Contains(out.Bytes(), []byte(`"recoveryRequired":false`)) || !bytes.Contains(out.Bytes(), []byte(`"state":"closed"`)) {
+		t.Fatalf("missing RPC response: %q", out.Bytes())
+	}
+	select {
+	case e := <-done:
+		if e != nil {
+			t.Fatal(e)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("fixture did not finish")
+	}
+}

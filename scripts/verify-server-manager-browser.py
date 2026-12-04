@@ -33,6 +33,25 @@ def browser_test(build, chrome, work):
                 resize=json.loads(value);assert resize['type']=='resize' and 2<=resize['cols']<=300 and 2<=resize['rows']<=150,resize
         ws.on_message(message)
         ws.send(json.dumps({'state':'connected','error':''}));ws.send(b'fixture-shell$ ')
+    def proxy_route(ws):
+        query=urllib.parse.parse_qs(urllib.parse.urlsplit(ws.url).query)
+        assert model.get('secure') and query['connectionId']==[model['ssh_fixture_id']] and query['etag']==['fixture-etag'],query
+        assert model.get('profile_revision')
+        def message(value):
+            assert isinstance(value,str)
+            a=json.loads(value);model.setdefault('proxy_requests',[]).append(a);op=a['op']
+            if op=='list':data={'profiles':copy.deepcopy(model.get('proxy_profiles',[])),'recoveryRequired':False}
+            elif op=='inventory':data={'inventory':{'services':{'nginx':{'binaryPresent':True,'serviceState':'active'}},'nginx':{'state':'parsed','servers':[{'source':'/etc/nginx/conf.d/fixture.conf','names':['fixture.invalid'],'listen':[{'address':'127.0.0.1:8080','tls':False}],'routes':[],'certificates':[]}],'warnings':[]},'tcpListeners':['127.0.0.1:8080']}}
+            elif op=='plan':
+                assert a['action']=='upsert' and a['profile']['name']=='rf-fixture' and a['profile']['hosts'][0]['domain']=='proxy.fixture.invalid',a
+                model['proxy_plan']=copy.deepcopy(a);data={'token':'a'*64,'diff':'+fixture-plan','fullReload':True,'publicListener':False,'applied':False}
+            elif op=='apply':
+                assert a['confirm'] is True and a['ackFullReload'] is True and a['token']=='a'*64,a
+                assert a['profile']==model['proxy_plan']['profile'],a
+                model['proxy_profiles']=[{'schemaVersion':2,'enabled':True,'spec':copy.deepcopy(a['profile'])}];data={'state':'applied','name':a['name'],'action':a['action']}
+            else:raise AssertionError(a)
+            ws.send(json.dumps({'schemaVersion':1,'ok':True,'data':data}).encode('utf-8'));ws.send(json.dumps({'state':'closed','error':''}))
+        ws.on_message(message);ws.send(json.dumps({'state':'connected','error':''}))
     def sftp_route(ws):
         query=urllib.parse.parse_qs(urllib.parse.urlsplit(ws.url).query)
         assert model.get('secure') and query['connectionId']==[model['ssh_fixture_id']] and query['etag']==['fixture-etag'],query
@@ -145,7 +164,7 @@ def browser_test(build, chrome, work):
         elif model.get('home') and path=='/api/modules/thermal/sensors':v={'sensors':[{'role':'soc','name':'SoC','temp_c':59}]}
         elif path=='/api/platform/foundation/catalog':v={'current':{'etag':'fixture-etag','catalog':model['foundation'],'generation':model['generation']}}
         elif path=='/api/modules/server-manager/health':
-            v={'id':'server-manager','api_version':1,'mode':'catalog-read-only','version':'0.0.0~w4.2.local','monitoring':True,'rfs_api':True,'ssh_host_trust':True,'ssh_credentials':True,'ssh_terminal':bool(model.get('secure')),'sftp':bool(model.get('secure')),'manual_checks':bool(model.get('secure')),'polling_enabled':model['polling']}
+            v={'id':'server-manager','api_version':1,'mode':'catalog-read-only','version':'0.0.0~w4.2.local','monitoring':True,'rfs_api':True,'ssh_host_trust':True,'ssh_credentials':True,'ssh_terminal':bool(model.get('secure')),'sftp':bool(model.get('secure')),'reverse_proxy':bool(model.get('secure')),'manual_checks':bool(model.get('secure')),'polling_enabled':model['polling']}
             if model['mode']=='unavailable' or not model['running']:status=503;v={'installed':model['installed'],'running':False}
         elif path=='/api/modules/server-manager/devices':
             if model['mode']=='error':status=503;v={'error':'CATALOG_UNAVAILABLE'}
@@ -169,7 +188,7 @@ def browser_test(build, chrome, work):
             try:
                 for locale in ('ru','en'):
                     model.update(mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7);start_mutations=len(model['mutations']);start_calls=len(model['calls']);ctx=b.new_context(viewport={'width':1280,'height':900},service_workers='block');ctx.route('**/*',route);ctx.add_init_script("if (window.top === window && ['http:', 'https:'].includes(window.location.protocol) && " + json.dumps([BASE_URL, 'http://192.168.10.1:2233', 'http://routerforge-denied.example']) + ".includes(window.location.origin)) { localStorage.setItem('routerforge.settings', JSON.stringify({locale:"+json.dumps(locale)+"})); localStorage.setItem('routerforge:announcement:server-intro:v1','dismissed'); }")
-                    page=ctx.new_page();page.route_web_socket(re.compile(r'/api/modules/server-manager/terminal/ws\?'),terminal_route);page.route_web_socket(re.compile(r'/api/modules/server-manager/sftp/ws\?'),sftp_route);errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept())
+                    page=ctx.new_page();page.route_web_socket(re.compile(r'/api/modules/server-manager/terminal/ws\?'),terminal_route);page.route_web_socket(re.compile(r'/api/modules/server-manager/sftp/ws\?'),sftp_route);page.route_web_socket(re.compile(r'/api/modules/server-manager/proxy/ws\?'),proxy_route);errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept())
                     try:
                         page.goto(origin+'/integrations',wait_until='domcontentloaded');server_card=page.locator('.integration-card').filter(has=page.get_by_role('heading',name='Серверы' if locale=='ru' else 'Servers',exact=True));expect(server_card).to_be_visible(timeout=15000);server_card.locator('a[href="/server-hub"]').click();pane=page.locator('.rf-server-hub-page');expect(pane.get_by_role('heading',name='Fixture NAS')).to_be_visible(timeout=15000)
                         expect(pane.get_by_text('Доступность не проверялась' if locale=='ru' else 'Availability not checked',exact=True)).to_be_visible();expect(page.locator('nav.main-nav a[href="/integrations"].active')).to_be_visible();expect(page.locator('.global-tree-row a[href="/server-hub"]')).to_be_visible()
@@ -394,6 +413,21 @@ def browser_test(build, chrome, work):
                                 page.set_viewport_size({'width':390,'height':844});assert files.evaluate('(x)=>x.scrollWidth<=x.clientWidth+2'), 'horizontal overflow in remote file manager';page.set_viewport_size({'width':1280,'height':900})
                                 files.get_by_role('button',name='Закрыть файлы' if locale=='ru' else 'Close files',exact=True).click();expect(files).to_have_count(0)
                                 print('W45G_REMOTE_FILES_FIXTURE: PASS / '+locale+' / '+transport,flush=True)
+                                model['proxy_requests']=[];model['proxy_profiles']=[]
+                                row.get_by_role('button',name='Reverse Proxy Manager',exact=True).click()
+                                proxy_panel=row.locator('.rf-remote-proxy');new_profile=proxy_panel.get_by_role('button',name='Новый профиль' if locale=='ru' else 'New profile',exact=True);expect(new_profile).to_be_enabled(timeout=20000);new_profile.click()
+                                proxy_panel.get_by_label('Имя профиля' if locale=='ru' else 'Profile name',exact=True).fill('rf-fixture')
+                                proxy_panel.get_by_label('Домен 1' if locale=='ru' else 'Domain 1',exact=True).fill('proxy.fixture.invalid')
+                                proxy_panel.get_by_role('button',name='Проверить и построить план' if locale=='ru' else 'Validate and plan',exact=True).click()
+                                expect(proxy_panel.locator('.plan pre')).to_have_text('+fixture-plan',timeout=20000)
+                                apply_button=proxy_panel.get_by_role('button',name='Применить' if locale=='ru' else 'Apply',exact=True);expect(apply_button).to_be_disabled()
+                                assert [a['op'] for a in model['proxy_requests']]==['list','plan'],model['proxy_requests']
+                                proxy_panel.get_by_label('Подтверждаю полный reload' if locale=='ru' else 'I acknowledge full reload',exact=True).check();expect(apply_button).to_be_enabled();apply_button.click()
+                                expect(proxy_panel.get_by_text('Профиль применён и проверен.' if locale=='ru' else 'Profile applied and verified.',exact=True)).to_be_visible(timeout=20000)
+                                assert [a['op'] for a in model['proxy_requests']]==['list','plan','apply','list'],model['proxy_requests']
+                                proxy_panel.get_by_role('button',name='Инвентаризация' if locale=='ru' else 'Inventory',exact=True).click();expect(proxy_panel.get_by_text('fixture.invalid',exact=True)).to_be_visible(timeout=20000)
+                                proxy_panel.get_by_role('button',name='Закрыть' if locale=='ru' else 'Close',exact=True).click();expect(proxy_panel).to_have_count(0)
+                                print('W46CD_PROXY_UI_FIXTURE: PASS / '+locale+' / '+transport,flush=True)
                                 print('W45F_REMOTE_SFTP_FIXTURE: PASS / '+locale+' / '+transport,flush=True)
                                 profile.get_by_role('button',name='Изменить профиль' if locale=='ru' else 'Edit profile',exact=True).click()
                                 expect(user).to_have_value('');expect(profile.get_by_label('Пароль SSH' if locale=='ru' else 'SSH password',exact=True)).to_have_value('')

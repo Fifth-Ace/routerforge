@@ -240,6 +240,8 @@ func (m *monitor) remoteTerminal(h *hostTrust, store catalogueReader, w http.Res
 	slot, helper := id, "--ssh-terminal-helper"
 	if r.URL.EscapedPath() == "/v1/sftp/ws" {
 		slot, helper = id+"/sftp", "--sftp-helper"
+	} else if r.URL.EscapedPath() == "/v1/proxy/ws" {
+		slot, helper = id+"/proxy", "--proxy-helper"
 	}
 	if !takeTerminal(slot) {
 		fail(429, "TERMINAL_BUSY")
@@ -312,7 +314,7 @@ func (m *monitor) remoteTerminal(h *hostTrust, store catalogueReader, w http.Res
 		return
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
-	if helper == "--sftp-helper" {
+	if helper == "--sftp-helper" || helper == "--proxy-helper" {
 		cmd.Env = append(os.Environ(), "GOMEMLIMIT=64MiB")
 	}
 	stdin, err := cmd.StdinPipe()

@@ -46,9 +46,11 @@ def browser_test(build, chrome, work):
                 ws.close(code=1011,reason='fixture RPC unavailable')
                 return
             model.setdefault('proxy_requests',[]).append(a);op=a['op']
-            if op=='software-inventory':
-                assert a=={'op':'software-inventory'},a
+            if op in ('software-inventory','software-check-updates'):
+                assert a=={'op':op},a
                 data={'inventory':{'schemaVersion':1,'mode':'read_only','mutationsSupported':False,'scannedAt':'2026-12-04T00:00:00Z','updateSource':'local_apt_cache','truncated':False,'warnings':[],'rows':[{'name':'3x-ui','kind':'application','services':[{'name':'x-ui.service','state':'active','enablement':'enabled'}],'packages':[],'containers':[],'evidence':['systemd']},{'name':'Nginx','kind':'application','services':[],'packages':[{'name':'nginx','installed':'1.2','candidate':'1.3','update':'available_cache'}],'containers':[],'evidence':['dpkg']}]}}
+                data['inventory']['rows'].append({'name':'fixture-oneshot.service','kind':'service','services':[{'name':'fixture-oneshot.service','state':'active','substate':'exited','enablement':'enabled'}],'packages':[],'containers':[],'evidence':['systemd']})
+                if op=='software-check-updates':data['inventory']['rows'].append({'name':'RouterForge Server','kind':'application','services':[],'packages':[],'containers':[],'evidence':['revision_marker'],'revision':'a'*40,'channel':'dev','releaseCheck':{'state':'available','candidate':'b'*40,'checkedAt':'2026-12-04T00:00:00Z'}})
             elif op=='list':data={'profiles':copy.deepcopy(model.get('proxy_profiles',[])),'recoveryRequired':False}
             elif op=='inventory':data={'inventory':{'services':{'nginx':{'binaryPresent':True,'serviceState':'active'}},'nginx':{'state':'parsed','servers':[{'source':'/etc/nginx/conf.d/fixture.conf','names':['fixture.invalid'],'listen':[{'address':'127.0.0.1:8080','tls':False}],'routes':[],'certificates':[]}],'warnings':[]},'tcpListeners':['127.0.0.1:8080']}}
             elif op=='plan':
@@ -503,11 +505,17 @@ def browser_test(build, chrome, work):
                                 row.get_by_role('button',name='Software Manager',exact=True).click()
                                 software=row.locator('.rf-remote-software');expect(software.get_by_text('3x-ui',exact=True)).to_be_visible(timeout=20000)
                                 expect(software.get_by_text('1.2 → 1.3',exact=True)).to_be_visible()
+                                expect(software.get_by_text('fixture-oneshot.service',exact=True)).to_have_count(0)
+                                software.locator('button[data-category=service]').click();expect(software.get_by_text('fixture-oneshot.service',exact=True).first).to_be_visible()
+                                expect(software.get_by_text('Завершено' if locale=='ru' else 'Completed',exact=True)).to_be_visible()
+                                software.locator('button[data-category=application]').click();expect(software.get_by_text('3x-ui',exact=True)).to_be_visible()
                                 software.get_by_label('Только обновления' if locale=='ru' else 'Updates only',exact=True).check()
                                 expect(software.get_by_text('3x-ui',exact=True)).to_have_count(0);expect(software.get_by_text('Nginx',exact=True)).to_be_visible()
                                 page.set_viewport_size({'width':390,'height':844});assert software.evaluate('(x)=>x.scrollWidth<=x.clientWidth+2'),'software workspace overflow';page.set_viewport_size({'width':1280,'height':900})
+                                software.get_by_role('button',name='Проверить обновления' if locale=='ru' else 'Check updates',exact=True).click();expect(software.get_by_text('RouterForge Server',exact=True)).to_be_visible(timeout=20000)
+                                expect(software.get_by_text('Доступна новая ревизия' if locale=='ru' else 'New revision available',exact=False)).to_be_visible()
                                 software.get_by_role('button',name='Закрыть приложения' if locale=='ru' else 'Close software',exact=True).click();expect(software).to_have_count(0)
-                                assert model['proxy_requests'][before:]==[{'op':'software-inventory'}],model['proxy_requests'][before:]
+                                assert model['proxy_requests'][before:]==[{'op':'software-inventory'},{'op':'software-check-updates'}],model['proxy_requests'][before:]
                                 print('W47S_SOFTWARE_INVENTORY: PASS / '+locale+' / '+transport,flush=True)
                                 print('W45F_REMOTE_SFTP_FIXTURE: PASS / '+locale+' / '+transport,flush=True)
                                 profile.get_by_role('button',name='Изменить профиль' if locale=='ru' else 'Edit profile',exact=True).click()

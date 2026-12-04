@@ -17,8 +17,8 @@ import (
 )
 
 func TestW46CDProxyRPCGuard(t *testing.T) {
-	good := []string{`{"op":"software-inventory"}`, `{"op":"inventory"}`, `{"op":"list"}`, `{"op":"plan","action":"upsert","name":"demo","profile":{}}`, `{"op":"apply","action":"remove","name":"demo","token":"` + strings.Repeat("a", 64) + `","confirm":true,"ackFullReload":true}`, `{"op":"recover","confirm":true,"ackFullReload":true,"ackPublicListener":true}`}
-	bad := []string{`{"op":"software-inventory","confirm":true}`, `{"op":"software-inventory","command":"id"}`, `{"op":"exec","command":"id"}`, `{"op":"inventory","path":"/etc/passwd"}`, `{"op":"apply","action":"remove","name":"demo","token":"` + strings.Repeat("a", 64) + `"}`, `{"op":"plan","action":"upsert","name":"x;id","profile":{}}`, `{"op":"plan","action":"remove","name":"demo","profile":{}}`, `{"op":"list","confirm":true}`, `{"op":"recover","confirm":true,"ackFullReload":true}`}
+	good := []string{`{"op":"software-check-updates"}`, `{"op":"software-inventory"}`, `{"op":"inventory"}`, `{"op":"list"}`, `{"op":"plan","action":"upsert","name":"demo","profile":{}}`, `{"op":"apply","action":"remove","name":"demo","token":"` + strings.Repeat("a", 64) + `","confirm":true,"ackFullReload":true}`, `{"op":"recover","confirm":true,"ackFullReload":true,"ackPublicListener":true}`}
+	bad := []string{`{"op":"software-check-updates","command":"id"}`, `{"op":"software-check-updates","confirm":true}`, `{"op":"software-inventory","confirm":true}`, `{"op":"software-inventory","command":"id"}`, `{"op":"exec","command":"id"}`, `{"op":"inventory","path":"/etc/passwd"}`, `{"op":"apply","action":"remove","name":"demo","token":"` + strings.Repeat("a", 64) + `"}`, `{"op":"plan","action":"upsert","name":"x;id","profile":{}}`, `{"op":"plan","action":"remove","name":"demo","profile":{}}`, `{"op":"list","confirm":true}`, `{"op":"recover","confirm":true,"ackFullReload":true}`}
 	for _, s := range good {
 		if !validProxyRPC([]byte(s)) {
 			t.Fatalf("valid request denied: %s", s)

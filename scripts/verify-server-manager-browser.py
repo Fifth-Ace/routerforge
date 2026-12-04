@@ -428,6 +428,19 @@ def browser_test(build, chrome, work):
                                 proxy_panel.get_by_role('button',name='Инвентаризация' if locale=='ru' else 'Inventory',exact=True).click();expect(proxy_panel.get_by_text('fixture.invalid',exact=True)).to_be_visible(timeout=20000)
                                 proxy_panel.get_by_role('button',name='Закрыть' if locale=='ru' else 'Close',exact=True).click();expect(proxy_panel).to_have_count(0)
                                 print('W46CD_PROXY_UI_FIXTURE: PASS / '+locale+' / '+transport,flush=True)
+                                # W4.7: transfer a real v2 profile through download and import.
+                                row.get_by_role('button',name='Reverse Proxy Manager',exact=True).click();proxy_panel=row.locator('.rf-remote-proxy')
+                                expect(proxy_panel.get_by_role('button',name='Экспорт JSON' if locale=='ru' else 'Export JSON',exact=True)).to_be_enabled(timeout=20000)
+                                with page.expect_download() as downloaded:
+                                    proxy_panel.get_by_role('button',name='Экспорт JSON' if locale=='ru' else 'Export JSON',exact=True).click()
+                                proxy_doc=json.loads(Path(downloaded.value.path()).read_text(encoding='utf-8'));assert proxy_doc['format']=='routerforge-proxy-profile' and proxy_doc['profile']==model['proxy_profiles'][0]['spec'],proxy_doc
+                                calls=len(model['proxy_requests']);proxy_panel.locator('input[type=file]').set_input_files({'name':'profile.json','mimeType':'application/json','buffer':json.dumps(proxy_doc).encode()})
+                                expect(proxy_panel.get_by_label('Имя профиля' if locale=='ru' else 'Profile name',exact=True)).to_have_value('rf-fixture',timeout=15000)
+                                assert len(model['proxy_requests'])==calls,'import must not mutate remote server'
+                                proxy_panel.get_by_role('button',name='Развернуть' if locale=='ru' else 'Expand',exact=True).click();expect(proxy_panel).to_have_class(re.compile(r'\bexpanded\b'))
+                                page.set_viewport_size({'width':390,'height':844});assert proxy_panel.evaluate('(x)=>x.scrollWidth<=x.clientWidth+2'),'proxy workspace overflow';page.set_viewport_size({'width':1280,'height':900})
+                                proxy_panel.get_by_role('button',name='Свернуть' if locale=='ru' else 'Restore',exact=True).click();proxy_panel.get_by_role('button',name='Закрыть' if locale=='ru' else 'Close',exact=True).click();expect(proxy_panel).to_have_count(0)
+                                print('W47_PROXY_TRANSFER: PASS / '+locale+' / '+transport,flush=True)
                                 print('W45F_REMOTE_SFTP_FIXTURE: PASS / '+locale+' / '+transport,flush=True)
                                 profile.get_by_role('button',name='Изменить профиль' if locale=='ru' else 'Edit profile',exact=True).click()
                                 expect(user).to_have_value('');expect(profile.get_by_label('Пароль SSH' if locale=='ru' else 'SSH password',exact=True)).to_have_value('')
@@ -470,6 +483,36 @@ def browser_test(build, chrome, work):
                                     print('W45C_LOCAL_IP_HTTP_FIXTURE: PASS / '+locale,flush=True)
                                 else:
                                     print('W45C_SSH_CREDENTIAL_HTTPS_FIXTURE: PASS / '+locale,flush=True)
+                                # W4.7: real UI import, explicit preview/confirmation, idempotent reimport.
+                                click('← Все серверы','← All servers');expect(pane.locator('.rf-overview')).to_be_visible()
+                                did='11111111-1111-4111-8111-111111111111';cid='22222222-2222-4222-8222-222222222222';eid='33333333-3333-4333-8333-333333333333'
+                                snapshot={'format':'routerforge-server-catalog','schemaVersion':1,'source':{'generation':41,'etag':'source-etag'},'omittedCustomPaths':0,'devices':[{'id':did,'name':'Imported VPS','kind':'linux','tags':['transfer'],'enabled':True,'revision':9}],'connections':[{'id':cid,'deviceId':did,'protocol':'https','adapterId':'rfs-api','transport':'direct','endpoints':[{'id':eid,'scope':'external','scheme':'https','host':'transfer.example.org','port':2233,'priority':0,'trustProfileRef':None}],'credentialRef':None,'enabled':True,'purpose':'monitor','timeoutMs':5000}],'checkPolicies':[{'connectionId':cid,'intervalSec':60,'timeoutMs':3000,'maxRetries':0,'backoffSec':30,'enabled':True}]}
+                                upload={'name':'catalog.json','mimeType':'application/json','buffer':json.dumps(snapshot).encode()}
+                                before=len(model['mutations']);click('Перенос каталогов','Catalogue transfer');transfer=pane.locator('.rf-server-transfer');expect(transfer.locator('input[type=file]')).to_be_enabled(timeout=15000);transfer.locator('input[type=file]').set_input_files(upload)
+                                plan_button=transfer.get_by_role('button',name='Проверить план импорта' if locale=='ru' else 'Validate import plan',exact=True);expect(plan_button).to_be_enabled(timeout=15000);assert len(model['mutations'])==before
+                                plan_button.click();save=transfer.get_by_role('button',name='Сохранить импорт' if locale=='ru' else 'Save import',exact=True);expect(save).to_be_disabled(timeout=15000);assert model['mutations'][before:]==['preview']
+                                transfer.get_by_label('Подтверждаю показанные изменения' if locale=='ru' else 'I acknowledge the reviewed changes',exact=True).check();expect(save).to_be_enabled();save.click()
+                                expect(pane.get_by_role('heading',name='Imported VPS',exact=True)).to_be_visible(timeout=15000);assert model['mutations'][before:]==['preview','save'],model['mutations']
+                                assert next(d for d in model['foundation']['devices'] if d['id']==did)['enabled'] is False
+                                imported=next(c for c in model['foundation']['connections'] if c['id']==cid);assert imported['enabled'] is False and imported['credentialRef'] is None and imported['endpoints'][0]['trustProfileRef'] is None
+                                assert next(p for p in model['foundation']['checkPolicies'] if p['connectionId']==cid)['enabled'] is False
+                                click('Перенос каталогов','Catalogue transfer');transfer=pane.locator('.rf-server-transfer');expect(transfer.locator('input[type=file]')).to_be_enabled(timeout=15000);transfer.locator('input[type=file]').set_input_files(upload)
+                                expect(transfer.get_by_text('Нет изменений для сохранения.' if locale=='ru' else 'No changes to save.',exact=True)).to_be_visible(timeout=15000);expect(transfer.get_by_role('button',name='Проверить план импорта' if locale=='ru' else 'Validate import plan',exact=True)).to_be_disabled()
+                                transfer.get_by_role('button',name='Снять выбор' if locale=='ru' else 'Clear selection',exact=True).click();transfer.get_by_role('checkbox',name=re.compile('Imported VPS')).check()
+                                with page.expect_download() as downloaded:
+                                    transfer.get_by_role('button',name='Экспортировать JSON' if locale=='ru' else 'Export JSON',exact=True).click()
+                                exported=json.loads(Path(downloaded.value.path()).read_text(encoding='utf-8'));assert [d['id'] for d in exported['devices']]==[did] and exported['connections'][0]['credentialRef'] is None and exported['connections'][0]['endpoints'][0]['trustProfileRef'] is None
+                                # Explicit conflict choice, then reject a stale revision without save.
+                                modified=copy.deepcopy(snapshot);modified['devices'][0]['name']='Updated VPS'
+                                transfer.locator('input[type=file]').set_input_files({'name':'conflict.json','mimeType':'application/json','buffer':json.dumps(modified).encode()})
+                                expect(transfer.locator('.rows .row').filter(has_text='Updated VPS')).to_be_visible(timeout=15000)
+                                choice=transfer.get_by_label('Разрешение конфликта' if locale=='ru' else 'Conflict resolution',exact=True);expect(choice).to_have_value('local',timeout=15000)
+                                expect(choice).to_have_count(1)
+                                plan_button=transfer.get_by_role('button',name='Проверить план импорта' if locale=='ru' else 'Validate import plan',exact=True);expect(plan_button).to_be_disabled();choice.select_option('source');expect(plan_button).to_be_enabled();plan_button.click()
+                                save=transfer.get_by_role('button',name='Сохранить импорт' if locale=='ru' else 'Save import',exact=True);expect(save).to_be_disabled(timeout=15000);transfer.get_by_label('Подтверждаю показанные изменения' if locale=='ru' else 'I acknowledge the reviewed changes',exact=True).check();model['generation']+=1;save.click()
+                                expect(transfer.get_by_role('alert')).to_contain_text('CATALOG_CHANGED_REFRESH_REQUIRED',timeout=15000);assert next(d for d in model['foundation']['devices'] if d['id']==did)['name']=='Imported VPS'
+                                transfer.get_by_role('button',name='Закрыть перенос' if locale=='ru' else 'Close transfer',exact=True).click();assert model['mutations'][before:]==['preview','save','preview']
+                                print('W47_CATALOG_TRANSFER: PASS / '+locale+' / '+transport,flush=True)
                             finally:
                                 page.goto('about:blank');origin=BASE_URL;model['secure']=False;model['local_http']=False
                         model.update(secure=True,local_http=False,mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7,credential_actions=[],profile_revision='',ssh_fixture_id=sshc['id'])
@@ -497,7 +540,7 @@ def browser_test(build, chrome, work):
                         raise
                     finally:ctx.close()
             finally:b.close()
-        assert len(model['mutations'])==38,model['mutations'];assert '/api/modules/server-manager/devices' in model['calls'];print('W44_BROWSER_FIXTURE: PASS / RU EN / INTEGRATIONS NAVIGATION / RFS METRICS / HTTP SECRET ENTRY BLOCKED / W43 REGRESSION',flush=True)
+        assert len(model['mutations'])==50,model['mutations'];assert '/api/modules/server-manager/devices' in model['calls'];print('W44_BROWSER_FIXTURE: PASS / RU EN / INTEGRATIONS NAVIGATION / RFS METRICS / HTTP SECRET ENTRY BLOCKED / W43 REGRESSION',flush=True)
         print('W44D_BROWSER_FIXTURE: PASS / RU EN / COMPACT DASHBOARD / RESOURCE HISTORY / RFS WIZARD / W43 W44 REGRESSION',flush=True)
         print('W44D2_BROWSER_FIXTURE: PASS / RU EN / BOUNDED CARDS / SVG GAUGES / DETAIL NAVIGATION / GAP-AWARE CHARTS',flush=True)
         # Preserve the workflow success contract after every W44/W43 assertion.

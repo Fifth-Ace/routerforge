@@ -771,7 +771,7 @@ func validProxyRPC(raw []byte) bool {
 		return false
 	}
 	switch a.Op {
-	case "inventory", "list":
+	case "inventory", "list", "software-inventory":
 		return a.Action == "" && a.Name == "" && len(a.Profile) == 0 && a.Token == "" && !a.Confirm && !a.AckFullReload && !a.AckPublicListener
 	case "recover":
 		return a.Action == "" && a.Name == "" && len(a.Profile) == 0 && a.Token == "" && a.Confirm && a.AckFullReload && a.AckPublicListener

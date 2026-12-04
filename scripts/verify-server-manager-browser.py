@@ -46,7 +46,10 @@ def browser_test(build, chrome, work):
                 ws.close(code=1011,reason='fixture RPC unavailable')
                 return
             model.setdefault('proxy_requests',[]).append(a);op=a['op']
-            if op=='list':data={'profiles':copy.deepcopy(model.get('proxy_profiles',[])),'recoveryRequired':False}
+            if op=='software-inventory':
+                assert a=={'op':'software-inventory'},a
+                data={'inventory':{'schemaVersion':1,'mode':'read_only','mutationsSupported':False,'scannedAt':'2026-12-04T00:00:00Z','updateSource':'local_apt_cache','truncated':False,'warnings':[],'rows':[{'name':'3x-ui','kind':'application','services':[{'name':'x-ui.service','state':'active','enablement':'enabled'}],'packages':[],'containers':[],'evidence':['systemd']},{'name':'Nginx','kind':'application','services':[],'packages':[{'name':'nginx','installed':'1.2','candidate':'1.3','update':'available_cache'}],'containers':[],'evidence':['dpkg']}]}}
+            elif op=='list':data={'profiles':copy.deepcopy(model.get('proxy_profiles',[])),'recoveryRequired':False}
             elif op=='inventory':data={'inventory':{'services':{'nginx':{'binaryPresent':True,'serviceState':'active'}},'nginx':{'state':'parsed','servers':[{'source':'/etc/nginx/conf.d/fixture.conf','names':['fixture.invalid'],'listen':[{'address':'127.0.0.1:8080','tls':False}],'routes':[],'certificates':[]}],'warnings':[]},'tcpListeners':['127.0.0.1:8080']}}
             elif op=='plan':
                 assert a['action']=='upsert' and a['profile']['name']=='rf-fixture' and a['profile']['hosts'][0]['domain']=='proxy.fixture.invalid',a
@@ -449,7 +452,7 @@ def browser_test(build, chrome, work):
                                 print('W47_PROXY_TRANSFER: PASS / '+locale+' / '+transport,flush=True)
                                 # W4.7UX: persistent terminal and SFTP, one short RPC, one visible workspace pane.
                                 model['terminal_calls']=[];model['terminal_input']=bytearray();model['sftp_calls']=[];model['sftp_ops']=[];model['sftp_requests']=[];model['proxy_requests']=[]
-                                expect(row.locator('.rf-tool-card')).to_have_count(3)
+                                expect(row.locator('.rf-tool-card')).to_have_count(4)
                                 cards=row.locator('.rf-tool-card')
                                 assert cards.first.evaluate("e=>e.getBoundingClientRect().height>95 && e.querySelector('svg')!==null"),'tool card visual contract'
                                 row.get_by_role('button',name='Открыть терминал' if locale=='ru' else 'Open terminal',exact=True).click()
@@ -495,6 +498,17 @@ def browser_test(build, chrome, work):
                                 proxy_panel.get_by_role('button',name='Закрыть' if locale=='ru' else 'Close',exact=True).click();expect(proxy_panel).to_have_count(0);expect(terminal).to_be_visible()
                                 terminal.get_by_role('button',name='Закрыть терминал' if locale=='ru' else 'Close terminal',exact=True).click();expect(workspace).to_have_count(0)
                                 print('W47UX_WORKSPACE_PERSISTENCE: PASS / '+locale+' / '+transport,flush=True)
+                                # W4.7S: one read-only inventory RPC, no mutations.
+                                before=len(model['proxy_requests'])
+                                row.get_by_role('button',name='Software Manager',exact=True).click()
+                                software=row.locator('.rf-remote-software');expect(software.get_by_text('3x-ui',exact=True)).to_be_visible(timeout=20000)
+                                expect(software.get_by_text('1.2 → 1.3',exact=True)).to_be_visible()
+                                software.get_by_label('Только обновления' if locale=='ru' else 'Updates only',exact=True).check()
+                                expect(software.get_by_text('3x-ui',exact=True)).to_have_count(0);expect(software.get_by_text('Nginx',exact=True)).to_be_visible()
+                                page.set_viewport_size({'width':390,'height':844});assert software.evaluate('(x)=>x.scrollWidth<=x.clientWidth+2'),'software workspace overflow';page.set_viewport_size({'width':1280,'height':900})
+                                software.get_by_role('button',name='Закрыть приложения' if locale=='ru' else 'Close software',exact=True).click();expect(software).to_have_count(0)
+                                assert model['proxy_requests'][before:]==[{'op':'software-inventory'}],model['proxy_requests'][before:]
+                                print('W47S_SOFTWARE_INVENTORY: PASS / '+locale+' / '+transport,flush=True)
                                 print('W45F_REMOTE_SFTP_FIXTURE: PASS / '+locale+' / '+transport,flush=True)
                                 profile.get_by_role('button',name='Изменить профиль' if locale=='ru' else 'Edit profile',exact=True).click()
                                 expect(user).to_have_value('');expect(profile.get_by_label('Пароль SSH' if locale=='ru' else 'SSH password',exact=True)).to_have_value('')

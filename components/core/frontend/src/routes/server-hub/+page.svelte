@@ -7,6 +7,7 @@
   import RemoteTerminal from './RemoteTerminal.svelte';
   import RemoteFiles from './RemoteFiles.svelte';
   import RemoteProxy from './RemoteProxy.svelte';
+  import RemoteSoftware from './RemoteSoftware.svelte';
   import ServerTransfer from './ServerTransfer.svelte';
   import { metricValues, latestMetrics, preferredInterface, historySeries, deviceStatus, chartWindow, chartCeiling } from '$lib/server-dashboard.js';
   import { settings } from '$lib/stores/settings.js';
@@ -17,8 +18,8 @@
   let credentialEditor = null, credentialToken = '', credentialBusy = false;
   let localAccessAllowed = false, localHTTPAllowed = false;
   let manualResults={}, manualBusyId='', manualController, sshSignals={};
-  let terminalId='', terminalState='closed', filesId='', proxyId='', transferOpen=false, workspaceTabs={}, workspaceExpanded='';
-  $: if(workspaceExpanded&&![terminalId,filesId,proxyId].includes(workspaceExpanded))workspaceExpanded='';
+  let terminalId='', terminalState='closed', filesId='', proxyId='', softwareId='', transferOpen=false, workspaceTabs={}, workspaceExpanded='';
+  $: if(workspaceExpanded&&![terminalId,filesId,proxyId,softwareId].includes(workspaceExpanded))workspaceExpanded='';
   $: secureCredentialUI = typeof window !== 'undefined' && $authState.ready && $authState.authenticated && ((localAccessAllowed && !$authState.required) || (window.location.protocol === 'https:' && $authState.required && $authState.user === 'root'));
   $: if(!secureCredentialUI) credentialToken='';
   let service = null, checks = [], limited = false, issue = '', notice = '', editor = null, revision = null;
@@ -43,13 +44,14 @@
   function closeTerminal(){terminalId='';terminalState='closed';}
   function closeFiles(){filesId='';}
   function closeProxy(){proxyId='';}
-  function closeRemoteViews(){closeTerminal();closeFiles();closeProxy();transferOpen=false;workspaceTabs={};workspaceExpanded='';}
+  function closeSoftware(){softwareId='';}
+  function closeRemoteViews(){closeTerminal();closeFiles();closeProxy();closeSoftware();transferOpen=false;workspaceTabs={};workspaceExpanded='';}
   function selectWorkspaceTool(id,tool){workspaceTabs={...workspaceTabs,[id]:tool};}
   function openWorkspaceTool(tool,d,c){
     if(busy||editor||credentialEditor||credentialBusy||!terminalAllowed(d,c,secureCredentialUI,manualResults[c.id]))return;
-    const current=tool==='terminal'?terminalId:tool==='files'?filesId:proxyId;
+    const current=tool==='terminal'?terminalId:tool==='files'?filesId:tool==='proxy'?proxyId:softwareId;
     if(current&&current!==c.id){issue=tr('Этот инструмент уже открыт для другого подключения. Закройте его перед переключением.','This tool is open for another connection. Close it before switching connections.');return;}
-    if(!current){if(tool==='terminal')openTerminal(d,c);else if(tool==='files')openFiles(d,c);else if(tool==='proxy')proxyId=c.id;else return;}
+    if(!current){if(tool==='terminal')openTerminal(d,c);else if(tool==='files')openFiles(d,c);else if(tool==='proxy')proxyId=c.id;else if(tool==='software')softwareId=c.id;else return;}
     selectWorkspaceTool(c.id,tool);
   }
   function openTransfer(){if(!secureCredentialUI||busy||editor||credentialEditor||credentialBusy)return;closeRemoteViews();settingsOpen=false;transferOpen=true;}
@@ -83,7 +85,7 @@
   }
   function invalidateManual(id){const next={...manualResults};delete next[id];manualResults=next;}
   function updateSSH(id,kind,next,action){
-    if(action==='trust'||action==='forget'||action==='save'||action==='remove'||next.state==='changed'||next.state==='binding-changed'){invalidateManual(id);if(terminalId===id)closeTerminal();if(filesId===id)closeFiles();if(proxyId===id)closeProxy();}
+    if(action==='trust'||action==='forget'||action==='save'||action==='remove'||next.state==='changed'||next.state==='binding-changed'){invalidateManual(id);if(terminalId===id)closeTerminal();if(filesId===id)closeFiles();if(proxyId===id)closeProxy();if(softwareId===id)closeSoftware();}
     if(data){data={...data,devices:data.devices.map(d=>({...d,connections:d.connections.map(c=>c.id!==id?c:{...c,...(kind==='trust'?{sshTrust:next.state,...(action==='forget'&&c.sshProfile==='stored'?{sshProfile:'binding-changed'}:{})}:{sshProfile:['empty','removed','trust-required'].includes(next.state)?'missing':next.state})})}))};}
     if(kind==='trust'&&action==='trust'&&next.state==='match')sshSignals={...sshSignals,[id]:(sshSignals[id]||0)+1};
   }
@@ -300,7 +302,7 @@
               <div class="rf-detail"><h4>{tr('Сетевые интерфейсы','Network interfaces')}</h4>{#if reading?.stale||checksError}<small class="rf-stale">{tr('Данные могут быть устаревшими','Data may be stale')}</small>{/if}{#each m?.network||[] as n}<div class="rf-network-row"><strong>{n.interface}</strong><span>↓ {speed(n.rxBps)}</span><span>↑ {speed(n.txBps)}</span></div>{:else}<small>{tr('Нет сетевых метрик','No network metrics')}</small>{/each}</div>
             {:else if detailTab==='connections'}
               <div class="rf-detail"><div class="rf-card-head"><h4>{tr('Подключения','Connections')} ({d.connections.length})</h4>{#if health?.manual_checks}<button class="button" type="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy||!secureCredentialUI||!d.enabled||!d.connections.some(c=>c.enabled)} onclick={()=>manualCheck(d.connections)}>{tr('Проверить все подключения','Check all connections')}</button>{/if}</div>{#each d.connections as c (c.id)}{@const check=byConnection[c.id]?.at(-1)}<div class="rf-connection"><div class="rf-card-head"><strong>{adapterLabel(c.adapterId)}</strong><small>{c.protocol.toUpperCase()} · {c.enabled?tr('Включено','Enabled'):tr('Выключено','Disabled')}</small></div>{#if health?.manual_checks}<ConnectionCheck connection={c} deviceEnabled={d.enabled} result={manualResults[c.id]||null} automatic={check||null} {locale} disabled={busy||!!editor||!!credentialEditor||credentialBusy||!secureCredentialUI} checking={manualBusyId===c.id} sessionState={terminalId===c.id?terminalState:'closed'} run={()=>manualCheck([c])}/>{:else if check}<small>{checkLabel(check.status)} · {check.latencyMs} ms {check.error||''}</small>{/if}{#if c.adapterId==='rfs-api'&&health?.rfs_api}<div class="rf-card-head"><small>{c.credentialConfigured?tr('Токен привязан','Token bound'):tr('Токен не привязан','Token not bound')}</small><button type="button" class="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>openCredential(c)}>{tr('Настроить токен','Configure token')}</button></div>{/if}{#if c.protocol==='ssh'&&c.adapterId==='ssh-linux'}
-  {@const tools = [{id:'terminal',available:health?.ssh_terminal,title:tr('Терминал','Terminal'),label:tr('Открыть терминал','Open terminal'),desc:tr('Интерактивная SSH-консоль','Interactive SSH console'),opened:terminalId===c.id},{id:'files',available:health?.sftp,title:tr('Файлы','Files'),label:tr('Открыть файлы','Open files'),desc:tr('SFTP · Commander / Explorer','SFTP · Commander / Explorer'),opened:filesId===c.id},{id:'proxy',available:health?.reverse_proxy,title:'Reverse Proxy',label:'Reverse Proxy Manager',desc:'Nginx · HTTP / HTTPS',opened:proxyId===c.id}].filter(t=>t.available)}
+  {@const tools = [{id:'terminal',available:health?.ssh_terminal,title:tr('Терминал','Terminal'),label:tr('Открыть терминал','Open terminal'),desc:tr('Интерактивная SSH-консоль','Interactive SSH console'),opened:terminalId===c.id},{id:'files',available:health?.sftp,title:tr('Файлы','Files'),label:tr('Открыть файлы','Open files'),desc:tr('SFTP · Commander / Explorer','SFTP · Commander / Explorer'),opened:filesId===c.id},{id:'proxy',available:health?.reverse_proxy,title:'Reverse Proxy',label:'Reverse Proxy Manager',desc:'Nginx · HTTP / HTTPS',opened:proxyId===c.id},{id:'software',available:health?.reverse_proxy,title:tr('Приложения','Software'),label:'Software Manager',desc:tr('ПО · Версии · Обновления','Apps · Versions · Updates'),opened:softwareId===c.id}].filter(t=>t.available)}
   {@const openTools = tools.filter(t=>t.opened)}
   {@const activeTool = openTools.find(t=>t.id===workspaceTabs[c.id])?.id || openTools[0]?.id || ''}
   {#if tools.length}
@@ -312,7 +314,7 @@
             <span class="rf-tool-icon" aria-hidden="true"><svg viewBox="0 0 24 24">
               {#if tool.id==='terminal'}<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/>
               {:else if tool.id==='files'}<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10H3z"/><path d="M3 11h18"/>
-              {:else}<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4m-6 4v-4h12v4"/>{/if}
+              {:else if tool.id==='software'}<path d="m3 7 9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10"/>{:else}<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4m-6 4v-4h12v4"/>{/if}
             </svg></span>
             <span class="rf-tool-copy"><strong>{tool.title}</strong><small>{tool.desc}</small></span>
             <span class="rf-tool-footer">{tool.opened?tr('Открыто','Open'):tr('Открыть','Launch')}{#if tool.opened}<span class="rf-dot" aria-hidden="true"></span>{:else}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg>{/if}</span>
@@ -325,11 +327,12 @@
     <section class="rf-workspace" class:workspace-expanded={workspaceExpanded===c.id} aria-label={tr('Рабочая область','Workspace')}>
       <div class="rf-workspace-bar"><div class="rf-workspace-head"><div><strong>{d.name} · {tr('Рабочая область','Workspace')}</strong><small>{tr('Переключение сохраняет открытые инструменты','Switching preserves open tools')}</small></div><button type="button" class="rf-workspace-expand button" aria-pressed={workspaceExpanded===c.id} aria-label={workspaceExpanded===c.id?tr('Свернуть рабочую область','Restore workspace'):tr('Развернуть рабочую область','Expand workspace')} title={workspaceExpanded===c.id?tr('Свернуть рабочую область','Restore workspace'):tr('Развернуть рабочую область','Expand workspace')} onclick={()=>workspaceExpanded=workspaceExpanded===c.id?'':c.id}><svg viewBox="0 0 24 24" aria-hidden="true">{#if workspaceExpanded===c.id}<path d="M4 10h6V4m4 0v6h6M4 14h6v6m4 0v-6h6"/>{:else}<path d="M4 10V4h6m4 0h6v6M4 14v6h6m4 0h6v-6"/>{/if}</svg></button></div>
       <div class="rf-workspace-tabs" role="group" aria-label={tr('Открытые инструменты','Open tools')}>
-        {#each openTools as tool (tool.id)}<button type="button" class:active={activeTool===tool.id} aria-pressed={activeTool===tool.id} data-tool={tool.id} onclick={()=>selectWorkspaceTool(c.id,tool.id)}><svg viewBox="0 0 24 24" aria-hidden="true">{#if tool.id==='terminal'}<path d="m4 7 5 5-5 5m9 0h7"/>{:else if tool.id==='files'}<path d="M3 7h6l2 2h10v11H3z"/>{:else}<path d="M12 5v7m-6 7v-7h12v7"/><circle cx="12" cy="4" r="2"/><circle cx="6" cy="20" r="2"/><circle cx="18" cy="20" r="2"/>{/if}</svg>{tool.title}</button>{/each}
+        {#each openTools as tool (tool.id)}<button type="button" class:active={activeTool===tool.id} aria-pressed={activeTool===tool.id} data-tool={tool.id} onclick={()=>selectWorkspaceTool(c.id,tool.id)}><svg viewBox="0 0 24 24" aria-hidden="true">{#if tool.id==='terminal'}<path d="m4 7 5 5-5 5m9 0h7"/>{:else if tool.id==='files'}<path d="M3 7h6l2 2h10v11H3z"/>{:else if tool.id==='software'}<path d="m3 7 9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10"/>{:else}<path d="M12 5v7m-6 7v-7h12v7"/><circle cx="12" cy="4" r="2"/><circle cx="6" cy="20" r="2"/><circle cx="18" cy="20" r="2"/>{/if}</svg>{tool.title}</button>{/each}
       </div></div>
       {#if health?.ssh_terminal&&terminalId===c.id}<div class="rf-tool-pane" data-pane="terminal" hidden={activeTool!=='terminal'}><RemoteTerminal connectionId={c.id} {locale} allowed={terminalAllowed(d,c,secureCredentialUI,manualResults[c.id])} generation={data?.generation} {req} change={(next)=>terminalChanged(c.id,next)} close={closeTerminal}/></div>{/if}
       {#if health?.sftp&&filesId===c.id}<div class="rf-tool-pane" data-pane="files" hidden={activeTool!=='files'}><RemoteFiles connectionId={c.id} {locale} allowed={terminalAllowed(d,c,secureCredentialUI,manualResults[c.id])} generation={data?.generation} {req} change={(next)=>filesChanged(c.id,next)} close={closeFiles}/></div>{/if}
       {#if health?.reverse_proxy&&proxyId===c.id}<div class="rf-tool-pane" data-pane="proxy" hidden={activeTool!=='proxy'}><RemoteProxy connectionId={c.id} {locale} allowed={terminalAllowed(d,c,secureCredentialUI,manualResults[c.id])} generation={data?.generation} {req} close={closeProxy}/></div>{/if}
+      {#if health?.reverse_proxy&&softwareId===c.id}<div class="rf-tool-pane" data-pane="software" hidden={activeTool!=='software'}><RemoteSoftware connectionId={c.id} {locale} allowed={terminalAllowed(d,c,secureCredentialUI,manualResults[c.id])} generation={data?.generation} {req} close={closeSoftware}/></div>{/if}
     </section>
   {/if}
 {/if}{#if c.protocol==='ssh'&&c.adapterId==='ssh-linux'&&health?.ssh_host_trust}<div class="rf-ssh-setup">{#if localHTTPAllowed}<small>{tr('Локальный HTTP: данные передаются без транспортного шифрования.','Local HTTP: data is transmitted without transport encryption.')}</small>{/if}<SSHHostTrust connectionId={c.id} {locale} secure={secureCredentialUI} disabled={busy||!!editor||!!credentialEditor||credentialBusy} change={(next,action)=>updateSSH(c.id,'trust',next,action)} {req}/>{#if health?.ssh_credentials}<SSHCredential connectionId={c.id} {locale} secure={secureCredentialUI} disabled={busy||!!editor||!!credentialEditor||credentialBusy} openSignal={sshSignals[c.id]||0} change={(next,action)=>updateSSH(c.id,'profile',next,action)} {req}/>{/if}</div>{/if}<div class="rf-actions"><button type="button" class="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>openEditor('connection',d.id,c.id)}>{tr('Изменить подключение','Edit connection')}</button><button type="button" class="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>openEditor('delete-connection',d.id,c.id)}>{tr('Удалить подключение','Delete connection')}</button></div></div>{:else}<small>{tr('Нет подключений','No connections')}</small>{/each}<div class="rf-actions"><button type="button" class="button primary" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>openEditor('connection',d.id)}>{tr('Добавить подключение','Add connection')}</button><button type="button" class="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>openEditor('device',d.id)}>{tr('Изменить','Edit')}</button><button type="button" class="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>openEditor('delete-device',d.id)}>{tr('Удалить','Delete')}</button></div></div>
@@ -352,7 +355,7 @@
   .rf-tool-shell{min-width:0;display:grid;gap:12px;padding:12px 0 4px;border-top:1px solid var(--rf-d2-border)}
   .rf-tool-title{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:.78rem;color:var(--rf-d2-muted);letter-spacing:.045em;text-transform:uppercase;font-weight:650}
   .rf-tool-title small{text-transform:none;letter-spacing:normal;font-weight:400}
-  .rf-tool-strip{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;min-width:0}
+  .rf-tool-strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;min-width:0}
   .rf-tool-card{appearance:none;display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:10px;width:100%;min-width:0;padding:14px;border:1px solid var(--rf-d2-border);border-radius:11px;color:var(--rf-text,inherit);background:var(--rf-panel,var(--panel,transparent));font:inherit;cursor:pointer;transition:border-color .15s,background .15s;box-sizing:border-box}
   .rf-tool-card:hover:not(:disabled),.rf-tool-card:focus-visible{border-color:var(--rf-success,#42bc88);background:color-mix(in srgb,var(--rf-success,#42bc88) 6%,var(--rf-panel,transparent))}
   .rf-tool-card.is-open{border-color:color-mix(in srgb,var(--rf-success,#42bc88) 50%,var(--rf-d2-border))}

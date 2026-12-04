@@ -27,7 +27,7 @@
   }
   $: if(!allowed && (state==='connected'||state==='connecting'))stop();
   function fitTerminal(){
-    if(!term||!fit||!host)return;
+    if(!term||!fit||!host||host.clientWidth===0||host.clientHeight===0)return;
     try{const size=fit.proposeDimensions();if(size){const cols=Math.max(2,Math.min(300,size.cols)),rows=Math.max(2,Math.min(150,size.rows));if(Number.isFinite(cols)&&Number.isFinite(rows)&&(term.cols!==cols||term.rows!==rows))term.resize(cols,rows);}}catch{}
     dimensions=`${term.cols}×${term.rows}`;
     clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{if(state==='connected'&&ws?.readyState===WebSocket.OPEN){try{ws.send(JSON.stringify({type:'resize',cols:term.cols,rows:term.rows}));}catch{stop('error','TERMINAL_TRANSPORT_FAILED');}}},80);

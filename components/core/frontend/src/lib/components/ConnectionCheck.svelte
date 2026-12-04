@@ -39,5 +39,5 @@
   <button class="button" type="button" disabled={disabled||checking||!enabled} onclick={run}>{checking?tr('Проверка…','Checking…'):tr('Проверить подключение','Check connection')}</button>
 </div>
 <style>
-.rf-check-summary{display:grid;gap:7px;min-width:0;width:100%;padding:8px 0}.rf-check-top,.rf-check-grid{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center}.rf-check-top{justify-content:space-between}.rf-state{font-size:.83rem;overflow-wrap:anywhere}.good{color:#42bc88}.bad{color:#e56b67}.warn{color:#e6a14b}.neutral,.disabled{color:#9099a5}.rf-check-summary button{justify-self:start}.rf-check-summary button:disabled{opacity:.55;cursor:not-allowed}
+.rf-check-summary{display:grid;gap:8px;min-width:0;width:100%;padding:3px 0}.rf-check-top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 12px}.rf-check-top>.rf-state{font-size:.9rem;font-weight:650}.rf-check-grid{display:flex;flex-wrap:wrap;gap:5px 7px;align-items:center}.rf-check-grid>.rf-state{border:1px solid var(--rf-border,#343940);border-radius:6px;padding:4px 7px;background:var(--rf-bg,transparent)}.rf-state{font-size:.78rem;overflow-wrap:anywhere}.good{color:#42bc88}.bad{color:#e56b67}.warn{color:#e6a14b}.neutral,.disabled{color:#9099a5}.rf-check-summary button{justify-self:start}.rf-check-summary button:disabled{opacity:.55;cursor:not-allowed}
 </style>

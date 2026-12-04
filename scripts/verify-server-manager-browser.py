@@ -39,7 +39,13 @@ def browser_test(build, chrome, work):
         assert model.get('profile_revision')
         def message(value):
             assert isinstance(value,str)
-            a=json.loads(value);model.setdefault('proxy_requests',[]).append(a);op=a['op']
+            a=json.loads(value)
+            if model.get('proxy_reject'):
+                assert a=={'op':'list'},a
+                model.setdefault('proxy_rejected_requests',[]).append(copy.deepcopy(a))
+                ws.close(code=1011,reason='fixture RPC unavailable')
+                return
+            model.setdefault('proxy_requests',[]).append(a);op=a['op']
             if op=='list':data={'profiles':copy.deepcopy(model.get('proxy_profiles',[])),'recoveryRequired':False}
             elif op=='inventory':data={'inventory':{'services':{'nginx':{'binaryPresent':True,'serviceState':'active'}},'nginx':{'state':'parsed','servers':[{'source':'/etc/nginx/conf.d/fixture.conf','names':['fixture.invalid'],'listen':[{'address':'127.0.0.1:8080','tls':False}],'routes':[],'certificates':[]}],'warnings':[]},'tcpListeners':['127.0.0.1:8080']}}
             elif op=='plan':
@@ -441,6 +447,54 @@ def browser_test(build, chrome, work):
                                 page.set_viewport_size({'width':390,'height':844});assert proxy_panel.evaluate('(x)=>x.scrollWidth<=x.clientWidth+2'),'proxy workspace overflow';page.set_viewport_size({'width':1280,'height':900})
                                 proxy_panel.get_by_role('button',name='Свернуть' if locale=='ru' else 'Restore',exact=True).click();proxy_panel.get_by_role('button',name='Закрыть' if locale=='ru' else 'Close',exact=True).click();expect(proxy_panel).to_have_count(0)
                                 print('W47_PROXY_TRANSFER: PASS / '+locale+' / '+transport,flush=True)
+                                # W4.7UX: persistent terminal and SFTP, one short RPC, one visible workspace pane.
+                                model['terminal_calls']=[];model['terminal_input']=bytearray();model['sftp_calls']=[];model['sftp_ops']=[];model['sftp_requests']=[];model['proxy_requests']=[]
+                                expect(row.locator('.rf-tool-card')).to_have_count(3)
+                                cards=row.locator('.rf-tool-card')
+                                assert cards.first.evaluate("e=>e.getBoundingClientRect().height>95 && e.querySelector('svg')!==null"),'tool card visual contract'
+                                row.get_by_role('button',name='Открыть терминал' if locale=='ru' else 'Open terminal',exact=True).click()
+                                terminal=row.locator('.rf-remote-terminal');expect(terminal.locator('.terminal-head [role=status]')).to_have_text('● Подключено' if locale=='ru' else '● Connected',timeout=20000)
+                                terminal.locator('.xterm-helper-textarea').focus();page.keyboard.type('workspace');page.keyboard.press('Enter')
+                                row.get_by_role('button',name='Открыть файлы' if locale=='ru' else 'Open files',exact=True).click()
+                                workspace=row.locator('.rf-workspace');files=row.locator('.rf-remote-files');expect(files).to_be_visible(timeout=20000)
+                                expect(files.get_by_role('button').filter(has_text='fixture.txt').first).to_be_visible(timeout=20000)
+                                expect(terminal).to_be_hidden();expect(terminal).to_have_count(1)
+                                row.get_by_role('button',name='Reverse Proxy Manager',exact=True).click()
+                                proxy_panel=row.locator('.rf-remote-proxy');expect(proxy_panel.get_by_role('button',name='Новый профиль' if locale=='ru' else 'New profile',exact=True)).to_be_enabled(timeout=20000)
+                                expect(files).to_be_hidden();expect(files).to_have_count(1);expect(workspace.locator('.rf-tool-pane:visible')).to_have_count(1)
+                                expect(workspace.locator('.rf-workspace-tabs button')).to_have_count(3)
+                                proxy_panel.get_by_role('button',name='Инвентаризация' if locale=='ru' else 'Inventory',exact=True).click();expect(proxy_panel.get_by_text('fixture.invalid',exact=True)).to_be_visible(timeout=20000)
+                                assert len(model['terminal_calls'])==1 and len(model['sftp_calls'])==1 and [a['op'] for a in model['proxy_requests']]==['list','inventory'],model['proxy_requests']
+                                workspace.get_by_role('button',name='Развернуть рабочую область' if locale=='ru' else 'Expand workspace',exact=True).click();expect(workspace).to_have_class(re.compile(r'\bworkspace-expanded\b'));expect(workspace.locator('.rf-workspace-tabs')).to_be_visible()
+                                workspace.locator('button[data-tool=terminal]').click();expect(terminal).to_be_visible();expect(workspace.locator('.rf-workspace-tabs')).to_be_visible()
+                                workspace.locator('button[data-tool=proxy]').click();expect(proxy_panel.get_by_text('fixture.invalid',exact=True)).to_be_visible()
+                                workspace.get_by_role('button',name='Свернуть рабочую область' if locale=='ru' else 'Restore workspace',exact=True).click();expect(workspace).not_to_have_class(re.compile(r'\bworkspace-expanded\b'))
+                                page.screenshot(path=str(work/f'workspace-{locale}-{transport}.png'),full_page=True)
+                                page.set_viewport_size({'width':390,'height':844});assert workspace.evaluate('(x)=>x.scrollWidth<=x.clientWidth+2'),'workspace overflow';assert cards.first.evaluate('x=>x.scrollWidth<=x.clientWidth+2'),'tool card overflow';page.screenshot(path=str(work/f'workspace-mobile-{locale}-{transport}.png'),full_page=True);page.set_viewport_size({'width':1280,'height':900})
+                                workspace.locator('button[data-tool=terminal]').click();expect(terminal).to_be_visible();expect(terminal.locator('.terminal-head [role=status]')).to_have_text('● Подключено' if locale=='ru' else '● Connected');assert len(model['terminal_calls'])==1
+                                terminal.locator('.xterm-helper-textarea').focus();page.keyboard.type('pwd');page.keyboard.press('Enter')
+                                for _ in range(20):
+                                    if b'workspace\r' in model['terminal_input'] and b'pwd\r' in model['terminal_input']:break
+                                    page.wait_for_timeout(50)
+                                assert b'workspace\r' in model['terminal_input'] and b'pwd\r' in model['terminal_input'],model['terminal_input']
+                                workspace.locator('button[data-tool=files]').click();expect(files).to_be_visible();assert len(model['sftp_calls'])==1
+                                files.get_by_role('button',name='Закрыть файлы' if locale=='ru' else 'Close files',exact=True).click();expect(files).to_have_count(0)
+                                workspace.locator('button[data-tool=proxy]').click();expect(proxy_panel.get_by_text('fixture.invalid',exact=True)).to_be_visible();assert [a['op'] for a in model['proxy_requests']]==['list','inventory']
+                                # A failed read must not masquerade as an empty or usable catalogue.
+                                proxy_panel.get_by_role('button',name='Профили' if locale=='ru' else 'Profiles',exact=True).click()
+                                new_profile=proxy_panel.get_by_role('button',name='Новый профиль' if locale=='ru' else 'New profile',exact=True);expect(new_profile).to_be_enabled()
+                                model['proxy_rejected_requests']=[]
+                                model['proxy_reject']=True
+                                proxy_panel.get_by_role('button',name='Обновить' if locale=='ru' else 'Refresh',exact=True).click()
+                                expect(proxy_panel.get_by_role('alert')).to_contain_text(re.compile(r'PROXY_(?:CONNECTION_CLOSED|TRANSPORT_FAILED)'),timeout=20000)
+                                expect(new_profile).to_be_disabled();expect(proxy_panel.get_by_text('Собственные профили (—)' if locale=='ru' else 'Owned profiles (—)',exact=True)).to_be_visible()
+                                assert model['proxy_rejected_requests']==[{'op':'list'}],model['proxy_rejected_requests']
+                                model['proxy_reject']=False
+                                proxy_panel.get_by_role('button',name='Обновить' if locale=='ru' else 'Refresh',exact=True).click();expect(new_profile).to_be_enabled(timeout=20000);expect(proxy_panel.get_by_role('alert')).to_have_count(0)
+                                assert [a['op'] for a in model['proxy_requests']]==['list','inventory','list']
+                                proxy_panel.get_by_role('button',name='Закрыть' if locale=='ru' else 'Close',exact=True).click();expect(proxy_panel).to_have_count(0);expect(terminal).to_be_visible()
+                                terminal.get_by_role('button',name='Закрыть терминал' if locale=='ru' else 'Close terminal',exact=True).click();expect(workspace).to_have_count(0)
+                                print('W47UX_WORKSPACE_PERSISTENCE: PASS / '+locale+' / '+transport,flush=True)
                                 print('W45F_REMOTE_SFTP_FIXTURE: PASS / '+locale+' / '+transport,flush=True)
                                 profile.get_by_role('button',name='Изменить профиль' if locale=='ru' else 'Edit profile',exact=True).click()
                                 expect(user).to_have_value('');expect(profile.get_by_label('Пароль SSH' if locale=='ru' else 'SSH password',exact=True)).to_have_value('')

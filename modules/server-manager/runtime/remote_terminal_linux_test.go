@@ -243,3 +243,26 @@ func TestW45ERemoteShell(t *testing.T) {
 		})
 	}
 }
+
+// A terminal and SFTP can coexist with one bounded RPC, but cannot take its
+// reserve (nor can an RPC consume either of the two interactive slots).
+func TestWorkspaceRPCReserve(t *testing.T) {
+	ids := []string{"workspace-a", "workspace-a/sftp", "workspace-a/proxy", "workspace-b", "workspace-b/proxy"}
+	for _, id := range ids {
+		defer releaseTerminal(id)
+	}
+	if !takeTerminal(ids[0]) || !takeTerminal(ids[1]) || !takeTerminal(ids[2]) {
+		t.Fatal("terminal + SFTP + RPC must coexist")
+	}
+	if takeTerminal(ids[0]) || takeTerminal(ids[3]) || takeTerminal(ids[2]) || takeTerminal(ids[4]) {
+		t.Fatal("duplicate slot or pool limit bypass")
+	}
+	releaseTerminal(ids[2])
+	if !takeTerminal(ids[4]) {
+		t.Fatal("released RPC slot must be reusable")
+	}
+	releaseTerminal(ids[0])
+	if !takeTerminal(ids[3]) {
+		t.Fatal("released interactive slot must be reusable")
+	}
+}

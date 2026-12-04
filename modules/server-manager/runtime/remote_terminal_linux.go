@@ -30,6 +30,10 @@ import (
 const terminalLifetime = 30 * time.Minute
 const terminalFrameLimit = 64 << 10
 
+// Keep two persistent interactive workers; reserve one short-lived RPC worker.
+const terminalInteractiveLimit = 2
+const terminalProxyLimit = 1
+
 var terminalSlots = struct {
 	sync.Mutex
 	ids map[string]bool
@@ -46,7 +50,21 @@ func terminalSize(cols, rows int) bool { return cols >= 2 && cols <= 300 && rows
 func takeTerminal(id string) bool {
 	terminalSlots.Lock()
 	defer terminalSlots.Unlock()
-	if len(terminalSlots.ids) >= 2 || terminalSlots.ids[id] {
+	if terminalSlots.ids[id] {
+		return false
+	}
+	proxy := strings.HasSuffix(id, "/proxy")
+	used := 0
+	for active := range terminalSlots.ids {
+		if strings.HasSuffix(active, "/proxy") == proxy {
+			used++
+		}
+	}
+	limit := terminalInteractiveLimit
+	if proxy {
+		limit = terminalProxyLimit
+	}
+	if used >= limit {
 		return false
 	}
 	terminalSlots.ids[id] = true

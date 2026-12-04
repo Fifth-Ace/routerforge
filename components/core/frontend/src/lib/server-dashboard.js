@@ -9,9 +9,9 @@ export function metricValues(m) {
   const disk = m?.filesystems?.find(f => f.mount === '/');
   return {cpu: metricPercent(m?.cpuPercent, 100), ram: metricPercent(m?.memory?.usedBytes, m?.memory?.totalBytes), disk: metricPercent(disk?.usedBytes, disk?.totalBytes), swap: metricPercent(m?.swap?.usedBytes, m?.swap?.totalBytes)};
 }
-export function latestMetrics(history = []) {
+export function latestMetrics(history = [], now=Date.now(), freshUntil=null) {
   const sample = [...history].reverse().find(s => s?.status === 'up' && s.metrics);
-  return sample ? {sample, stale: history.at(-1) !== sample} : null;
+  return sample ? {sample, stale: history.at(-1) !== sample || (now!==null&&(!evidenceFresh(sample,now,freshUntil)||(sample.observedAt!=null&&(!Number.isFinite(Date.parse(sample.observedAt))||Date.parse(sample.observedAt)>now+60000||Date.parse(sample.observedAt)<evidenceAt(sample)-300000))))} : null;
 }
 export function preferredInterface(metrics, selected) {
   const rows = Array.isArray(metrics?.network) ? metrics.network : [];
@@ -25,17 +25,7 @@ export function historySeries(history = [], iface = '') {
     return {at:s?.at, ...metricValues(m), rx:value(n?.rxBps), tx:value(n?.txBps)};
   });
 }
-export function deviceStatus(device, histories, polling, readFailed = false) {
-  if (!device.enabled || !polling) return 'paused';
-  const rows = device.connections.filter(c => c.enabled && c.purpose !== 'terminal' && c.purpose !== 'files').map(c => histories[c.id]?.at(-1)?.status);
-  if (readFailed) return 'unknown';
-  const known = rows.filter(Boolean);
-  if (!known.length) return 'unknown';
-  if (known.every(s => s === 'up') && known.length === rows.length) return 'online';
-  if (known.includes('up')) return 'mixed';
-  if (known.some(s => ['auth-error','credentials-required','rate-limited','invalid-response','unsupported'].includes(s))) return 'attention';
-  return 'offline';
-}
+export function deviceStatus(device,histories,polling,readFailed=false){return serverAvailability(device,histories,polling,readFailed);}
 
 // Use actual timestamps and split gaps. A failed poll never becomes a zero.
 export function chartWindow(rows, minutes) {
@@ -66,4 +56,38 @@ export function chartGeometry(rows,key,max,width=400,height=128) {
   }
   if(segment.length)segments.push(segment);
   return segments.map(points=>curveSegment(points,bottom));
+}
+
+// Availability is an observation, not a persistent assertion of reachability.
+const FALLBACK_FRESH_MS=300000, MANUAL_FRESH_MS=120000, FUTURE_SKEW_MS=60000;
+export function evidenceAt(row){
+  return typeof row?.at==='string' ? Date.parse(row.at) : NaN;
+}
+export function evidenceFresh(row,now=Date.now(),freshUntil=null,manual=false){
+  const at=evidenceAt(row);
+  if(!Number.isFinite(at)||!Number.isFinite(now)||at>now+FUTURE_SKEW_MS)return false;
+  const until=typeof freshUntil==='string'?Date.parse(freshUntil):NaN;
+  const deadline=manual?at+MANUAL_FRESH_MS:Number.isFinite(until)&&until>=at&&until-at<=86400000?until:at+FALLBACK_FRESH_MS;
+  return now<=deadline;
+}
+export function chooseEvidence(manual,automatic,now=Date.now(),freshUntil=null,polling=true,readFailed=false){
+  // Newest timestamp wins even when the observation has expired. Never let an
+  // older manual success mask a later failure. Ignore malformed timestamps.
+  const mt=evidenceAt(manual),at=evidenceAt(automatic);
+  const m=Number.isFinite(mt)&&mt<=now+FUTURE_SKEW_MS;
+  const a=polling&&Number.isFinite(at)&&at<=now+FUTURE_SKEW_MS;
+  if(!m&&!a)return null;
+  const isManual=m&&(!a||mt>at),row=isManual?manual:automatic;
+  return {row,manual:isManual,fresh:(!readFailed||isManual)&&evidenceFresh(row,now,freshUntil,isManual)};
+}
+export function serverAvailability(device,histories,polling,readFailed,manual={},freshness={},now=Date.now()){
+  if(!device.enabled)return 'paused';
+  const connections=device.connections.filter(c=>c.enabled&&(!['terminal','files'].includes(c.purpose)||manual[c.id]));
+  const values=connections.map(c=>{const e=chooseEvidence(manual[c.id],histories[c.id]?.at(-1),now,freshness[c.id],polling,readFailed);return e?.fresh?e.row.status:null;});
+  const known=values.filter(Boolean);
+  if(!known.length)return polling?'unknown':(connections.some(c=>manual[c.id])?'unknown':'paused');
+  if(known.every(s=>s==='up')&&known.length===values.length)return 'online';
+  if(known.includes('up'))return 'mixed';
+  if(known.some(s=>s!=='down'))return 'attention';
+  return known.length===values.length?'offline':'unknown';
 }

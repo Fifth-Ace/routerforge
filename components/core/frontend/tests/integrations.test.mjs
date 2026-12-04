@@ -120,14 +120,18 @@ test('server dashboard preserves missing values and bounded measured history', (
 });
 test('server dashboard distinguishes unavailable, paused and credential errors', () => {
   const d={enabled:true,connections:[{id:'a',enabled:true},{id:'b',enabled:true}]};
-  const h={a:[{status:'up'}],b:[{status:'auth-error'}]};
+  const at=new Date().toISOString();
+  const observed=status=>({status,at});
+  const h={a:[observed('up')],b:[observed('auth-error')]};
   assert.equal(deviceStatus(d,h,true),'mixed');
   assert.equal(deviceStatus(d,h,false),'paused');
   assert.equal(deviceStatus(d,h,true,true),'unknown');
-  assert.equal(deviceStatus(d,{a:[{status:'auth-error'}]},true),'attention');
-  assert.equal(deviceStatus(d,{a:[{status:'down'}],b:[{status:'down'}]},true),'offline');
-  assert.equal(deviceStatus(d,{a:[{status:'up'}],b:[{status:'up'}]},true),'online');
+  assert.equal(deviceStatus(d,{a:[observed('auth-error')]},true),'attention');
+  assert.equal(deviceStatus(d,{a:[observed('down')],b:[observed('down')]},true),'offline');
+  assert.equal(deviceStatus(d,{a:[observed('up')],b:[observed('up')]},true),'online');
   assert.equal(deviceStatus(d,{},true),'unknown');
+  assert.equal(deviceStatus(d,{a:[{status:'up'}],b:[{status:'up'}]},true),'unknown');
+  assert.equal(deviceStatus(d,{a:[{status:'up',at:'2000-01-01T00:00:00Z'}]},true),'unknown');
 });
 
 import { chartWindow, chartStats, chartCeiling, chartGeometry } from '../src/lib/server-dashboard.js';

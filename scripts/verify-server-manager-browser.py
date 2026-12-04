@@ -1,9 +1,11 @@
 import copy, json, re, sys, urllib.parse
+from datetime import datetime, timezone, timedelta
 from wave3_browser_fixture import BASE_URL, fulfill_static
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
 def browser_test(build, chrome, work):
+    def ago(seconds=0):return (datetime.now(timezone.utc)-timedelta(seconds=seconds)).isoformat()
     model={'mode':'ready','installed':True,'mutations':[],'calls':[],'running':True,'autostart':True,'polling':False,'generation':7}
     device={'id':'fixture-nas','name':'Fixture NAS','kind':'nas','tags':['storage'],'enabled':True,'revision':1,'connections':[{'id':'fixture-http','adapterId':'http','protocol':'https','transport':'direct','purpose':'monitor','enabled':True}]}
     initial={'schemaVersion':1,'devices':[{k:v for k,v in device.items() if k!='connections'}],'connections':[{**device['connections'][0],'deviceId':device['id'],'endpoints':[{'id':'fixture-endpoint','host':'fixture.invalid','scheme':'https','scope':'external','port':443,'priority':0,'trustProfileRef':None}],'credentialRef':None,'timeoutMs':5000}],'checkPolicies':[],'policyObjects':[]}
@@ -61,6 +63,7 @@ def browser_test(build, chrome, work):
                 if package_job and package_job['phase']=='queued':model['software_package_reopened']=True
                 data['inventory']['packageEngineVersion']=1
                 data['inventory']['packageAvailable']=True
+                data['inventory']['packageInstallEnabled']=False
                 data['inventory']['packageJob']=copy.deepcopy(package_job)
                 if job:
                     data['inventory']['rows']=[r for r in data['inventory']['rows'] if r['name']!='RouterForge Server']
@@ -71,7 +74,7 @@ def browser_test(build, chrome, work):
                     if item['name']=='3x-ui':item['services'][0]['journal']=True
                     if item['name']=='Nginx':
                         item['packages'][0]['preview']=True
-                        item['packages'][0]['installSupported']=True
+                        item['packages'][0]['installSupported']=False
                         item['adapter']={'method':'apt','versionSource':'dpkg','components':[]}
                         if package_job and package_job['phase']=='applied':item['packages'][0].update(installed='1.3',candidate='1.3',update='current_cache',preview=False,installSupported=False)
                         item['services']=[{'name':'nginx.service','state':'active','substate':'running','enablement':'enabled','journal':True,'actions':['stop','restart']}]
@@ -130,6 +133,14 @@ def browser_test(build, chrome, work):
         assert model.get('secure') and query['connectionId']==[model['ssh_fixture_id']] and query['etag']==['fixture-etag'],query
         model.setdefault('sftp_calls',[]).append(query)
         upload=None
+        def finish_upload(u,send):
+            import hashlib
+            directory,name=u['path'].rsplit('/',1);fs=model['sftp_fs'][directory]
+            extra={}
+            if u.get('edit'):
+                backup='.routerforge-backup-'+'a'*32;assert backup not in fs
+                fs[backup]=fs[name];extra={'path':directory+'/'+backup,'revision':hashlib.sha256(u['data']).hexdigest()}
+            fs[name]=u['data'];send(u['id'],'done',**extra)
         def message(value):
             nonlocal upload
             def send(ident,kind,**extra):ws.send(json.dumps({'id':ident,'type':kind,**extra}))
@@ -138,7 +149,7 @@ def browser_test(build, chrome, work):
                 upload['data']+=value;assert len(upload['data'])<=upload['size']
                 send(upload['id'],'progress',bytes=len(upload['data']),size=upload['size'])
                 if len(upload['data'])==upload['size']:
-                    directory,name=upload['path'].rsplit('/',1);model['sftp_fs'][directory][name]=upload['data'];send(upload['id'],'done');upload=None
+                    finish_upload(upload,send);upload=None
                 return
             a=json.loads(value);ident=a['id'];op=a['op'];model['sftp_ops'].append(op);model['sftp_requests'].append(a)
             fs=model['sftp_fs'];path=a.get('path') or '/root'
@@ -154,11 +165,14 @@ def browser_test(build, chrome, work):
                     if data:ws.send(data)
                 import hashlib
                 send(ident,'done',size=len(data),revision=hashlib.sha256(data).hexdigest())
-            elif op=='upload':
+            elif op in ('upload','edit'):
+                import hashlib
                 directory,name=path.rsplit('/',1)
-                if name in fs[directory]:send(ident,'error',error='SFTP_EXISTS');return
-                upload={'id':ident,'size':a['size'],'data':b'','path':path};send(ident,'ready',size=a['size'])
-                if a['size']==0:fs[directory][name]=b'';send(ident,'done');upload=None
+                if op=='edit':
+                    if name not in fs[directory] or hashlib.sha256(fs[directory][name]).hexdigest()!=a['revision']:send(ident,'error',error='SFTP_EDIT_CONFLICT');return
+                elif name in fs[directory]:send(ident,'error',error='SFTP_EXISTS');return
+                upload={'id':ident,'size':a['size'],'data':b'','path':path,'edit':op=='edit'};send(ident,'ready',size=a['size'])
+                if a['size']==0:finish_upload(upload,send);upload=None
             elif op in ('copy','rename'):
                 directory,name=path.rsplit('/',1);target,target_name=a['dest'].rsplit('/',1)
                 if target_name in fs[target]:send(ident,'error',error='SFTP_EXISTS');return
@@ -209,8 +223,8 @@ def browser_test(build, chrome, work):
         elif method=='POST' and path=='/api/modules/server-manager/manual-check' and model.get('secure'):
             request=json.loads(r.request.post_data);assert request['connectionId']==request['confirm'] and request['etag']=='fixture-etag'
             if request['connectionId']==model['ssh_fixture_id']:
-                assert model['profile_revision'];v={'status':'up','at':'2026-12-03T12:00:00Z','latencyMs':40,'resolution':'ok','tcp':'ok','trust':'match','credentials':'stored','authentication':'ok','session':'closed'}
-            else:v={'status':'up','at':'2026-12-03T12:00:00Z','latencyMs':14,'httpStatus':200}
+                assert model['profile_revision'];v={'status':'up','at':ago(),'latencyMs':40,'resolution':'ok','tcp':'ok','trust':'match','credentials':'stored','authentication':'ok','session':'closed'}
+            else:v={'status':'up','at':ago(),'latencyMs':14,'httpStatus':200}
         elif method=='POST' and path=='/api/modules/server-manager/ssh-credential' and model.get('secure'):
             request=json.loads(r.request.post_data);assert request['connectionId']==request['confirm']==model['ssh_fixture_id'] and request['etag']=='fixture-etag'
             action=request['action'];model['credential_actions'].append(action);fp='SHA256:'+'A'*43
@@ -244,14 +258,14 @@ def browser_test(build, chrome, work):
             elif model['mode']=='bad-schema':v={'schemaVersion':99,'devices':[]}
             else:v={'schemaVersion':1,'generation':model['generation'],'devices':[] if model['mode']=='empty' else [{**d,'connections':[c for c in model['foundation']['connections'] if c['deviceId']==d['id']]} for d in model['foundation']['devices']]}
         elif path=='/api/modules/server-manager/checks':
-            row={'status':'up','at':'2026-11-29T12:00:00Z','latencyMs':14,'httpStatus':200}
-            if model['foundation']['connections'][0]['adapterId']=='rfs-api':row.update(metrics={'cpuPercent':12.5,'memory':{'totalBytes':1073741824,'usedBytes':268435456},'filesystems':[{'mount':'/','totalBytes':1073741824,'usedBytes':536870912}],'network':[{'interface':'eth0','rxBps':1024,'txBps':2048,'rxBytes':1048576,'txBytes':2097152}],'swap':{'totalBytes':1073741824,'usedBytes':0},'uptimeSec':3600},observedAt='2026-11-29T12:00:00Z')
+            row={'status':'up','at':ago(),'latencyMs':14,'httpStatus':200}
+            if model['foundation']['connections'][0]['adapterId']=='rfs-api':row.update(metrics={'cpuPercent':12.5,'memory':{'totalBytes':1073741824,'usedBytes':268435456},'filesystems':[{'mount':'/','totalBytes':1073741824,'usedBytes':536870912}],'network':[{'interface':'eth0','rxBps':1024,'txBps':2048,'rxBytes':1048576,'txBytes':2097152}],'swap':{'totalBytes':1073741824,'usedBytes':0},'uptimeSec':3600},observedAt=row['at'])
             history=[row]
             if 'metrics' in row:
-                first=copy.deepcopy(row);first['at']='2026-11-29T11:54:30Z';first['observedAt']=first['at'];first['metrics']['cpuPercent']=81.3
-                middle=copy.deepcopy(row);middle['at']='2026-11-29T11:59:30Z';middle['observedAt']=middle['at'];middle['metrics']['cpuPercent']=30.0
-                history=[first,{'status':'down','at':'2026-11-29T11:59:00Z','latencyMs':3000},middle,row]
-            v={'schemaVersion':1,'generation':model['generation'],'limited':False,'checks':[{'connectionId':'fixture-http','history':history}] if model['polling'] else []}
+                first=copy.deepcopy(row);first['at']=ago(330);first['observedAt']=first['at'];first['metrics']['cpuPercent']=81.3
+                middle=copy.deepcopy(row);middle['at']=ago(30);middle['observedAt']=middle['at'];middle['metrics']['cpuPercent']=30.0
+                history=[first,{'status':'down','at':ago(60),'latencyMs':3000},middle,row]
+            v={'schemaVersion':1,'generation':model['generation'],'limited':False,'checks':[{'connectionId':'fixture-http','history':history,'freshUntil':ago(-60)}] if model['polling'] else []}
         elif path=='/api/release-notes/catalog':v={'releases':[]}
         else:v={'items':[],'jobs':[],'total':0}
         r.fulfill(status=status,content_type='application/json',body=json.dumps(v))
@@ -456,6 +470,13 @@ def browser_test(build, chrome, work):
                                 expect(files.get_by_label('Содержимое файла' if locale=='ru' else 'File contents',exact=True)).to_have_value('fixture',timeout=15000)
                                 files.locator('.editor-sheet .close').click();expect(files.locator('.editor-sheet')).to_have_count(0)
                                 assert len(model['sftp_calls'])==1 and model['sftp_ops']==['list','read'],model['sftp_ops']
+                                # W4.8-S: edit emits a verified backup path and revision.
+                                files.get_by_role('button').filter(has_text='fixture.txt').click();files.get_by_role('button',name='Редактировать текст' if locale=='ru' else 'Edit text',exact=True).click()
+                                editor=files.get_by_label('Содержимое файла' if locale=='ru' else 'File contents',exact=True);expect(editor).to_have_value('fixture',timeout=15000)
+                                editor.fill('fixture edited');editor.press('Control+s');expect(files.locator('.editor-sheet')).to_have_count(0,timeout=15000)
+                                expect(files.get_by_text('/root/.routerforge-backup-'+'a'*32,exact=False)).to_be_visible(timeout=15000)
+                                assert model['sftp_fs']['/root']['.routerforge-backup-'+'a'*32]==b'fixture' and model['sftp_fs']['/root']['fixture.txt']==b'fixture edited'
+                                print('W48S_SFTP_BACKUP_UI: PASS / '+locale+' / '+transport,flush=True)
                                 # Commander: one SFTP connection, independent paths.
                                 files.get_by_role('button',name='◫ Commander',exact=True).click();expect(files.locator('.file-pane')).to_have_count(2)
                                 left=files.locator('.file-pane').nth(0);right=files.locator('.file-pane').nth(1)
@@ -469,7 +490,7 @@ def browser_test(build, chrome, work):
                                 source.dispatch_event('dragstart',{'dataTransfer':dt});target.dispatch_event('dragover',{'dataTransfer':dt});target.dispatch_event('drop',{'dataTransfer':dt});source.dispatch_event('dragend',{'dataTransfer':dt});dt.dispose()
                                 expect(right.get_by_role('button').filter(has_text='fixture.txt')).to_be_visible(timeout=15000)
                                 assert any(a['op']=='copy' and a['path']=='/root/fixture.txt' and a['dest']=='/root/folder/fixture.txt' for a in model['sftp_requests']),model['sftp_requests']
-                                assert model['sftp_fs']['/root']['fixture.txt']==model['sftp_fs']['/root/folder']['fixture.txt']==b'fixture'
+                                assert model['sftp_fs']['/root']['fixture.txt']==model['sftp_fs']['/root/folder']['fixture.txt']==b'fixture edited'
                                 expect(right.get_by_role('button').filter(has_text='fixture.txt')).to_be_enabled(timeout=15000)
                                 # Desktop -> SFTP: two files, including zero-length, one queue.
                                 target.evaluate('''el=>{const dt=new DataTransfer();dt.items.add(new File(['alpha'],'a.txt'));dt.items.add(new File([],'empty.txt'));el.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:dt}));}''')
@@ -480,7 +501,7 @@ def browser_test(build, chrome, work):
                                 right.get_by_role('button').filter(has_text='fixture.txt').click()
                                 files.get_by_role('button',name='Свойства' if locale=='ru' else 'Properties',exact=True).click()
                                 props=files.locator('.properties-drawer');expect(props).to_be_visible()
-                                props.locator('.hash-row button').click();expect(props.locator('.hash-row code')).to_have_text(__import__('hashlib').sha256(b'fixture').hexdigest(),timeout=15000)
+                                props.locator('.hash-row button').click();expect(props.locator('.hash-row code')).to_have_text(__import__('hashlib').sha256(b'fixture edited').hexdigest(),timeout=15000)
                                 props.get_by_role('button',name='×',exact=True).click();expect(props).to_have_count(0)
                                 assert not any('/api/modules/admin/files/' in call for call in model['calls'][sftp_calls_start:]),model['calls'][sftp_calls_start:]
                                 page.set_viewport_size({'width':390,'height':844});assert files.evaluate('(x)=>x.scrollWidth<=x.clientWidth+2'), 'horizontal overflow in remote file manager';page.set_viewport_size({'width':1280,'height':900})
@@ -613,22 +634,19 @@ def browser_test(build, chrome, work):
                                 assert [a['op'] for a in model['proxy_requests'][before:]].count('software-update-start')==1
                                 print('W47SU_RFS_UPDATE: PASS / '+locale+' / '+transport,flush=True)
                                 hist=software.locator('[data-rfs-history]');expect(hist).to_be_visible(timeout=20000);hist.locator('summary').click();expect(hist.get_by_text('2.903 s',exact=True)).to_be_visible()
-                                software.get_by_role('button',name='Установить обновление nginx' if locale=='ru' else 'Install update nginx',exact=True).click()
-                                pkg=software.get_by_role('region',name='Обновление пакета' if locale=='ru' else 'Package update',exact=True)
-                                start_pkg=pkg.get_by_role('button',name='Начать обновление пакета' if locale=='ru' else 'Start package update',exact=True);expect(start_pkg).to_be_disabled(timeout=20000)
-                                assert model['proxy_requests'][-1]=={'op':'software-package-plan','name':'nginx'}
-                                pkg.get_by_role('checkbox',name='Подтверждаю обновление пакета и возможный перерыв' if locale=='ru' else 'I confirm the package update and possible interruption',exact=True).check();start_pkg.click()
-                                expect(pkg.get_by_role('status')).to_have_text('В очереди' if locale=='ru' else 'Queued',timeout=20000)
+                                expect(software.get_by_role('button',name='Установить обновление nginx' if locale=='ru' else 'Install update nginx',exact=True)).to_have_count(0)
+                                expect(software.get_by_text('Установка APT отключена до аппаратной приёмки.' if locale=='ru' else 'APT installation disabled pending live acceptance.',exact=True)).to_be_visible()
                                 software.get_by_role('button',name='Закрыть приложения' if locale=='ru' else 'Close software',exact=True).click();expect(software).to_have_count(0)
-                                assert model['software_package_job']['phase']=='queued'
+                                # A pre-existing job from an older engine is still observable/recoverable.
+                                model['software_package_job']={'id':'f'*32,'name':'nginx','installed':'1.2','candidate':'1.3','phase':'queued','startedAt':1,'updatedAt':1,'error':None,'backupPrepared':False,'observedVersion':None}
                                 row.get_by_role('button',name='Software Manager',exact=True).click()
                                 software=row.locator('.rf-remote-software');pkg=software.get_by_role('region',name='Обновление пакета' if locale=='ru' else 'Package update',exact=True)
                                 expect(pkg.get_by_role('status')).to_have_text('Обновлено' if locale=='ru' else 'Updated',timeout=20000)
                                 expect(software.get_by_text('nginx · 1.3',exact=True)).to_be_visible(timeout=20000)
-                                assert [a['op'] for a in model['proxy_requests'][before:]].count('software-package-start')==1
-                                print('W47SA_PACKAGE_UPDATE_AND_HISTORY: PASS / '+locale+' / '+transport,flush=True)
+                                assert [a['op'] for a in model['proxy_requests'][before:]].count('software-package-start')==0
+                                print('W47SA_PACKAGE_UPDATE_AND_HISTORY: PASS / PREBETA READ-ONLY + LEGACY JOB / '+locale+' / '+transport,flush=True)
                                 software.get_by_role('button',name='Закрыть приложения' if locale=='ru' else 'Close software',exact=True).click();expect(software).to_have_count(0)
-                                assert [a['op'] for a in model['proxy_requests'][before:] if a['op'] not in ('software-update-status','software-package-status')]==['software-inventory','software-journal','software-apt-plan','software-service-plan','software-service-apply','software-inventory','software-check-updates','software-update-plan','software-update-start','software-inventory','software-inventory','software-package-plan','software-package-start','software-inventory','software-inventory'],model['proxy_requests'][before:]
+                                assert [a['op'] for a in model['proxy_requests'][before:] if a['op'] not in ('software-update-status','software-package-status')]==['software-inventory','software-journal','software-apt-plan','software-service-plan','software-service-apply','software-inventory','software-check-updates','software-update-plan','software-update-start','software-inventory','software-inventory','software-inventory','software-inventory'],model['proxy_requests'][before:]
                                 print('W47S_SOFTWARE_INVENTORY: PASS / '+locale+' / '+transport,flush=True)
                                 print('W45F_REMOTE_SFTP_FIXTURE: PASS / '+locale+' / '+transport,flush=True)
                                 profile.get_by_role('button',name='Изменить профиль' if locale=='ru' else 'Edit profile',exact=True).click()

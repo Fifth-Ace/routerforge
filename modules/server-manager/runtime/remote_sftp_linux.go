@@ -210,6 +210,52 @@ func sftpDataFrame(r io.Reader, w *terminalWriter) ([]byte, error) {
 // Use a sibling temporary file and publish only after a complete transfer.
 // On disconnect the normal cleanup is best-effort; hard kill can leave a
 // .routerforge-upload-* file on the remote host, never on the router.
+// Save prior bytes in a private, exclusive sibling before publishing an edit.
+// Closing and reading the backup verifies its contents; SFTP cannot promise
+// filesystem-wide CAS or durability across remote power loss.
+func sftpEditBackup(c *sftp.Client, source, backup, revision string, old os.FileInfo) string {
+	if !sftpPath(backup) {
+		return "SFTP_BACKUP_FAILED"
+	}
+	in, e := c.Open(source)
+	if e != nil {
+		return "SFTP_BACKUP_FAILED"
+	}
+	defer in.Close()
+	out, e := c.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
+	if e != nil {
+		return "SFTP_BACKUP_FAILED"
+	}
+	keep := false
+	defer func() {
+		_ = out.Close()
+		if !keep {
+			_ = c.Remove(backup)
+		}
+	}()
+	if e = out.Chmod(0600); e != nil {
+		return "SFTP_BACKUP_FAILED"
+	}
+	h := sha256.New()
+	n, e := io.Copy(io.MultiWriter(out, h), io.LimitReader(in, sftpMaxEdit+1))
+	if e != nil || n != old.Size() || hex.EncodeToString(h.Sum(nil)) != revision {
+		return "SFTP_EDIT_CONFLICT"
+	}
+	if e = out.Close(); e != nil {
+		return "SFTP_BACKUP_FAILED"
+	}
+	fi, code := sftpRegular(c, backup, sftpMaxEdit)
+	if code != "" || fi.Mode().Perm() != 0600 || fi.Size() != old.Size() {
+		return "SFTP_BACKUP_FAILED"
+	}
+	got, e := sftpDigest(c, backup)
+	if e != nil || got != revision {
+		return "SFTP_BACKUP_FAILED"
+	}
+	keep = true
+	return ""
+}
+
 func sftpUpload(c *sftp.Client, r io.Reader, w *terminalWriter, a sftpRequest) (string, error) {
 	edit := a.Op == "edit"
 	var old os.FileInfo
@@ -252,6 +298,7 @@ func sftpUpload(c *sftp.Client, r io.Reader, w *terminalWriter, a sftpRequest) (
 		return "", e
 	}
 	var written int64
+	newDigest := sha256.New()
 	for written < a.Size {
 		b, e := sftpDataFrame(r, w)
 		if e != nil {
@@ -261,6 +308,9 @@ func sftpUpload(c *sftp.Client, r io.Reader, w *terminalWriter, a sftpRequest) (
 			return "", errSFTPProtocol
 		}
 		n, e := f.Write(b)
+		if edit {
+			_, _ = newDigest.Write(b)
+		}
 		clear(b)
 		if e != nil || n != len(b) {
 			return "SFTP_WRITE_FAILED", nil
@@ -301,12 +351,31 @@ func sftpUpload(c *sftp.Client, r io.Reader, w *terminalWriter, a sftpRequest) (
 	if e = f.Close(); e != nil {
 		return sftpError(e), nil
 	}
+	backup := ""
 	if edit {
-		got, e := sftpDigest(c, a.Path)
-		if e != nil || got != a.Revision {
+		got, err := sftpDigest(c, a.Path)
+		if err != nil || got != a.Revision {
+			return "SFTP_EDIT_CONFLICT", nil
+		}
+		backup = path.Join(path.Dir(a.Path), ".routerforge-backup-"+hex.EncodeToString(nonce[:]))
+		if code := sftpEditBackup(c, a.Path, backup, a.Revision, old); code != "" {
+			return code, nil
+		}
+		// Recheck revision and ordinary metadata AFTER the backup. No atomic CAS.
+		latest, code := sftpRegular(c, a.Path, sftpMaxEdit)
+		if code != "" {
+			return "SFTP_EDIT_CONFLICT", nil
+		}
+		before, ok := old.Sys().(*sftp.FileStat)
+		after, ok2 := latest.Sys().(*sftp.FileStat)
+		got, err = sftpDigest(c, a.Path)
+		if err != nil || got != a.Revision || !ok || !ok2 || before.UID != after.UID || before.GID != after.GID || old.Mode() != latest.Mode() || old.Size() != latest.Size() || !old.ModTime().Equal(latest.ModTime()) {
 			return "SFTP_EDIT_CONFLICT", nil
 		}
 		e = c.PosixRename(temp, a.Path)
+		if e != nil {
+			return "SFTP_EDIT_OUTCOME_UNKNOWN", nil
+		}
 	} else {
 		if code := sftpAbsent(c, a.Path); code != "" {
 			return code, nil
@@ -317,6 +386,13 @@ func sftpUpload(c *sftp.Client, r io.Reader, w *terminalWriter, a sftpRequest) (
 		return sftpError(e), nil
 	}
 	published = true
+	if edit {
+		got, e := sftpDigest(c, a.Path)
+		if e != nil || got != hex.EncodeToString(newDigest.Sum(nil)) {
+			return "SFTP_EDIT_OUTCOME_UNKNOWN", nil
+		}
+		return "", sftpMessage(w, sftpResponse{ID: a.ID, Type: "done", Path: backup, Revision: got})
+	}
 	return "", nil
 }
 
@@ -643,7 +719,7 @@ func serveSFTP(ctx context.Context, conn net.Conn, c *sftp.Client, r io.Reader, 
 				if e = sftpMessage(w, sftpResponse{ID: a.ID, Type: "error", Error: code}); e != nil {
 					return e
 				}
-			} else if a.Op != "download" && a.Op != "read" && a.Op != "hash" {
+			} else if a.Op != "download" && a.Op != "read" && a.Op != "hash" && a.Op != "edit" {
 				if e = sftpMessage(w, sftpResponse{ID: a.ID, Type: "done"}); e != nil {
 					return e
 				}
@@ -773,7 +849,9 @@ func validProxyRPC(raw []byte) bool {
 	switch a.Op {
 	case "inventory", "list", "software-inventory", "software-check-updates", "software-update-plan", "software-update-status", "software-package-status":
 		return a.Action == "" && a.Name == "" && len(a.Profile) == 0 && a.Token == "" && !a.Confirm && !a.AckFullReload && !a.AckPublicListener
-	case "software-package-plan", "software-package-start", "software-package-reconcile":
+	case "software-package-start":
+		return false // W4.8-S: no package mutations, including older RFS peers
+	case "software-package-plan", "software-package-reconcile":
 		if a.Action != "" || len(a.Profile) != 0 || a.AckFullReload || a.AckPublicListener {
 			return false
 		}

@@ -9,11 +9,11 @@
   import RemoteProxy from './RemoteProxy.svelte';
   import RemoteSoftware from './RemoteSoftware.svelte';
   import ServerTransfer from './ServerTransfer.svelte';
-  import { metricValues, latestMetrics, preferredInterface, historySeries, deviceStatus, chartWindow, chartCeiling } from '$lib/server-dashboard.js';
+  import { metricValues, latestMetrics, preferredInterface, historySeries, serverAvailability, evidenceFresh, chartWindow, chartCeiling } from '$lib/server-dashboard.js';
   import { settings } from '$lib/stores/settings.js';
   import { authState, markUnauthorized } from '$lib/stores/auth.js';
   let locale = 'ru', busy = false, state = 'loading', data = null, health = null, query = '', controller;
-  let historyMinutes = 0;
+  let historyMinutes = 0, clockNow=Date.now();
   let settingsOpen = false, selectedId = '', detailTab = 'overview', interfaces = {}, checksError = false, checkSequence = 0;
   let credentialEditor = null, credentialToken = '', credentialBusy = false;
   let localAccessAllowed = false, localHTTPAllowed = false;
@@ -38,7 +38,8 @@
   const protocolAdapter = p=>p==='ssh'?'ssh-linux':p==='http'||p==='https'?'http':p;
   $: filtered = (data?.devices || []).filter(d=>`${d.name} ${d.kind} ${d.tags.join(' ')}`.toLowerCase().includes(query.trim().toLowerCase()));
   $: byConnection = Object.fromEntries(checks.map(c=>[c.connectionId,c.history]));
-  $: deviceStates = Object.fromEntries((data?.devices || []).map(d=>[d.id,combinedDeviceStatus(d,byConnection,!!health?.polling_enabled,checksError,manualResults)]));
+  $: freshness=Object.fromEntries(checks.map(c=>[c.connectionId,c.freshUntil]));
+  $: deviceStates = Object.fromEntries((data?.devices || []).map(d=>[d.id,serverAvailability(d,byConnection,!!health?.polling_enabled,checksError,manualResults,freshness,clockNow)]));
   $: counts = Object.values(deviceStates).reduce((a,x)=>({...a,[x]:(a[x]||0)+1}),{});
   function statusLabel(s){return ({online:tr('Доступен','Online'),mixed:tr('Частично доступен','Mixed'),offline:tr('Недоступен','Offline'),attention:tr('Требует внимания','Needs attention'),paused:tr('Опрос выключен','Polling off'),unknown:tr('Нет данных','No data')})[s]||'—';}
   function adapterLabel(id){return ({'rfs-api':'RFS API','ssh-linux':'SSH',http:'HTTP(S)',https:'HTTPS',lucx:'LucX-UI','3xui':'3x-ui',routerforge:'RouterForge',icmp:'ICMP',tcp:'TCP'})[id]||id;}
@@ -77,15 +78,6 @@
     const r=await fetch(path,{cache:'no-store',credentials:'same-origin',...opts});
     if(r.status===401){markUnauthorized();throw Error('AUTH_REQUIRED');}
     const body=await r.json();if(!r.ok)throw Error(body.error||`HTTP_${r.status}`);return body;
-  }
-  function combinedDeviceStatus(d,histories,polling,readFailed,manual){
-    if(!d.enabled||!d.connections.some(c=>c.enabled&&manual[c.id]))return deviceStatus(d,histories,polling,readFailed);
-    const values=d.connections.filter(c=>c.enabled).map(c=>manual[c.id]?.status||(polling&&!readFailed?histories[c.id]?.at(-1)?.status:undefined));
-    if(values.length&&values.every(x=>x==='up'))return 'online';
-    if(values.includes('up'))return 'mixed';
-    if(values.some(x=>x&&x!=='down'))return 'attention';
-    if(values.length&&values.every(x=>x==='down'))return 'offline';
-    return 'unknown';
   }
   function invalidateManual(id){const next={...manualResults};delete next[id];manualResults=next;const snaps={...softwareSummaries};delete snaps[id];softwareSummaries=snaps;}
   function updateSSH(id,kind,next,action){
@@ -223,7 +215,7 @@
   function gib(v){return Number.isFinite(v)?(v/1073741824).toFixed(2)+' '+tr('ГиБ','GiB'):'—';}
   function speed(v){return Number.isFinite(v)?(v/1024).toFixed(1)+' '+tr('КиБ/с','KiB/s'):'—';}
   function checkLabel(s){if(s==='auth-error')return tr('Ошибка авторизации','Authentication failed');if(s==='credentials-required')return tr('Требуется токен','Token required');if(s==='rate-limited')return tr('Лимит запросов','Rate limited');if(s==='invalid-response')return tr('Неверный ответ RFS','Invalid RFS response');return s==='up'?tr('Доступен','Reachable'):s==='http-error'?tr('HTTP ошибка','HTTP error'):s==='unsupported'?tr('Не поддерживается','Unsupported'):tr('Недоступен','Unreachable');}
-  onMount(()=>{void refresh();const timer=setInterval(()=>{if(!busy&&!editor&&!credentialEditor&&!credentialBusy&&state==='ready'&&health?.monitoring&&health.polling_enabled){const c=new AbortController();const timeout=setTimeout(()=>c.abort(),5000);void loadChecks(c.signal).catch(()=>{if(!busy&&state==='ready')checksError=true;}).finally(()=>clearTimeout(timeout));}},15000);return ()=>{clearInterval(timer);controller?.abort();manualController?.abort();};});
+  onMount(()=>{void refresh();const timer=setInterval(()=>{clockNow=Date.now();if(!busy&&!editor&&!credentialEditor&&!credentialBusy&&state==='ready'&&health?.monitoring&&health.polling_enabled){const c=new AbortController();const timeout=setTimeout(()=>c.abort(),5000);void loadChecks(c.signal).catch(()=>{if(!busy&&state==='ready')checksError=true;}).finally(()=>clearTimeout(timeout));}},15000);return ()=>{clearInterval(timer);controller?.abort();manualController?.abort();};});
 </script>
 <svelte:head><title>RouterForge Server</title></svelte:head>
 <div class="page rf-server-hub-page">
@@ -278,12 +270,12 @@
           {@const active=selectedId===d.id}
           {@const primary=d.connections.find(c=>c.adapterId==='rfs-api'&&latestMetrics(byConnection[c.id]||[]))||d.connections.find(c=>c.adapterId==='rfs-api')||d.connections[0]}
           {@const history=primary?byConnection[primary.id]||[]:[]}
-          {@const last=history.at(-1)}{@const reading=latestMetrics(history)}{@const m=reading?.sample.metrics}{@const values=metricValues(m)}{@const net=preferredInterface(m,primary?interfaces[primary.id]:undefined)}{@const series=historySeries(history,net?.interface||'')}{@const windowSeries=chartWindow(series,historyMinutes)}
+          {@const last=history.at(-1)}{@const lastFresh=!!health?.polling_enabled&&!checksError&&evidenceFresh(last,clockNow,freshness[primary?.id])}{@const reading=latestMetrics(history,clockNow,freshness[primary?.id])}{@const m=reading?.sample.metrics}{@const values=metricValues(m)}{@const net=preferredInterface(m,primary?interfaces[primary.id]:undefined)}{@const series=historySeries(history,net?.interface||'')}{@const windowSeries=chartWindow(series,historyMinutes)}
           <article class="rf-device" class:rf-device-detail={active}>
             <div class="rf-card-head rf-device-head"><div class="rf-device-identity"><span class="rf-server-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M6 6.5h.01M6 17.5h.01M10 6.5h7M10 17.5h7" stroke-linecap="round"/></svg></span><div><h3>{d.name}</h3><small>{m?.system?.os||names[d.kind]?.[locale==='ru'?0:1]||d.kind}{#if d.tags.length} · {d.tags.join(' · ')}{/if}</small></div></div><span class="rf-status" class:good={deviceStates[d.id]==='online'} class:bad={['offline','attention','mixed'].includes(deviceStates[d.id])}><span class="rf-dot"></span>{statusLabel(deviceStates[d.id])}</span></div>
             {#if active}<nav class="rf-detail-tabs" aria-label={tr('Разделы сервера','Server sections')}>{#each [{id:'overview',label:tr('Обзор','Overview')},{id:'network',label:tr('Сеть','Network')},{id:'connections',label:tr('Подключения','Connections')},{id:'journal',label:tr('Проверки','Checks')}] as tab}<button type="button" class:current={detailTab===tab.id} aria-pressed={detailTab===tab.id} disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>{if(tab.id!=='connections')closeRemoteViews();detailTab=tab.id;}}>{tab.label}</button>{/each}</nav>{/if}
             {#if !active||detailTab==='overview'}
-              {#if primary}<div class="rf-card-head rf-meta"><strong>{adapterLabel(primary.adapterId)}</strong>{#if last}<span class="rf-check-result" class:good={last.status==='up'&&!checksError}>{#if checksError}{tr('Последняя проверка: ','Last check: ')}{/if}{checkLabel(last.status)} · {last.latencyMs} ms {last.httpStatus?'· HTTP '+last.httpStatus:''}</span>{/if}</div>{/if}
+              {#if primary}<div class="rf-card-head rf-meta"><strong>{adapterLabel(primary.adapterId)}</strong>{#if last}<span class="rf-check-result" class:good={last.status==='up'&&lastFresh}>{#if !lastFresh}{tr('Последняя проверка: ','Last check: ')}{/if}{checkLabel(last.status)} · {last.latencyMs} ms {#if !lastFresh}· {tr('Устарело','Stale')}{/if} {last.httpStatus?'· HTTP '+last.httpStatus:''}</span>{/if}</div>{/if}
               {#if !d.connections.some(c=>byConnection[c.id]?.length)}<small>{tr('Доступность не проверялась','Availability not checked')}</small>{/if}
               {#if m}
                 <div class="rf-metrics">{#each [{label:'CPU',value:values.cpu},{label:'RAM',value:values.ram},{label:tr('Диск /','Disk /'),value:values.disk}] as item}<div class="rf-gauge"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="39" fill="none" stroke="currentColor" stroke-opacity=".14" stroke-width="8"/>{#if item.value!=null}<circle class="rf-gauge-fill" cx="50" cy="50" r="39" fill="none" stroke={gaugeColor(item.value)} stroke-width="8" stroke-linecap="round" stroke-dasharray={`${item.value*2.450442} 245.0442`} transform="rotate(-90 50 50)"/>{/if}<text x="50" y="55" text-anchor="middle" fill="currentColor" font-size="17" font-weight="650">{numberPercent(item.value)}</text></svg><small>{item.label}</small></div>{/each}</div>
@@ -305,7 +297,7 @@
             {:else if detailTab==='network'}
               <div class="rf-detail"><h4>{tr('Сетевые интерфейсы','Network interfaces')}</h4>{#if reading?.stale||checksError}<small class="rf-stale">{tr('Данные могут быть устаревшими','Data may be stale')}</small>{/if}{#each m?.network||[] as n}<div class="rf-network-row"><strong>{n.interface}</strong><span>↓ {speed(n.rxBps)}</span><span>↑ {speed(n.txBps)}</span></div>{:else}<small>{tr('Нет сетевых метрик','No network metrics')}</small>{/each}</div>
             {:else if detailTab==='connections'}
-              <div class="rf-detail"><div class="rf-card-head"><h4>{tr('Подключения','Connections')} ({d.connections.length})</h4>{#if health?.manual_checks}<button class="button" type="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy||!secureCredentialUI||!d.enabled||!d.connections.some(c=>c.enabled)} onclick={()=>manualCheck(d.connections)}>{tr('Проверить все подключения','Check all connections')}</button>{/if}</div>{#each d.connections as c (c.id)}{@const check=byConnection[c.id]?.at(-1)}<div class="rf-connection"><div class="rf-card-head"><strong>{adapterLabel(c.adapterId)}</strong><small>{c.protocol.toUpperCase()} · {c.enabled?tr('Включено','Enabled'):tr('Выключено','Disabled')}</small></div>{#if health?.manual_checks}<ConnectionCheck connection={c} deviceEnabled={d.enabled} result={manualResults[c.id]||null} automatic={check||null} {locale} disabled={busy||!!editor||!!credentialEditor||credentialBusy||!secureCredentialUI} checking={manualBusyId===c.id} sessionState={terminalId===c.id?terminalState:'closed'} run={()=>manualCheck([c])}/>{:else if check}<small>{checkLabel(check.status)} · {check.latencyMs} ms {check.error||''}</small>{/if}{#if c.adapterId==='rfs-api'&&health?.rfs_api}<div class="rf-card-head"><small>{c.credentialConfigured?tr('Токен привязан','Token bound'):tr('Токен не привязан','Token not bound')}</small><button type="button" class="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>openCredential(c)}>{tr('Настроить токен','Configure token')}</button></div>{/if}{#if c.protocol==='ssh'&&c.adapterId==='ssh-linux'}
+              <div class="rf-detail"><div class="rf-card-head"><h4>{tr('Подключения','Connections')} ({d.connections.length})</h4>{#if health?.manual_checks}<button class="button" type="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy||!secureCredentialUI||!d.enabled||!d.connections.some(c=>c.enabled)} onclick={()=>manualCheck(d.connections)}>{tr('Проверить все подключения','Check all connections')}</button>{/if}</div>{#each d.connections as c (c.id)}{@const check=byConnection[c.id]?.at(-1)}<div class="rf-connection"><div class="rf-card-head"><strong>{adapterLabel(c.adapterId)}</strong><small>{c.protocol.toUpperCase()} · {c.enabled?tr('Включено','Enabled'):tr('Выключено','Disabled')}</small></div>{#if health?.manual_checks}<ConnectionCheck connection={c} deviceEnabled={d.enabled} result={manualResults[c.id]||null} automatic={check||null} now={clockNow} freshUntil={freshness[c.id]} polling={!!health?.polling_enabled} readFailed={checksError} {locale} disabled={busy||!!editor||!!credentialEditor||credentialBusy||!secureCredentialUI} checking={manualBusyId===c.id} sessionState={terminalId===c.id?terminalState:'closed'} run={()=>manualCheck([c])}/>{:else if check}<small>{checkLabel(check.status)} · {check.latencyMs} ms {check.error||''}</small>{/if}{#if c.adapterId==='rfs-api'&&health?.rfs_api}<div class="rf-card-head"><small>{c.credentialConfigured?tr('Токен привязан','Token bound'):tr('Токен не привязан','Token not bound')}</small><button type="button" class="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>openCredential(c)}>{tr('Настроить токен','Configure token')}</button></div>{/if}{#if c.protocol==='ssh'&&c.adapterId==='ssh-linux'}
   {@const tools = [{id:'terminal',available:health?.ssh_terminal,title:tr('Терминал','Terminal'),label:tr('Открыть терминал','Open terminal'),desc:tr('Интерактивная SSH-консоль','Interactive SSH console'),opened:terminalId===c.id},{id:'files',available:health?.sftp,title:tr('Файлы','Files'),label:tr('Открыть файлы','Open files'),desc:tr('SFTP · Commander / Explorer','SFTP · Commander / Explorer'),opened:filesId===c.id},{id:'proxy',available:health?.reverse_proxy,title:'Reverse Proxy',label:'Reverse Proxy Manager',desc:'Nginx · HTTP / HTTPS',opened:proxyId===c.id},{id:'software',available:health?.reverse_proxy,title:tr('Приложения','Software'),label:'Software Manager',desc:tr('ПО · Версии · Обновления','Apps · Versions · Updates'),opened:softwareId===c.id}].filter(t=>t.available)}
   {@const openTools = tools.filter(t=>t.opened)}
   {@const activeTool = openTools.find(t=>t.id===workspaceTabs[c.id])?.id || openTools[0]?.id || ''}

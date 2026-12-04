@@ -74,6 +74,7 @@ type sample struct {
 type checkRow struct {
 	ConnectionID string   `json:"connectionId"`
 	History      []sample `json:"history"`
+	FreshUntil   string   `json:"freshUntil,omitempty"`
 	next         time.Time
 	attempts     int
 }
@@ -428,6 +429,9 @@ func (m *monitor) snapshot(etag string) map[string]any {
 		limited = m.limited
 		for _, r := range m.rows {
 			r.History = append([]sample{}, r.History...)
+			if !r.next.IsZero() {
+				r.FreshUntil = r.next.Add(time.Duration(maxChecks*10+15) * time.Second).UTC().Format(time.RFC3339Nano)
+			}
 			rows = append(rows, r)
 		}
 	}

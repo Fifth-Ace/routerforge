@@ -236,6 +236,22 @@ func TestW45FRemoteSFTPOperations(t *testing.T) {
 			if !progress || received.String() != "old\nold\n" || results[8].Error != "SFTP_EXISTS" || results[11].Error != "SFTP_EDIT_CONFLICT" || results[12].Type != "error" {
 				t.Fatal("transfer, conflict or nonrecursive remove", results, received.String())
 			}
+			backups, e := filepath.Glob(p + "/.routerforge-backup-*")
+			if e != nil || len(backups) != 1 || results[10].Path != filepath.ToSlash(backups[0]) {
+				t.Fatal("backup identity", backups, e, results[10])
+			}
+			saved, e := os.ReadFile(backups[0])
+			if e != nil || string(saved) != "old\n" {
+				t.Fatal("backup content", e)
+			}
+			backupInfo, e := os.Stat(backups[0])
+			if e != nil || backupInfo.Mode().Perm() != 0600 {
+				t.Fatal("backup permissions", e)
+			}
+			newSum := sha256.Sum256([]byte("new\n"))
+			if results[10].Revision != hex.EncodeToString(newSum[:]) {
+				t.Fatal("new revision verification")
+			}
 			raw, e := os.ReadFile(initial)
 			if e != nil || string(raw) != "new\n" {
 				t.Fatal("editor", e, string(raw))

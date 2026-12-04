@@ -51,6 +51,14 @@ def browser_test(build, chrome, work):
                 data={'inventory':{'schemaVersion':1,'mode':'read_only','mutationsSupported':False,'scannedAt':'2026-12-04T00:00:00Z','updateSource':'local_apt_cache','truncated':False,'warnings':[],'rows':[{'name':'3x-ui','kind':'application','services':[{'name':'x-ui.service','state':'active','enablement':'enabled'}],'packages':[],'containers':[],'evidence':['systemd']},{'name':'Nginx','kind':'application','services':[],'packages':[{'name':'nginx','installed':'1.2','candidate':'1.3','update':'available_cache'}],'containers':[],'evidence':['dpkg']}]}}
                 data['inventory']['rows'].append({'name':'fixture-oneshot.service','kind':'service','services':[{'name':'fixture-oneshot.service','state':'active','substate':'exited','enablement':'enabled'}],'packages':[],'containers':[],'evidence':['systemd']})
                 if op=='software-check-updates':data['inventory']['rows'].append({'name':'RouterForge Server','kind':'application','services':[],'packages':[],'containers':[],'evidence':['revision_marker'],'revision':'a'*40,'channel':'dev','releaseCheck':{'state':'available','candidate':'b'*40,'checkedAt':'2026-12-04T00:00:00Z'}})
+                data['inventory']['updateEngineVersion']=1
+                data['inventory']['updateAvailable']=True
+                job=model.get('software_update_job')
+                if job and job['phase']=='queued':model['software_update_reopened']=True
+                data['inventory']['rfsUpdate']=copy.deepcopy(job)
+                if job:
+                    data['inventory']['rows']=[r for r in data['inventory']['rows'] if r['name']!='RouterForge Server']
+                    data['inventory']['rows'].append({'name':'RouterForge Server','kind':'application','services':[],'packages':[],'containers':[],'evidence':['revision_marker'],'revision':'b'*40 if job['phase']=='applied' else 'a'*40,'channel':'dev'})
                 data['inventory']['managementVersion']=1
                 data['inventory']['lastOperation']=None
                 for item in data['inventory']['rows']:
@@ -58,6 +66,19 @@ def browser_test(build, chrome, work):
                     if item['name']=='Nginx':
                         item['packages'][0]['preview']=True
                         item['services']=[{'name':'nginx.service','state':'active','substate':'running','enablement':'enabled','journal':True,'actions':['stop','restart']}]
+            elif op=='software-update-plan':
+                assert a=={'op':op},a
+                data={'updatePlan':{'base':'a'*40,'target':'b'*40,'changed':['software_inventory.py','proxy_rpc.py'],'ciRunId':42,'expiresAt':int(__import__('time').time())+600,'token':'d'*64}}
+            elif op=='software-update-start':
+                assert a=={'op':op,'token':'d'*64,'confirm':True},a
+                assert model.get('software_update_job') is None
+                model['software_update_job']={'id':'e'*32,'phase':'queued','base':'a'*40,'target':'b'*40,'changed':['software_inventory.py','proxy_rpc.py'],'startedAt':1,'updatedAt':1,'error':None}
+                data={'update':copy.deepcopy(model['software_update_job'])}
+            elif op=='software-update-status':
+                assert a=={'op':op},a
+                assert model['software_update_job']['phase']=='queued'
+                if model.get('software_update_reopened'):model['software_update_job']['phase']='applied';model['software_update_job']['updatedAt']=2
+                data={'update':copy.deepcopy(model['software_update_job'])}
             elif op=='software-journal':
                 assert a=={'op':op,'name':'x-ui.service'},a
                 data={'journal':{'name':'x-ui.service','text':'fixture journal entry','limited':True,'sensitive':True}}
@@ -520,6 +541,7 @@ def browser_test(build, chrome, work):
                                 terminal.get_by_role('button',name='Закрыть терминал' if locale=='ru' else 'Close terminal',exact=True).click();expect(workspace).to_have_count(0)
                                 print('W47UX_WORKSPACE_PERSISTENCE: PASS / '+locale+' / '+transport,flush=True)
                                 # W4.7S: one read-only inventory RPC, no mutations.
+                                model['software_update_job']=None;model['software_update_reopened']=False
                                 before=len(model['proxy_requests'])
                                 row.get_by_role('button',name='Software Manager',exact=True).click()
                                 software=row.locator('.rf-remote-software');expect(software.get_by_text('3x-ui',exact=True)).to_be_visible(timeout=20000)
@@ -550,8 +572,26 @@ def browser_test(build, chrome, work):
                                 page.set_viewport_size({'width':390,'height':844});assert software.evaluate('(x)=>x.scrollWidth<=x.clientWidth+2'),'software workspace overflow';page.set_viewport_size({'width':1280,'height':900})
                                 software.get_by_role('button',name='Проверить обновления' if locale=='ru' else 'Check updates',exact=True).click();expect(software.get_by_text('RouterForge Server',exact=True)).to_be_visible(timeout=20000)
                                 expect(software.get_by_text('Доступна новая ревизия' if locale=='ru' else 'New revision available',exact=False)).to_be_visible()
+                                # W4.7SU: no start before confirmation; one fixed job, status after reopening.
+                                software.get_by_role('button',name='План обновления RFS' if locale=='ru' else 'RFS update plan',exact=True).click()
+                                panel=software.get_by_role('region',name='Обновление RFS' if locale=='ru' else 'RFS update',exact=True)
+                                expect(panel.get_by_text('CI #42',exact=False)).to_be_visible(timeout=20000)
+                                start_update=panel.get_by_role('button',name='Начать обновление RFS' if locale=='ru' else 'Start RFS update',exact=True)
+                                expect(start_update).to_be_disabled()
+                                assert model['proxy_requests'][-1]=={'op':'software-update-plan'}
+                                panel.get_by_role('checkbox',name='Подтверждаю обновление RFS' if locale=='ru' else 'I confirm the RFS update',exact=True).check()
+                                start_update.click()
+                                expect(panel.get_by_role('status')).to_have_text('В очереди' if locale=='ru' else 'Queued',timeout=20000)
                                 software.get_by_role('button',name='Закрыть приложения' if locale=='ru' else 'Close software',exact=True).click();expect(software).to_have_count(0)
-                                assert [a['op'] for a in model['proxy_requests'][before:]]==['software-inventory','software-journal','software-apt-plan','software-service-plan','software-service-apply','software-inventory','software-check-updates'],model['proxy_requests'][before:]
+                                assert model['software_update_job']['phase']=='queued'
+                                row.get_by_role('button',name='Software Manager',exact=True).click()
+                                software=row.locator('.rf-remote-software');panel=software.get_by_role('region',name='Обновление RFS' if locale=='ru' else 'RFS update',exact=True)
+                                expect(panel.get_by_role('status')).to_have_text('Обновлено' if locale=='ru' else 'Updated',timeout=20000)
+                                expect(software.get_by_text('b'*12,exact=True)).to_be_visible(timeout=20000)
+                                assert [a['op'] for a in model['proxy_requests'][before:]].count('software-update-start')==1
+                                print('W47SU_RFS_UPDATE: PASS / '+locale+' / '+transport,flush=True)
+                                software.get_by_role('button',name='Закрыть приложения' if locale=='ru' else 'Close software',exact=True).click();expect(software).to_have_count(0)
+                                assert [a['op'] for a in model['proxy_requests'][before:] if a['op']!='software-update-status']==['software-inventory','software-journal','software-apt-plan','software-service-plan','software-service-apply','software-inventory','software-check-updates','software-update-plan','software-update-start','software-inventory','software-inventory'],model['proxy_requests'][before:]
                                 print('W47S_SOFTWARE_INVENTORY: PASS / '+locale+' / '+transport,flush=True)
                                 print('W45F_REMOTE_SFTP_FIXTURE: PASS / '+locale+' / '+transport,flush=True)
                                 profile.get_by_role('button',name='Изменить профиль' if locale=='ru' else 'Edit profile',exact=True).click()

@@ -771,8 +771,11 @@ func validProxyRPC(raw []byte) bool {
 		return false
 	}
 	switch a.Op {
-	case "inventory", "list", "software-inventory", "software-check-updates":
+	case "inventory", "list", "software-inventory", "software-check-updates", "software-update-plan", "software-update-status":
 		return a.Action == "" && a.Name == "" && len(a.Profile) == 0 && a.Token == "" && !a.Confirm && !a.AckFullReload && !a.AckPublicListener
+	case "software-update-start":
+		_, e := hex.DecodeString(a.Token)
+		return a.Action == "" && a.Name == "" && len(a.Profile) == 0 && len(a.Token) == 64 && e == nil && a.Token == strings.ToLower(a.Token) && a.Confirm && !a.AckFullReload && !a.AckPublicListener
 	case "software-journal", "software-apt-plan":
 		if len(a.Name) < 1 || len(a.Name) > 120 || a.Name[0] < 'a' || a.Name[0] > 'z' || a.Action != "" || len(a.Profile) != 0 || a.Token != "" || a.Confirm || a.AckFullReload || a.AckPublicListener {
 			return false

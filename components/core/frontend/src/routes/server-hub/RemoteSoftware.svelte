@@ -10,7 +10,7 @@
   let tr; $: tr=locale==='en'?(ru,en)=>en:(ru,en)=>ru;
   let inventory=null,busy=false,problem='',destroyed=false,controller=null,query='',onlyUpdates=false,category='application';
   let generationSeen=generation,detail=null,confirmed=false,mutating=false,uncertain=false,result=null;
-  $: if(!allowed||generationSeen!==generation){generationSeen=generation;inventory=null;resetDetail();result=null;uncertain=false;controller?.abort();}
+  $: if(!allowed||generationSeen!==generation){generationSeen=generation;inventory=null;resetDetail();resetUpdate();result=null;uncertain=false;controller?.abort();}
   $: rows=inventory?.rows||[];
   function hasUpdate(r){return r.packages.some(p=>p.update==='available_cache')||r.releaseCheck?.state==='available';}
   function running(r){return r.services.some(s=>s.state==='active'&&(!s.substate||s.substate==='running'))||r.containers.some(c=>c.state==='running');}
@@ -23,6 +23,56 @@
   $: visible=scoped.filter(r=>(!onlyUpdates||hasUpdate(r))&&[r.name,r.parent||'',...r.services.map(s=>s.name),...r.packages.map(p=>p.name),...r.containers.flatMap(c=>[c.name,c.image])].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   $: lastOperation=inventory?.lastOperation||null;
   $: needsReview=!!lastOperation&&['pending','outcome_unknown','verification_failed'].includes(lastOperation.state);
+  let updatePlan=null,updateConfirmed=false,updateJob=null,updateUnknown=false,updateTimer=null,updatePreviousId=null,updateExpectedTarget=null;
+  const activePhases=['queued','download','backup','activating','verify'];
+  const terminalPhases=['applied','failed','rolled_back','recovery_required'];
+  const updateFiles=['software_inventory.py','proxy_rpc.py'];
+  function validSha(s){return typeof s==='string'&&/^[a-f0-9]{40}$/.test(s);}
+  function validChanges(c){return Array.isArray(c)&&c.length<=2&&new Set(c).size===c.length&&c.every(f=>updateFiles.includes(f));}
+  function validUpdate(u){return u===null||(u&&typeof u.id==='string'&&/^[a-f0-9]{32}$/.test(u.id)&&[...activePhases,...terminalPhases].includes(u.phase)&&validSha(u.base)&&validSha(u.target)&&validChanges(u.changed)&&Number.isFinite(u.startedAt)&&Number.isFinite(u.updatedAt)&&(u.error===null||typeof u.error==='string'));}
+  function validUpdatePlan(p){return p&&validSha(p.base)&&validSha(p.target)&&p.base!==p.target&&validChanges(p.changed)&&Number.isSafeInteger(p.ciRunId)&&p.ciRunId>0&&Number.isSafeInteger(p.expiresAt)&&typeof p.token==='string'&&/^[a-f0-9]{64}$/.test(p.token);}
+  $: updateActive=!!updateJob&&activePhases.includes(updateJob.phase);
+  $: updateBlocked=updateActive||updateUnknown||updateJob?.phase==='recovery_required';
+  function clearUpdateTimer(){if(updateTimer!==null){clearTimeout(updateTimer);updateTimer=null;}}
+  function clearUpdatePlan(){updatePlan=null;updateConfirmed=false;}
+  function resetUpdate(){clearUpdateTimer();clearUpdatePlan();updateJob=null;updateUnknown=false;updatePreviousId=null;updateExpectedTarget=null;}
+  function updatePhaseText(p){return ({queued:tr('В очереди','Queued'),download:tr('Загрузка и проверка','Download and verification'),backup:tr('Резервная копия','Backup'),activating:tr('Активация исходников','Source activation'),verify:tr('Проверка RPC','RPC verification'),applied:tr('Обновлено','Updated'),failed:tr('Операция не выполнена','Not applied'),rolled_back:tr('Выполнен откат','Rolled back'),recovery_required:tr('Требуется восстановление','Recovery required')})[p]||p;}
+  function scheduleUpdate(){clearUpdateTimer();if(!destroyed&&allowed&&updateJob&&activePhases.includes(updateJob.phase)&&!updateUnknown)updateTimer=setTimeout(()=>{updateTimer=null;void updateRequest('status',true);},3000);}
+  function syncUpdate(i){
+    if(i.updateEngineVersion!==1){resetUpdate();return;}
+    if(!validUpdate(i.rfsUpdate))throw Error('UPDATE_CONTRACT');
+    if(updateUnknown&&(!i.rfsUpdate||(updateExpectedTarget&&(i.rfsUpdate.id===updatePreviousId||i.rfsUpdate.target!==updateExpectedTarget)))){clearUpdateTimer();return;}
+    updateJob=i.rfsUpdate;updateUnknown=false;updateExpectedTarget=null;updatePreviousId=null;scheduleUpdate();
+  }
+  async function updateRequest(kind,poll=false){
+    if(destroyed||!allowed||(!inventory&&kind!=='status'))return;
+    if(busy){if(poll)scheduleUpdate();return;}
+    if(kind==='plan'&&(updateBlocked||uncertain||needsReview))return;
+    if(kind==='start'&&(!updatePlan||!updateConfirmed||updateBlocked||uncertain||needsReview))return;
+    if(kind==='start'&&Date.now()/1000>=updatePlan.expiresAt){clearUpdatePlan();problem='UPDATE_PLAN_STALE';return;}
+    if(kind==='start'){updateExpectedTarget=updatePlan.target;updatePreviousId=updateJob?.id||null;}
+    const a=kind==='plan'?{op:'software-update-plan'}:kind==='start'?{op:'software-update-start',token:updatePlan.token,confirm:true}:{op:'software-update-status'};
+    clearUpdatePlan();resetDetail();clearUpdateTimer();problem='';const c=new AbortController();controller=c;busy=true;mutating=kind==='start';
+    let completed=false;
+    try{
+      const r=await rpc(a,c.signal);if(c.signal.aborted||destroyed||!allowed)return;
+      if(!r.ok)throw Error(r.error);
+      if(kind==='plan'){
+        if(!validUpdatePlan(r.data?.updatePlan))throw Error('UPDATE_CONTRACT');
+        const local=inventory.rows.find(x=>x.name==='RouterForge Server');if(!local||r.data.updatePlan.base!==local.revision||r.data.updatePlan.target!==local.releaseCheck?.candidate)throw Error('UPDATE_PLAN_CHANGED_REFRESH_REQUIRED');
+        updatePlan=r.data.updatePlan;
+      }else{
+        const u=r.data?.update;if(!validUpdate(u)||(kind==='start'&&(!u||u.phase!=='queued')))throw Error('UPDATE_CONTRACT');
+        if(updateJob&&u&&updateJob.id!==u.id&&kind==='status'&&updateActive)throw Error('UPDATE_JOB_CHANGED');
+        // A missing job after an ambiguous launch is not proof of failure.
+        if(updateUnknown&&(!u||(updateExpectedTarget&&(u.id===updatePreviousId||u.target!==updateExpectedTarget))))throw Error('UPDATE_OUTCOME_UNCONFIRMED');
+        if(kind==='start'&&u.target!==updateExpectedTarget)throw Error('UPDATE_JOB_CHANGED');
+        updateJob=u;updateUnknown=false;updateExpectedTarget=null;updatePreviousId=null;completed=!!u&&terminalPhases.includes(u.phase)&&u.phase!=='recovery_required';
+      }
+    }catch(e){if(!destroyed&&!c.signal.aborted){problem=e?.message||'UPDATE_RPC_FAILED';if(kind!=='plan')updateUnknown=true;}}
+    finally{if(controller===c){controller=null;busy=false;mutating=false;}}
+    if(completed&&!destroyed&&!c.signal.aborted&&allowed)await scan();else scheduleUpdate();
+  }
   function rpc(a,signal){
     return new Promise((resolve,reject)=>{
       let socket=null,timer,settled=false,connected=false,chunks=[],size=0;
@@ -40,7 +90,7 @@
           socket.onmessage=({data})=>{try{
             if(typeof data==='string'){
               const m=JSON.parse(data);
-              if(m.state==='connected'&&!connected&&!m.error){connected=true;clearTimeout(timer);timer=setTimeout(()=>finish(Error('PROXY_OPERATION_TIMEOUT')),a.op==='software-service-apply'?100000:50000);socket.send(body);return;}
+              if(m.state==='connected'&&!connected&&!m.error){connected=true;clearTimeout(timer);timer=setTimeout(()=>finish(Error('PROXY_OPERATION_TIMEOUT')),['software-service-apply','software-update-plan','software-update-start'].includes(a.op)?100000:50000);socket.send(body);return;}
               if(m.state==='error'){finish(Error(typeof m.error==='string'?m.error:'PROXY_REMOTE_FAILED'));return;}
               if(m.state==='closed'&&connected&&!m.error&&size){const raw=new Uint8Array(size);let offset=0;for(const c of chunks){raw.set(c,offset);offset+=c.byteLength;}finish(null,parseReply(new TextDecoder('utf-8',{fatal:true}).decode(raw)));return;}
               throw Error('PROXY_PROTOCOL_INVALID');
@@ -55,8 +105,8 @@
   }
   function valid(d){return d&&d.schemaVersion===1&&d.mode==='read_only'&&d.mutationsSupported===false&&typeof d.scannedAt==='string'&&d.updateSource==='local_apt_cache'&&typeof d.truncated==='boolean'&&(d.managementVersion===undefined||d.managementVersion===1)&&(d.lastOperation===undefined||d.lastOperation===null||validOperation(d.lastOperation))&&Array.isArray(d.warnings)&&d.warnings.every(x=>typeof x==='string')&&Array.isArray(d.rows)&&d.rows.length<=100&&d.rows.every(r=>typeof r.name==='string'&&typeof r.kind==='string'&&(r.identityConfirmed===undefined||typeof r.identityConfirmed==='boolean')&&(r.revision===undefined||(typeof r.revision==='string'&&/^[a-f0-9]{40}$/.test(r.revision)&&['dev','main','local'].includes(r.channel)))&&(r.releaseCheck===undefined||(r.releaseCheck&&['unknown','current','available','different'].includes(r.releaseCheck.state)&&typeof r.releaseCheck.checkedAt==='string'&&(r.releaseCheck.candidate===null||(typeof r.releaseCheck.candidate==='string'&&/^[a-f0-9]{40}$/.test(r.releaseCheck.candidate)))))&&Array.isArray(r.services)&&r.services.every(s=>typeof s.name==='string'&&typeof s.state==='string'&&typeof s.enablement==='string'&&(s.substate===undefined||typeof s.substate==='string')&&(s.journal===undefined||typeof s.journal==='boolean')&&(s.actions===undefined||(Array.isArray(s.actions)&&s.actions.length<=3&&s.actions.every(a=>['start','stop','restart'].includes(a)))))&&Array.isArray(r.packages)&&r.packages.every(p=>typeof p.name==='string'&&typeof p.installed==='string'&&(p.candidate===null||typeof p.candidate==='string')&&['unknown','current_cache','available_cache','not_newer_cache'].includes(p.update)&&(p.preview===undefined||typeof p.preview==='boolean'))&&Array.isArray(r.containers)&&r.containers.every(c=>typeof c.name==='string'&&typeof c.image==='string'&&typeof c.state==='string')&&Array.isArray(r.evidence)&&r.evidence.every(x=>typeof x==='string'));}
   async function scan(online=false){
-    if(busy||!allowed||destroyed)return;const c=new AbortController();controller=c;busy=true;problem='';resetDetail();if(!online)inventory=null;
-    try{const r=await rpc({op:online?'software-check-updates':'software-inventory'},c.signal);if(c.signal.aborted||destroyed||!allowed)return;if(!r.ok)throw Error(r.error);if(!valid(r.data.inventory))throw Error('SOFTWARE_CONTRACT');inventory=r.data.inventory;uncertain=false;}
+    if(busy||!allowed||destroyed)return;const c=new AbortController();controller=c;busy=true;problem='';resetDetail();clearUpdatePlan();if(!online)inventory=null;
+    try{const r=await rpc({op:online?'software-check-updates':'software-inventory'},c.signal);if(c.signal.aborted||destroyed||!allowed)return;if(!r.ok)throw Error(r.error);if(!valid(r.data.inventory))throw Error('SOFTWARE_CONTRACT');syncUpdate(r.data.inventory);inventory=r.data.inventory;uncertain=false;}
     catch(e){if(!destroyed&&!c.signal.aborted)problem=e.message||'SOFTWARE_RPC_FAILED';}
     finally{if(controller===c){controller=null;busy=false;}}
   }
@@ -85,7 +135,7 @@
     finally{if(controller===c){controller=null;busy=false;}}
   }
   async function applyOperation(reconcile=false){
-    if(busy||!allowed||destroyed||!confirmed||!inventory)return;
+    if(busy||!allowed||destroyed||!confirmed||!inventory||updateBlocked)return;
     const p=detail?.kind==='service'?detail.data:null;
     if(reconcile?!needsReview:(!p||needsReview||uncertain))return;
     const a=reconcile?{op:'software-service-reconcile',name:'nginx.service',confirm:true}:{op:'software-service-apply',name:p.name,action:p.action,token:p.token,confirm:true};
@@ -99,7 +149,7 @@
     // Never replay the action. Only fetch an independent current snapshot.
     if(completed&&!destroyed&&!c.signal.aborted&&allowed){inventory=null;await scan();}
   }
-  onMount(()=>{void scan();});onDestroy(()=>{destroyed=true;controller?.abort();});
+  onMount(()=>{void scan();});onDestroy(()=>{destroyed=true;clearUpdateTimer();controller?.abort();});
   function stateText(s){return ({active:tr('Работает','Active'),inactive:tr('Остановлено','Inactive'),failed:tr('Ошибка','Failed'),running:tr('Работает','Running'),exited:tr('Остановлено','Exited'),unknown:tr('Неизвестно','Unknown')})[s]||s;}
 </script>
 <section class="rf-remote-software" aria-label="Software Manager">
@@ -108,27 +158,36 @@
   {#if problem}<div class="warning" role="alert">{problem==='UNSUPPORTED_RPC_OPERATION'?tr('Обновите RFS на сервере для поддержки Software Manager.','Update RFS on the server to enable Software Manager.'):tr('Запрос не выполнен. Проверьте код ошибки.','Request failed. Check the error code.')}<small>{problem}</small></div>{/if}
   {#if uncertain}<div role="alert" class="warning">{tr('Результат операции не подтверждён. Выполните сканирование; не повторяйте действие вслепую.','Operation outcome is unconfirmed. Scan before taking further action.')}</div>{/if}
   {#if result}<div role="status" class="operation-result">{operationText(result.state)} · {result.name} · {result.observedState?stateText(result.observedState):'—'}</div>{/if}
+  {#if updateJob||updateUnknown||updatePlan}
+    <section class="operation-panel" aria-label={tr('Обновление RFS','RFS update')}>
+      <div class="panel-head"><strong>{tr('Обновление RFS','RFS update')}</strong>{#if updatePlan}<button class="button" onclick={clearUpdatePlan}>{tr('Отменить план','Cancel plan')}</button>{:else}<button class="button" disabled={busy||!allowed} onclick={()=>updateRequest('status')}>{tr('Обновить статус','Refresh status')}</button>{/if}</div>
+      {#if updateUnknown}<div role="alert" class="warning">{tr('Результат не подтверждён. Не повторяйте запуск; обновите статус.','Outcome unconfirmed. Do not retry the start; refresh status.')}</div>{/if}
+      {#if updatePlan}<strong>{updatePlan.base.slice(0,12)} → {updatePlan.target.slice(0,12)}</strong><small>CI #{updatePlan.ciRunId} · {tr('Совместимая DEV-ревизия','Compatible DEV revision')}</small><div class="plan-list">{#each updatePlan.changed as f}<div>{f}</div>{/each}</div><small>{tr('Исходники будут сохранены и проверены. Службы не перезапускаются. План действителен до','Sources are backed up and verified. Services are not restarted. Plan expires at')}: {new Date(updatePlan.expiresAt*1000).toLocaleTimeString(locale==='ru'?'ru-RU':'en-GB')}</small><label class="confirm"><input type="checkbox" bind:checked={updateConfirmed}/>{tr('Подтверждаю обновление RFS','I confirm the RFS update')}</label><button class="button primary" disabled={!updateConfirmed||busy||updateBlocked||!allowed||needsReview||uncertain} onclick={()=>updateRequest('start')}>{tr('Начать обновление RFS','Start RFS update')}</button>{/if}
+      {#if updateJob}<strong role="status">{updatePhaseText(updateJob.phase)}</strong><small>{updateJob.base.slice(0,12)} → {updateJob.target.slice(0,12)} · {updateJob.id}</small><div class="update-steps">{#each activePhases as phase,idx}<span class:ok={updateJob.phase==='applied'||activePhases.indexOf(updateJob.phase)>idx} class:warn={updateJob.phase===phase}>{idx+1}. {updatePhaseText(phase)}</span>{/each}</div>{#if updateJob.error}<small class="warn">{updateJob.error}</small>{/if}{#if updateJob.phase==='recovery_required'}<small>{tr('Операция заблокирована. Требуется проверка и восстановление сохранённым worker через SSH.','Operation blocked. Inspect and recover using the saved worker over SSH.')}</small>{/if}{#if updateActive}<small>{tr('Задача выполняется на VPS, вкладку можно закрыть после получения статуса.','The job runs on the VPS; the tab can be closed after status is received.')}</small>{/if}{/if}
+    </section>
+  {/if}
   {#if inventory}
     <div class="stats"><article><small>{tr('Обнаружено','Discovered')}</small><strong>{scoped.length}{inventory.truncated?'+':''}</strong></article><article><small>{tr('Работает','Running')}</small><strong class="ok">{scoped.filter(running).length}</strong></article><article><small>{tr('Обновления','Updates')}</small><strong class="warn">{scoped.filter(hasUpdate).length}</strong></article></div>
-    <p class="hint">{tr('APT — локальный кэш. Доступны симуляция обновлений и поддерживаемые операции служб. Установка обновлений не выполняется.','APT uses the local cache. Simulated upgrades and supported service actions are available. Update installation is not enabled.')}</p>
+    <p class="hint">{tr('APT — локальный кэш, только симуляция. RFS — обновление совместимых DEV-ревизий; сторонние пакеты не устанавливаются.','APT uses the local cache, simulation only. RFS supports compatible DEV revisions; third-party packages are not installed.')}</p>
     {#if inventory.warnings.length||inventory.truncated}<div class="warning">{tr('Инвентаризация неполная','Inventory incomplete')} · {inventory.warnings.join(', ')} {inventory.truncated?tr('Лимит записей','Row limit'):''}</div>{/if}
     <div class="category-tabs" role="group" aria-label={tr('Категории ПО','Software categories')}>{#each categories as c}<button class="button" class:primary={category===c.id} aria-pressed={category===c.id} data-category={c.id} onclick={()=>{category=c.id;resetDetail();}}>{c.label} <small>{c.id==='container'?containerRows.length:rows.filter(r=>c.id==='all'||r.kind===c.id).length}</small></button>{/each}</div>
     <div class="filters"><input aria-label={tr('Поиск приложений','Search software')} placeholder={tr('Поиск приложений…','Search software…')} bind:value={query}/><label><input type="checkbox" aria-label={tr('Только обновления','Updates only')} bind:checked={onlyUpdates}/> {tr('Только обновления','Updates only')}</label></div>
-    {#if needsReview}<section class="operation-panel warning"><strong>{operationText(lastOperation.state)} · {lastOperation.name}</strong><small>{tr('Сверьте состояние службы. Подтверждение фиксирует наблюдение, но не повторяет операцию.','Review the service state. Acknowledgement records the observation without replaying the operation.')}</small><label class="confirm"><input type="checkbox" bind:checked={confirmed}/>{tr('Состояние проверено','State reviewed')}</label><button class="button" disabled={!confirmed||busy||!allowed} onclick={()=>applyOperation(true)}>{tr('Принять состояние','Acknowledge state')}</button></section>{/if}
+    {#if needsReview}<section class="operation-panel warning"><strong>{operationText(lastOperation.state)} · {lastOperation.name}</strong><small>{tr('Сверьте состояние службы. Подтверждение фиксирует наблюдение, но не повторяет операцию.','Review the service state. Acknowledgement records the observation without replaying the operation.')}</small><label class="confirm"><input type="checkbox" bind:checked={confirmed}/>{tr('Состояние проверено','State reviewed')}</label><button class="button" disabled={!confirmed||busy||!allowed||updateBlocked} onclick={()=>applyOperation(true)}>{tr('Принять состояние','Acknowledge state')}</button></section>{/if}
     {#if detail}
       <section class="operation-panel" aria-label={tr('Операция приложения','Software operation')}>
         <div class="panel-head"><strong>{detail.kind==='journal'?tr('Журнал службы','Service journal'):detail.kind==='apt'?tr('План обновления APT','APT update plan'):tr('План операции','Operation plan')} · {detail.data.name}</strong><button class="button" onclick={resetDetail}>{tr('Закрыть сведения','Close details')}</button></div>
         {#if detail.kind==='journal'}<small>{tr('До 40 последних записей. Журнал может содержать конфиденциальные данные; не публикуйте его без проверки.','Up to 40 recent entries. Logs may contain sensitive data; review before sharing.')}</small><pre class="journal">{detail.data.text||tr('Записей нет','No entries')}</pre>
         {:else if detail.kind==='apt'}<strong>{detail.data.installed} → {detail.data.candidate}</strong><small>{tr('Только симуляция APT. Пакеты не скачаны и не установлены.','APT simulation only. No packages downloaded or installed.')}</small><div class="plan-list">{#each detail.data.changes as c}<div>{c.operation==='Inst'?tr('Установка / обновление','Install / upgrade'):tr('Настройка','Configure')} · {c.package}</div>{/each}</div>
-        {:else}<strong>{actionText(detail.data.action)} · {stateText(detail.data.state)}</strong><small>{tr('Может прервать доступ к сайтам и API.','May interrupt websites and API access.')} {detail.data.configCheck?tr('Перед выполнением RFS проверит конфигурацию Nginx.','RFS will validate Nginx configuration before execution.'):''}</small><small>{tr('План действителен до','Plan expires at')}: {new Date(detail.data.expiresAt*1000).toLocaleTimeString(locale==='ru'?'ru-RU':'en-GB')}</small><label class="confirm"><input type="checkbox" bind:checked={confirmed}/>{tr('Подтверждаю операцию и возможный перерыв','I confirm the operation and possible interruption')}</label><button class="button primary" disabled={!confirmed||busy||needsReview||uncertain||!allowed} onclick={()=>applyOperation()}>{tr('Выполнить операцию','Execute operation')}</button>{/if}
+        {:else}<strong>{actionText(detail.data.action)} · {stateText(detail.data.state)}</strong><small>{tr('Может прервать доступ к сайтам и API.','May interrupt websites and API access.')} {detail.data.configCheck?tr('Перед выполнением RFS проверит конфигурацию Nginx.','RFS will validate Nginx configuration before execution.'):''}</small><small>{tr('План действителен до','Plan expires at')}: {new Date(detail.data.expiresAt*1000).toLocaleTimeString(locale==='ru'?'ru-RU':'en-GB')}</small><label class="confirm"><input type="checkbox" bind:checked={confirmed}/>{tr('Подтверждаю операцию и возможный перерыв','I confirm the operation and possible interruption')}</label><button class="button primary" disabled={!confirmed||busy||needsReview||uncertain||!allowed||updateBlocked} onclick={()=>applyOperation()}>{tr('Выполнить операцию','Execute operation')}</button>{/if}
       </section>
     {/if}
     <div class="software-list">{#each visible as r (r.name)}<article class="software-card"><div class="app-head"><span class="app-icon" aria-hidden="true"><svg viewBox="0 0 24 24">{#if ['Nginx','Caddy','HAProxy'].includes(r.name)}<circle cx="12" cy="5" r="3"/><path d="M12 8v5M5 19v-6h14v6"/><circle cx="5" cy="20" r="2"/><circle cx="19" cy="20" r="2"/>{:else if ['3x-ui','LucX-UI'].includes(r.name)}<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11"/>{:else if ['Fail2ban','CrowdSec','rkn-guard'].includes(r.name)}<path d="m12 2 9 4v6c0 5-5 9-9 10-4-1-9-5-9-10V6zM8 12l3 3 5-6"/>{:else if r.name==='RouterForge Server'}<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h2M7 17.5h2M14 6.5h3M14 17.5h3"/>{:else}<path d="m3 7 9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10"/>{/if}</svg></span><div class="app-title"><strong>{displayName(r)}</strong><small>{r.evidence.map(evidenceText).join(' · ')}{#if r.parent} · {r.parent}{/if}</small></div>{#if failed(r)}<span class="warn">● {tr('Ошибка службы','Service failure')}</span>{:else if running(r)}<span class="ok">● {tr('Работает','Running')}</span>{:else if completed(r)}<span>{tr('Завершено','Completed')}</span>{:else}<span>{tr('Обнаружено','Detected')}</span>{/if}</div>
-      {#each r.services as s}<div class="detail"><span>{s.name}</span><small>{serviceText(s)} · {enableText(s.enablement)}</small>{#if s.journal||s.actions?.length}<div class="unit-actions">{#if s.journal}<button class="button" aria-label={tr('Журнал ','Journal ')+s.name} disabled={busy||!allowed} onclick={()=>requestDetail({op:'software-journal',name:s.name})}>{tr('Журнал','Journal')}</button>{/if}{#each s.actions||[] as action}<button class="button" aria-label={actionText(action)+' '+s.name} disabled={busy||!allowed||needsReview||uncertain} onclick={()=>requestDetail({op:'software-service-plan',name:s.name,action})}>{actionText(action)}</button>{/each}</div>{/if}</div>{/each}
+      {#each r.services as s}<div class="detail"><span>{s.name}</span><small>{serviceText(s)} · {enableText(s.enablement)}</small>{#if s.journal||s.actions?.length}<div class="unit-actions">{#if s.journal}<button class="button" aria-label={tr('Журнал ','Journal ')+s.name} disabled={busy||!allowed} onclick={()=>requestDetail({op:'software-journal',name:s.name})}>{tr('Журнал','Journal')}</button>{/if}{#each s.actions||[] as action}<button class="button" aria-label={actionText(action)+' '+s.name} disabled={busy||!allowed||needsReview||uncertain||updateBlocked} onclick={()=>requestDetail({op:'software-service-plan',name:s.name,action})}>{actionText(action)}</button>{/each}</div>{/if}</div>{/each}
       {#each r.packages as p}<div class="detail"><span>{p.name} · {p.installed}</span><small class:warn={p.update==='available_cache'}>{p.update==='available_cache'?`${p.installed} → ${p.candidate}`:p.update==='current_cache'?tr('Совпадает с APT-кэшем','Matches APT cache'):tr('Обновление не подтверждено','Update unconfirmed')}</small>{#if p.preview}<button class="button" aria-label={tr('План APT ','APT plan ')+p.name} disabled={busy||!allowed} onclick={()=>requestDetail({op:'software-apt-plan',name:p.name})}>{tr('План обновления','Update plan')}</button>{/if}</div>{/each}
       {#each r.containers as c}<div class="detail"><span>{c.name}<small class="image-tag">{c.image}</small></span><small>{stateText(c.state)}</small></div>{/each}
       {#if typeof r.revision==='string'&&/^[a-f0-9]{40}$/.test(r.revision)}<div class="detail"><span>RFS · {r.channel||'—'}</span><small title={r.revision}>{r.revision.slice(0,12)}</small></div>{/if}
       {#if r.releaseCheck&&typeof r.releaseCheck.checkedAt==='string'}<div class="detail"><span>{tr('Проверка канала RFS','RFS channel check')}</span><small class:warn={r.releaseCheck.state==='available'}>{({available:tr('Доступна новая ревизия','New revision available'),current:tr('Ревизия актуальна','Revision current'),different:tr('Ревизии расходятся','Revisions diverged'),unknown:tr('Не подтверждено','Unconfirmed')})[r.releaseCheck.state]||tr('Не подтверждено','Unconfirmed')}{#if typeof r.releaseCheck.candidate==='string'} · {r.releaseCheck.candidate.slice(0,12)}{/if}</small></div><small>{r.releaseCheck.checkedAt}</small>{/if}
+      {#if r.name==='RouterForge Server'&&inventory.updateEngineVersion===1&&inventory.updateAvailable===true&&r.channel==='dev'&&r.releaseCheck?.state==='available'}<button class="button primary" disabled={busy||!allowed||updateBlocked||needsReview||uncertain} onclick={()=>updateRequest('plan')}>{tr('План обновления RFS','RFS update plan')}</button>{/if}
       {#if r.kind==='application'&&r.identityConfirmed===false}<small>{tr('Обнаружены признаки установки; точный продукт или форк не подтверждён','Installation evidence found; exact product or fork unconfirmed')}</small>{/if}
       {#if r.kind==='application'&&!r.packages.length&&!r.revision}<small>{r.containers.length?tr('Тег образа ≠ версия приложения','Image tag ≠ application version'):tr('Версия приложения не определена','Application version unknown')}</small>{/if}
     </article>{:else}<p>{tr('Нет подходящих записей','No matching entries')}</p>{/each}</div>
@@ -138,4 +197,5 @@
 <style>
 .rf-remote-software{display:grid;gap:12px;min-width:0;padding:12px;background:var(--rf-bg,transparent);border:1px solid var(--rf-border,#343940);border-radius:10px;overflow-wrap:anywhere}header,.actions,.filters,.category-tabs,.app-head,.detail{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header{justify-content:space-between}h3{margin:0 0 4px}small,.hint{color:var(--rf-d2-muted,#9099a5);font-size:.8rem}header small,.warning small{display:block}.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.stats article,.software-card{border:1px solid var(--rf-border,#343940);border-radius:10px;padding:12px;background:var(--rf-panel,transparent);min-width:0;display:grid;gap:8px}.stats strong{font-size:1.55rem}.ok{color:var(--rf-success,#42bc88)}.warn,.warning{color:#e6a14b}.warning{border:1px solid #e6a14b70;padding:10px;border-radius:8px}.filters input:not([type=checkbox]){flex:1;min-width:100px;padding:8px;border:1px solid var(--rf-border,#343940);border-radius:7px;background:transparent;color:inherit}.software-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:9px}.app-icon{display:grid;place-items:center;width:37px;height:37px;border-radius:9px;background:#42bc881c;color:var(--rf-success,#42bc88)}.app-icon svg{width:22px;stroke:currentColor;fill:none;stroke-width:1.5}.app-title{flex:1;min-width:0;display:grid;gap:3px}.detail{justify-content:space-between;align-items:flex-start;border-top:1px solid var(--rf-border,#343940);padding-top:6px;font-size:.8rem}.app-head>span:last-child{font-size:.75rem}.hint{margin:0}@media(max-width:500px){.stats article{padding:7px}.stats strong{font-size:1.2rem}}
 .operation-panel{display:grid;gap:8px;min-width:0;padding:12px;border:1px solid var(--rf-border,#343940);border-radius:8px}.panel-head,.unit-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between}.unit-actions{width:100%;justify-content:flex-start}.unit-actions button,.detail button{font-size:.75rem;padding:5px 8px}.journal{white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto;background:var(--rf-panel,transparent);margin:0;padding:8px;font-size:.78rem}.plan-list{max-height:200px;overflow:auto;font-size:.8rem}.confirm{display:flex;align-items:center;gap:6px;font-size:.85rem}.image-tag{display:block}.operation-result{padding:9px;border:1px solid var(--rf-border,#343940);border-radius:8px}
+.update-steps{display:flex;flex-wrap:wrap;gap:6px}.update-steps span{font-size:.75rem;padding:4px 6px;border:1px solid var(--rf-border,#343940);border-radius:5px}
 </style>

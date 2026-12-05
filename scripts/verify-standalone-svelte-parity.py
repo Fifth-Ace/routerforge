@@ -313,6 +313,73 @@ def check_network_picker(page, scenario, viewport):
     assert page.evaluate('window.__catalogUnexpected') == [], 'E02_AUTOMATIC_PROBE_OR_MUTATION'
     print(f'E02_PICKER_BROWSER: PASS / {scenario} / {viewport} / stale rejected + explicit insert / GET only',flush=True)
 
+def check_f14_tabs(page, scenario, viewport):
+    # F14 deliberately changes navigation. Verify the current accessible tab
+    # contract rather than requiring the pre-F14 screenshots to be identical.
+    ids = ['doctor','routes','flows','probes','distributed']
+    nav = page.get_by_role('tablist', name='Network Tools', exact=True)
+    expect(nav.get_by_role('tab')).to_have_count(5)
+    assert nav.get_by_role('tab').evaluate_all('(nodes)=>nodes.map(n=>n.id)') == ['tab-'+x for x in ids]
+    for key in ids:
+        tab=page.locator('#tab-'+key)
+        panel=page.locator('#panel-'+key)
+        expect(tab).to_have_attribute('aria-controls','panel-'+key)
+        expect(tab).to_have_attribute('aria-selected',str(key==scenario).lower())
+        expect(panel).to_have_attribute('aria-labelledby','tab-'+key)
+        if key==scenario: expect(panel).to_be_visible()
+        else: expect(panel).to_be_hidden()
+    if scenario!='doctor': return
+    # All requests are mocked in this browser; no device is contacted.
+    page.evaluate("""() => {
+      window.__f14Calls=[];
+      window.__f14Mode='local';
+      const config={schemaVersion:1,localLabel:'Router',targets:[{group:'Fixture',spec:'dns://example.org'}],observers:[],automatic:false,intervalSec:3600,notify:false};
+      const target={id:'fixture-dns',group:'Fixture',spec:'dns://example.org',protocol:'dns',host:'example.org',port:0,path:''};
+      const view={config,targets:[target],revision:1,running:false,queued:false,roundId:'fixture-round',progress:0,total:0,cells:[],pollingEnabled:true,historyLimit:20,configError:''};
+      const reply=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json'}});
+      window.fetch=async (url,opt={})=>{
+        const path=new URL(String(url),location.href).pathname;
+        const method=opt.method||'GET'; const body=opt.body?JSON.parse(opt.body):null;
+        window.__f14Calls.push({path,method,body});
+        if(path==='/api/modules/server-manager/health'&&method==='GET') return window.__f14Mode==='local'?reply({},503):reply({id:'server-manager',distributed_doctor:true,doctor_notifications:true});
+        if(path==='/api/modules/server-manager/network-doctor'&&method==='POST'&&body?.action==='view') return window.__f14Mode==='denied'?reply({error:'DENIED'},403):reply(view);
+        if(path==='/api/modules/server-manager/devices'&&method==='GET') return reply({devices:[]});
+        if(path==='/api/platform/tls-monitor'&&method==='GET') return reply({available:true,config:{targets:[]},observations:{},max_targets:16});
+        if(path==='/api/platform/network-doctor-local'&&method==='POST') return reply({target,result:{targetId:target.id,status:'up',latencyMs:12,finishedAt:'2026-11-06T09:19:01Z',dnsAnswers:['192.0.2.1']}});
+        return reply({error:'UNEXPECTED_FIXTURE_REQUEST'},400);
+      };
+    }""")
+    fifth=page.locator('#tab-distributed')
+    fifth.click()
+    local=page.locator('#panel-distributed .local-doctor')
+    expect(local).to_be_visible()
+    expect(page.locator('#panel-distributed .certificates')).to_be_visible()
+    assert not page.evaluate("window.__f14Calls.some(c=>c.method==='POST')"), 'F14_IMPLICIT_LOCAL_PROBE'
+    local.locator('textarea').fill('Fixture | dns://example.org')
+    local.get_by_role('button',name=re.compile(r'^Запустить')).click()
+    expect(local.get_by_text('192.0.2.1',exact=False)).to_be_visible()
+    calls=page.evaluate("window.__f14Calls.filter(c=>c.method==='POST')")
+    assert calls==[{'path':'/api/platform/network-doctor-local','method':'POST','body':{'group':'Fixture','spec':'dns://example.org'}}], f'F14_LOCAL_REQUEST {calls}'
+    page.locator('#tab-doctor').click()
+    expect(local).to_have_count(0)
+    page.evaluate("window.__f14Mode='distributed';window.__f14Calls=[]")
+    fifth.click()
+    distributed=page.locator('#panel-distributed [data-distributed-doctor]')
+    expect(distributed.get_by_role('button',name='Цели и точки',exact=True)).to_be_visible()
+    distributed.get_by_role('button',name='Цели и точки',exact=True).click()
+    expect(distributed.get_by_text('Уведомлять о расхождениях доступности и восстановлении',exact=True)).to_be_visible()
+    assert not page.evaluate("window.__f14Calls.some(c=>c.method==='POST'&&c.body?.action!=='view')"), 'F14_IMPLICIT_DISTRIBUTED_MUTATION'
+    page.locator('#tab-doctor').click()
+    expect(distributed).to_have_count(0)
+    page.evaluate("window.__f14Mode='denied';window.__f14Calls=[]")
+    fifth.click()
+    expect(page.locator('#panel-distributed [role=alert]')).to_be_visible()
+    expect(local).to_have_count(0)
+    assert not page.evaluate("window.__f14Calls.some(c=>c.path==='/api/platform/network-doctor-local')"), 'F14_DENIED_FALLBACK'
+    page.locator('#tab-doctor').click()
+    print(f'F14_NETWORK_TABS: PASS / {viewport} / local, distributed, denied / mocked API',flush=True)
+
+
 def check(module:str,repo:Path,browser,out:Path,viewport:int,scenario:str,url:str,old:dict):
     files={k:git_read(repo,f'modules/{module}/frontend/{k}') for k in ['index.html','app.js','module.css']}
     if module=='network-tools':files['runtime.js']=git_read(repo,'modules/network-tools/frontend/runtime.js')
@@ -391,7 +458,21 @@ def check(module:str,repo:Path,browser,out:Path,viewport:int,scenario:str,url:st
             check_network_e10(page, scenario, viewport)
             check_network_chart(page, scenario, viewport)
             if errors:raise AssertionError(f'E02_PICKER_JAVASCRIPT_ERRORS: {errors[:2]}')
+        if module=='network-tools' and which=='svelte':
+            check_f14_tabs(page, scenario, viewport)
+            if errors: raise AssertionError(f'F14_JAVASCRIPT_ERRORS: {errors[:2]}')
         page.close()
+    # Network Tools evolved beyond its historical Svelte migration baseline.
+    # Keep the original API comparison and both full-page screenshots, but use
+    # the current functional browser contract for the intentionally changed UI.
+    # Other modules retain exact pixel/geometry comparisons below.
+    if module=='network-tools':
+        if calls['legacy']!=calls['svelte']:
+            raise AssertionError(f'API_CALL_DIFF: {module} {scenario} {calls}')
+        if contents.get('legacy')!=contents.get('svelte'):
+            raise AssertionError(f'RENDER_STATE_DIFF: {module} {scenario} {contents}')
+        print(f'BROWSER_{module}_{scenario}_{viewport}: PASS / API_EQUAL / F14_TAB_CONTRACT / screenshots retained',flush=True)
+        return
     if Image.open(shots['legacy']).size != Image.open(shots['svelte']).size:
         data={'module':module,'scenario':scenario,'viewport':viewport,'layouts':layouts,
               'shots':{key:str(value) for key,value in shots.items()}}

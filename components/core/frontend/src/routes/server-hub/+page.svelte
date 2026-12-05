@@ -9,8 +9,6 @@
   import RemoteProxy from './RemoteProxy.svelte';
   import RemoteSoftware from './RemoteSoftware.svelte';
   import ServerTransfer from './ServerTransfer.svelte';
-  import DistributedDoctor from './DistributedDoctor.svelte';
-  let doctorOpen=false;
   import { metricValues, latestMetrics, preferredInterface, historySeries, serverAvailability, evidenceFresh, chartWindow, chartCeiling } from '$lib/server-dashboard.js';
   import { settings } from '$lib/stores/settings.js';
   import { authState, markUnauthorized } from '$lib/stores/auth.js';
@@ -217,11 +215,11 @@
   function gib(v){return Number.isFinite(v)?(v/1073741824).toFixed(2)+' '+tr('ГиБ','GiB'):'—';}
   function speed(v){return Number.isFinite(v)?(v/1024).toFixed(1)+' '+tr('КиБ/с','KiB/s'):'—';}
   function checkLabel(s){if(s==='auth-error')return tr('Ошибка авторизации','Authentication failed');if(s==='credentials-required')return tr('Требуется токен','Token required');if(s==='rate-limited')return tr('Лимит запросов','Rate limited');if(s==='invalid-response')return tr('Неверный ответ RFS','Invalid RFS response');return s==='up'?tr('Доступен','Reachable'):s==='http-error'?tr('HTTP ошибка','HTTP error'):s==='unsupported'?tr('Не поддерживается','Unsupported'):tr('Недоступен','Unreachable');}
-  onMount(()=>{doctorOpen=new URLSearchParams(location.search).get('view')==='doctor';void refresh();const timer=setInterval(()=>{clockNow=Date.now();if(!busy&&!editor&&!credentialEditor&&!credentialBusy&&state==='ready'&&health?.monitoring&&health.polling_enabled){const c=new AbortController();const timeout=setTimeout(()=>c.abort(),5000);void loadChecks(c.signal).catch(()=>{if(!busy&&state==='ready')checksError=true;}).finally(()=>clearTimeout(timeout));}},15000);return ()=>{clearInterval(timer);controller?.abort();manualController?.abort();};});
+  onMount(()=>{if(new URLSearchParams(location.search).get('view')==='doctor'){location.replace('/network-tools?view=distributed');return;}void refresh();const timer=setInterval(()=>{clockNow=Date.now();if(!busy&&!editor&&!credentialEditor&&!credentialBusy&&state==='ready'&&health?.monitoring&&health.polling_enabled){const c=new AbortController();const timeout=setTimeout(()=>c.abort(),5000);void loadChecks(c.signal).catch(()=>{if(!busy&&state==='ready')checksError=true;}).finally(()=>clearTimeout(timeout));}},15000);return ()=>{clearInterval(timer);controller?.abort();manualController?.abort();};});
 </script>
 <svelte:head><title>RouterForge Server</title></svelte:head>
 <div class="page rf-server-hub-page">
-  <div class="rf-dashboard-head"><div><a class="rf-back" href="/integrations">← {tr('Интеграции','Integrations')}</a><h1>{tr('Серверы','Servers')}</h1></div><div class="rf-actions rf-head-actions"><button class="button" type="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy||transferOpen} onclick={refresh}>{tr('Обновить','Refresh')}</button><button type="button" class="button" aria-expanded={settingsOpen} disabled={transferOpen} onclick={()=>settingsOpen=!settingsOpen}>{tr('Настройки','Settings')}</button>{#if state==='ready'&&health?.distributed_doctor&&!transferOpen}<button class="button" type="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>{closeDevice();doctorOpen=!doctorOpen;}}>{doctorOpen?tr('Серверы','Servers'):tr('Network Doctor','Network Doctor')}</button>{/if}{#if state==='ready'&&!selectedDevice&&secureCredentialUI&&!transferOpen&&!doctorOpen}<button type="button" class="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={openTransfer}>{tr('Перенос каталогов','Catalogue transfer')}</button>{/if}{#if state==='ready'&&!selectedDevice&&!transferOpen&&!doctorOpen}<button type="button" class="button primary" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>openEditor('wizard')}>{tr('Добавить сервер','Add server')}</button>{/if}</div></div>
+  <div class="rf-dashboard-head"><div><a class="rf-back" href="/integrations">← {tr('Интеграции','Integrations')}</a><h1>{tr('Серверы','Servers')}</h1></div><div class="rf-actions rf-head-actions"><button class="button" type="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy||transferOpen} onclick={refresh}>{tr('Обновить','Refresh')}</button><button type="button" class="button" aria-expanded={settingsOpen} disabled={transferOpen} onclick={()=>settingsOpen=!settingsOpen}>{tr('Настройки','Settings')}</button>{#if state==='ready'&&!selectedDevice&&secureCredentialUI&&!transferOpen}<button type="button" class="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={openTransfer}>{tr('Перенос каталогов','Catalogue transfer')}</button>{/if}{#if state==='ready'&&!selectedDevice&&!transferOpen}<button type="button" class="button primary" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>openEditor('wizard')}>{tr('Добавить сервер','Add server')}</button>{/if}</div></div>
   <section class="rf-service" class:rf-service-open={settingsOpen||!health}>
     <div class="rf-server-top"><div class="rf-service-status"><span class="rf-dot" class:live={!!health}></span><span aria-live="polite">{health?tr('Модуль отвечает','Module responding'):service?.installed?(service.disabled?tr('Модуль отключён','Module disabled'):service.service_running?tr('Процесс запущен, API недоступен','Process running, API unavailable'):tr('Модуль остановлен','Module stopped')):service?tr('Модуль не установлен','Module not installed'):tr('Состояние службы неизвестно','Service state unknown')}</span></div>{#if service?.installed}<small>{tr('Автозапуск','Autostart')}: {service.autostart===true?tr('Включён','On'):service.autostart===false?tr('Выключен','Off'):tr('Обновите модуль для независимого управления','Update module for independent control')}</small>{/if}</div>
     {#if settingsOpen || !health}
@@ -236,9 +234,6 @@
     {#if health?.monitoring && !settingsOpen}<small>{tr('Сетевой опрос','Network polling')}: {health.polling_enabled?tr('Включён','On'):tr('Выключен','Off')}</small>{/if}
     {#if issue}<p class="rf-error" role="alert">{issue}</p>{/if}{#if notice}<p role="status">{notice}</p>{/if}
   </section>
-  {#if doctorOpen && state==='ready'}
-    {#if health?.distributed_doctor}<DistributedDoctor {locale} allowed={secureCredentialUI} {req} devices={data?.devices||[]} close={()=>doctorOpen=false}/>{:else}<div class="rf-server-block"><p>{tr('Обнови Server Manager для распределённой диагностики.','Update Server Manager for distributed diagnostics.')}</p><button class="button" onclick={()=>doctorOpen=false}>{tr('К серверам','Back to servers')}</button></div>{/if}
-  {:else}
   <section class="rf-server-block">
     <div class="rf-server-top rf-catalog-status" class:rf-catalog-ready={state==='ready'}><p aria-live="polite">{state==='loading'?tr('Проверяем модуль…','Checking module…'):state==='ready'?tr('Каталог доступен · редакция ','Catalogue available · revision ')+data.generation:state==='catalog-error'?tr('Модуль отвечает, каталог недоступен.','Module responds, catalogue unavailable.'):tr('Server Module не отвечает или не установлен.','Server Module is unavailable or not installed.')}</p></div>
     {#if state==='ready'}
@@ -346,7 +341,6 @@
     {:else if state==='unavailable'}<a class="button" href="/apps?tab=routerforge">{tr('Центр приложений','App Center')}</a>{/if}
     {#if health}<small>Server Module · {health.version}</small>{/if}
   </section>
-  {/if}
 
 </div>
 <style>

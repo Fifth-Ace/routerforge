@@ -3,9 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	_ "embed"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,9 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,7 +19,7 @@ import (
 	"time"
 
 	"github.com/Fifth-Ace/routerforge/internal/platform/contract"
-	platformprobe "github.com/Fifth-Ace/routerforge/internal/platform/probe"
+	"github.com/Fifth-Ace/routerforge/internal/platform/netdoctor"
 	"github.com/Fifth-Ace/routerforge/internal/safety"
 	"golang.org/x/crypto/ssh"
 )
@@ -38,12 +34,8 @@ const doctorLocal = "local"
 //go:embed doctor_remote.py
 var doctorRemoteSource string
 
-var doctorHostRE = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
+type doctorSpec = netdoctor.Spec
 
-type doctorSpec struct {
-	Spec  string `json:"spec"`
-	Group string `json:"group"`
-}
 type doctorObserver struct {
 	ConnectionID  string `json:"connectionId"`
 	LocationLabel string `json:"locationLabel"`
@@ -54,30 +46,14 @@ type doctorConfig struct {
 	Targets       []doctorSpec     `json:"targets"`
 	Observers     []doctorObserver `json:"observers"`
 	Automatic     bool             `json:"automatic"`
+	Notify        bool             `json:"notify,omitempty"`
 	IntervalSec   int              `json:"intervalSec"`
 }
 
 // CheckRequest is normalized from an explicitly saved target, not a remote command.
-type doctorRequest struct {
-	ID       string `json:"id"`
-	Protocol string `json:"protocol"`
-	Host     string `json:"host"`
-	Port     int    `json:"port"`
-	Path     string `json:"path"`
-	Spec     string `json:"spec"`
-	Group    string `json:"group"`
-}
-type doctorWire struct {
-	TargetID   string    `json:"targetId"`
-	Protocol   string    `json:"protocol"`
-	StartedAt  time.Time `json:"startedAt"`
-	FinishedAt time.Time `json:"finishedAt"`
-	LatencyMs  *int64    `json:"latencyMs,omitempty"`
-	Status     string    `json:"status"`
-	ErrorCode  string    `json:"errorCode"`
-	HTTPStatus int       `json:"httpStatus,omitempty"`
-	DNSAnswers []string  `json:"dnsAnswers,omitempty"`
-}
+type doctorRequest = netdoctor.Request
+type doctorWire = netdoctor.Result
+
 type doctorResult struct {
 	doctorWire
 	ObserverID    string `json:"observerId"`
@@ -101,6 +77,7 @@ type doctorState struct {
 	cancel          context.CancelFunc
 	roundID         string
 	next            time.Time
+	completedAt     time.Time
 	progress, total int
 	cells           map[string]doctorCell
 	catalogueETag   string
@@ -109,100 +86,9 @@ type doctorState struct {
 func defaultDoctorConfig() doctorConfig {
 	return doctorConfig{SchemaVersion: 1, LocalLabel: "RouterForge", Targets: []doctorSpec{}, Observers: []doctorObserver{}, IntervalSec: 3600}
 }
-func doctorLabel(s string, max int) bool {
-	if strings.TrimSpace(s) != s || s == "" || len(s) > max {
-		return false
-	}
-	for _, c := range s {
-		if c < 32 || c == 127 {
-			return false
-		}
-	}
-	return true
-}
+func doctorLabel(s string, max int) bool { return netdoctor.Label(s, max) }
 func normalizeDoctorTarget(s doctorSpec) (doctorRequest, error) {
-	var t doctorRequest
-	if !doctorLabel(s.Group, 80) || len(s.Spec) > 1400 || strings.TrimSpace(s.Spec) != s.Spec {
-		return t, errors.New("INVALID_TARGET")
-	}
-	u, e := url.Parse(s.Spec)
-	if e != nil || u.Host == "" || u.User != nil || u.Opaque != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(s.Spec, "#") {
-		return t, errors.New("INVALID_TARGET_URL")
-	}
-	host := strings.ToLower(u.Hostname())
-	if len(host) > 253 || host == "" {
-		return t, errors.New("INVALID_HOST")
-	}
-	if ip, e := netip.ParseAddr(host); e == nil {
-		if ip.Zone() != "" || !allowedAddress(ip) {
-			return t, errors.New("ADDRESS_BLOCKED")
-		}
-		host = ip.Unmap().String()
-		if u.Scheme == "dns" {
-			return t, errors.New("DNS_REQUIRES_HOSTNAME")
-		}
-	} else {
-		for _, label := range strings.Split(host, ".") {
-			if !doctorHostRE.MatchString(label) {
-				return t, errors.New("INVALID_HOST")
-			}
-		}
-	}
-	path := u.EscapedPath()
-	port := 0
-	switch u.Scheme {
-	case "dns", "icmp":
-		if u.Port() != "" || (path != "" && path != "/") {
-			return t, errors.New("INVALID_TARGET_URL")
-		}
-	case "tcp", "tls", "http", "https":
-		if u.Port() != "" {
-			port, e = strconv.Atoi(u.Port())
-			if e != nil || port < 1 || port > 65535 {
-				return t, errors.New("INVALID_PORT")
-			}
-		} else {
-			switch u.Scheme {
-			case "tcp":
-				return t, errors.New("TCP_PORT_REQUIRED")
-			case "http":
-				port = 80
-			default:
-				port = 443
-			}
-		}
-		if u.Scheme == "tcp" || u.Scheme == "tls" {
-			if path != "" && path != "/" {
-				return t, errors.New("INVALID_TARGET_PATH")
-			}
-		}
-	default:
-		return t, errors.New("UNSUPPORTED_PROTOCOL")
-	}
-	if path == "" {
-		path = "/"
-	}
-	if len(path) > 1024 || !strings.HasPrefix(path, "/") {
-		return t, errors.New("INVALID_TARGET_PATH")
-	}
-	for _, c := range path {
-		if c < 33 || c > 126 {
-			return t, errors.New("INVALID_TARGET_PATH")
-		}
-	}
-	authority := host
-	if strings.Contains(host, ":") {
-		authority = "[" + host + "]"
-	}
-	if port != 0 {
-		authority = net.JoinHostPort(host, strconv.Itoa(port))
-	}
-	canonical := u.Scheme + "://" + authority
-	if u.Scheme == "http" || u.Scheme == "https" {
-		canonical += path
-	}
-	sum := sha256.Sum256([]byte(canonical))
-	return doctorRequest{ID: hex.EncodeToString(sum[:12]), Protocol: u.Scheme, Host: host, Port: port, Path: path, Spec: canonical, Group: s.Group}, nil
+	return netdoctor.Normalize(s)
 }
 func validateDoctorConfig(c doctorConfig) (doctorConfig, []doctorRequest, error) {
 	if c.SchemaVersion != 1 || !doctorLabel(c.LocalLabel, 100) || c.IntervalSec < 300 || c.IntervalSec > 86400 || len(c.Targets) > doctorTargetLimit || len(c.Observers) > doctorObserverLimit {
@@ -249,6 +135,9 @@ func newDoctor(path string, h *hostTrust) *doctorState {
 		d.configError = "CONFIG_INVALID"
 		return d
 	}
+	if raw, err := os.ReadFile(path + ".notify"); err == nil {
+		c.Notify = strings.TrimSpace(string(raw)) == "true"
+	}
 	d.cfg, d.targets = c, ts
 	return d
 }
@@ -264,7 +153,7 @@ func (d *doctorState) view(store catalogueReader) map[string]any {
 		c.History = append([]doctorResult{}, c.History...)
 		cells = append(cells, c)
 	}
-	return map[string]any{"config": d.cfg, "targets": d.targets, "revision": d.revision, "running": d.running, "queued": d.queued, "roundId": d.roundID, "progress": d.progress, "total": d.total, "nextAt": d.next, "cells": cells, "configError": d.configError, "pollingEnabled": pollingEnabled(), "historyLimit": doctorHistoryLimit}
+	return map[string]any{"config": d.cfg, "targets": d.targets, "revision": d.revision, "running": d.running, "queued": d.queued, "roundId": d.roundID, "completedAt": d.completedAt, "catalogueETag": d.catalogueETag, "progress": d.progress, "total": d.total, "nextAt": d.next, "cells": cells, "configError": d.configError, "pollingEnabled": pollingEnabled(), "historyLimit": doctorHistoryLimit}
 }
 func (d *doctorState) action(store catalogueReader, w http.ResponseWriter, r *http.Request) {
 	fail := func(code int, msg string) { reply(w, r, code, map[string]string{"error": msg}) }
@@ -316,7 +205,9 @@ func (d *doctorState) action(store catalogueReader, w http.ResponseWriter, r *ht
 				}
 			}
 		}
-		raw, e := json.Marshal(c)
+		disk := c
+		disk.Notify = false
+		raw, e := json.Marshal(disk)
 		if e != nil || safety.WriteFileAtomic(d.path, append(raw, '\n'), 0600) != nil {
 			fail(500, "DOCTOR_CONFIG_WRITE_FAILED")
 			return
@@ -334,6 +225,23 @@ func (d *doctorState) action(store catalogueReader, w http.ResponseWriter, r *ht
 			Targets   []doctorSpec
 			Observers []doctorObserver
 		}{c.LocalLabel, c.Targets, c.Observers})
+		// Notification preference is independent of the legacy target catalogue.
+		if c.Notify != d.cfg.Notify {
+			if e := safety.WriteFileAtomic(d.path+".notify", []byte(strconv.FormatBool(c.Notify)+"\n"), 0600); e != nil {
+				c.Notify = d.cfg.Notify
+				d.cfg, d.targets = c, ts
+				d.revision++
+				d.queued = false
+				d.cells = map[string]doctorCell{}
+				d.roundID = ""
+				d.completedAt = time.Time{}
+				d.progress, d.total = 0, 0
+				d.configError = ""
+				d.next = time.Now().Add(time.Duration(c.IntervalSec) * time.Second)
+				fail(500, "DOCTOR_NOTIFICATION_SAVE_FAILED")
+				return
+			}
+		}
 		d.cfg, d.targets = c, ts
 		d.configError = ""
 		d.revision++
@@ -341,6 +249,7 @@ func (d *doctorState) action(store catalogueReader, w http.ResponseWriter, r *ht
 		if !bytes.Equal(before, after) {
 			d.cells = map[string]doctorCell{}
 			d.roundID = ""
+			d.completedAt = time.Time{}
 			d.progress = 0
 			d.total = 0
 		}
@@ -384,6 +293,7 @@ func (d *doctorState) tick(ctx context.Context, m *monitor, store catalogueReade
 	d.progress = 0
 	d.total = len(d.targets) * (1 + len(d.cfg.Observers))
 	d.roundID = now.UTC().Format(time.RFC3339Nano)
+	d.completedAt = time.Time{}
 	go d.run(child, m, store, d.cfg, append([]doctorRequest{}, d.targets...), d.revision, d.roundID)
 }
 func (d *doctorState) append(rev uint64, round string, observer doctorObserver, w doctorWire) {
@@ -407,6 +317,9 @@ func (d *doctorState) run(ctx context.Context, m *monitor, store catalogueReader
 	defer func() {
 		d.mu.Lock()
 		defer d.mu.Unlock()
+		if ctx.Err() == nil && d.revision == rev && d.roundID == round && d.progress == d.total {
+			d.completedAt = time.Now().UTC()
+		}
 		if d.cancel != nil {
 			d.cancel()
 		}
@@ -467,84 +380,8 @@ func doctorObserverError(t doctorRequest, code string) doctorWire {
 	now := time.Now().UTC()
 	return doctorWire{TargetID: t.ID, Protocol: t.Protocol, StartedAt: now, FinishedAt: now, Status: "observer-error", ErrorCode: code}
 }
-func runDoctorLocal(parent context.Context, t doctorRequest) (out doctorWire) {
-	ctx, cancel := context.WithTimeout(parent, 6*time.Second)
-	defer cancel()
-	started := time.Now()
-	out = doctorWire{TargetID: t.ID, Protocol: t.Protocol, StartedAt: started.UTC(), Status: "down", ErrorCode: "NETWORK_FAILED"}
-	defer func() { v := time.Since(started).Milliseconds(); out.LatencyMs = &v; out.FinishedAt = time.Now().UTC() }()
-	if t.Protocol == "dns" {
-		r := platformprobe.Resolve(ctx, t.Host, 5*time.Second)
-		if r.OK {
-			out.Status = "up"
-			out.ErrorCode = ""
-			out.DNSAnswers = r.Addresses
-		} else {
-			out.ErrorCode = "DNS_FAILED"
-			if r.ErrorClass == "timeout" {
-				out.ErrorCode = "TIMEOUT"
-			}
-		}
-		return
-	}
-	ip, e := resolve(ctx, t.Host)
-	if e != nil {
-		out.ErrorCode = "DNS_FAILED"
-		if e.Error() == "address blocked" {
-			out.Status = "unsupported"
-			out.ErrorCode = "ADDRESS_BLOCKED"
-		}
-		if ctx.Err() != nil {
-			out.ErrorCode = "TIMEOUT"
-		}
-		return
-	}
-	addr := net.JoinHostPort(ip.String(), strconv.Itoa(t.Port))
-	switch t.Protocol {
-	case "tcp":
-		r := platformprobe.TCP(ctx, addr, 5*time.Second)
-		if r.OK {
-			out.Status = "up"
-			out.ErrorCode = ""
-		} else if r.ErrorClass == "refused" {
-			out.ErrorCode = "TCP_REFUSED"
-		} else if r.ErrorClass == "timeout" {
-			out.ErrorCode = "TIMEOUT"
-		} else {
-			out.ErrorCode = "TCP_FAILED"
-		}
-	case "tls":
-		r := platformprobe.TLS(ctx, addr, t.Host)
-		if r.OK {
-			out.Status = "up"
-			out.ErrorCode = ""
-		} else if r.TrustError != "" {
-			out.ErrorCode = "TLS_CERTIFICATE"
-		} else if strings.Contains(r.ErrorClass, "timeout") {
-			out.ErrorCode = "TIMEOUT"
-		} else if r.ErrorClass == "busy" {
-			out.Status = "unsupported"
-			out.ErrorCode = "PROBE_BUSY"
-		} else {
-			out.ErrorCode = "TLS_FAILED"
-		}
-	case "http", "https", "icmp":
-		input := target{C: checkConnection{Protocol: t.Protocol, TimeoutMs: 5000}, P: checkPolicy{TimeoutMs: 5000}, E: endpoint{Host: t.Host, Port: t.Port}}
-		s := probeAtPath(ctx, input, func(context.Context, string) (netip.Addr, error) { return ip, nil }, t.Path)
-		out.Status = s.Status
-		out.HTTPStatus = s.HTTPStatus
-		out.ErrorCode = s.Error
-		if s.HTTPStatus > 0 {
-			if s.HTTPStatus >= 200 && s.HTTPStatus < 400 {
-				out.Status = "up"
-				out.ErrorCode = ""
-			} else {
-				out.Status = "http-error"
-				out.ErrorCode = "HTTP_STATUS"
-			}
-		}
-	}
-	return
+func runDoctorLocal(parent context.Context, t doctorRequest) doctorWire {
+	return netdoctor.Probe(parent, t)
 }
 
 // This helper shares the established SSH binding, credential vault and pinned key.

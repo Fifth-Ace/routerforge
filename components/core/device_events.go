@@ -128,6 +128,7 @@ func startDeviceEventObserver() {
 			deviceObserver.observeCadence(now.UTC(), deviceObserverCadenceForTick(tick))
 			coreAutomation.tick(now.UTC())
 			coreTLSMonitor.tick(now.UTC())
+			tickDoctorAlerts(now.UTC())
 		}
 	}()
 }

@@ -145,7 +145,7 @@ func handler(store catalogueReader, monitors ...*monitor) http.Handler {
 		}
 		switch r.URL.Path {
 		case "/v1/health":
-			reply(w, r, 200, map[string]any{"schema_version": 1, "api_version": 1, "id": "server-manager", "version": version, "status": "ok", "mode": "catalog-read-only", "monitoring": m != nil, "polling_enabled": m != nil && pollingEnabled(), "ssh": trust != nil, "ssh_terminal": trust != nil, "sftp": trust != nil, "reverse_proxy": trust != nil, "ssh_host_trust": trust != nil, "ssh_credentials": trust != nil, "rfs_api": m != nil, "manual_checks": m != nil, "distributed_doctor": m != nil && m.doctor != nil})
+			reply(w, r, 200, map[string]any{"schema_version": 1, "api_version": 1, "id": "server-manager", "version": version, "status": "ok", "mode": "catalog-read-only", "monitoring": m != nil, "polling_enabled": m != nil && pollingEnabled(), "ssh": trust != nil, "ssh_terminal": trust != nil, "sftp": trust != nil, "reverse_proxy": trust != nil, "ssh_host_trust": trust != nil, "ssh_credentials": trust != nil, "rfs_api": m != nil, "manual_checks": m != nil, "distributed_doctor": m != nil && m.doctor != nil, "doctor_notifications": m != nil && m.doctor != nil})
 		case "/v1/checks":
 			if m == nil {
 				reply(w, r, 503, map[string]string{"error": "MONITOR_UNAVAILABLE"})

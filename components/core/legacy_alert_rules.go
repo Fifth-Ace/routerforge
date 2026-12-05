@@ -111,7 +111,7 @@ func alertSource(component, typ string) string {
 		return "module"
 	case strings.HasPrefix(typ, "dns.upstream."):
 		return component
-	case strings.HasPrefix(typ, "device.network."):
+	case strings.HasPrefix(typ, "device.network."), strings.HasPrefix(typ, "network-doctor."):
 		return "network"
 	case strings.HasPrefix(typ, "device.watchdog."):
 		return "watchdog"
@@ -235,6 +235,7 @@ func snapshotUnifiedHealth(now time.Time) ([]healthAlert, map[string]string) {
 	dns, sources := coreDNSAlerts.snapshot(now)
 	a = append(a, dns...)
 	a = append(a, coreTLSMonitor.alerts(now)...)
+	a = append(a, coreDoctorAlerts.alerts(now)...)
 	return coreLegacyAlertRules.decorate(a), sources
 }
 func registerLegacyAlertRules(mux *http.ServeMux, auth *authManager) {

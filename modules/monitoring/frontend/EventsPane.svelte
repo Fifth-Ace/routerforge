@@ -112,6 +112,7 @@
 
   function humanAlert(alert) {
     const component = String(alert?.component || '');
+    if (alert?.context?.source === 'network-doctor') return `${alert?.context?.target || ''} · ${locale==='ru'?'Расхождение доступности между точками':'Reachability differs between observers'}`;
     if (component === 'tls') return `${alert?.context?.target || ''} · ${alert?.context?.reason==='trust' ? (locale==='ru'?'Ошибка доверия TLS':'TLS trust error') : (locale==='ru'?'Истекает сертификат':'Certificate expiring')}`;
     if (alert?.context?.tls_pin_mismatch===true) return `${alert.context.upstream || ''} · ${locale==='ru'?'SPKI не совпадает: TLS отклонён':'SPKI mismatch: TLS rejected'}`;
     if (alert?.context?.source === 'dns-upstream') return `${alert.context.upstream || ''} · ${locale==='ru'?'Проблема DNS upstream':'DNS upstream unhealthy'}`;
@@ -166,6 +167,7 @@
   function humanEvent(event) {
     const type = String(event?.type || '');
     const name = componentName(event?.component);
+    if (type.startsWith('network-doctor.')) return {title:type==='network-doctor.recovered'?(locale==='ru'?'Доступность восстановлена':'Reachability recovered'):(locale==='ru'?'Расхождение между точками':'Observer reachability differs'),text:name};
     if (type.startsWith('tls.')) {const labels=locale==='ru'?{problem:'Проблема сертификата',changed:'Сертификат изменился','key-changed':'Изменился публичный ключ',recovered:'Сертификат в норме'}:{problem:'Certificate problem',changed:'Certificate changed','key-changed':'Public key changed',recovered:'Certificate recovered'};return {title:labels[type.slice(4)]||type,text:`TLS · ${event.object_id||''}`};}
     if (type.startsWith('dns.upstream.')) {const labels=locale==='ru'?{down:'Проблема DNS upstream','pin-mismatch':'DNS: публичный ключ не совпадает',severity_changed:'Изменена критичность DNS',recovered:'DNS upstream восстановлен',retired:'Наблюдение DNS устарело'}:{down:'DNS upstream unhealthy','pin-mismatch':'DNS: public key mismatch',severity_changed:'DNS severity changed',recovered:'DNS upstream recovered',retired:'DNS observation expired'};return {title:labels[type.slice(13)]||type,text:`${name} · ${event.object_id||''}`};}
     if (type.startsWith('alert.')) {
@@ -491,7 +493,7 @@
                   <button class="events-refresh" onclick={()=>selectIncident(alert.context.incident_id)}>{locale==='ru'?'Хронология':'Timeline'}</button>
                 {/if}
                 {#if alert.context?.notification_muted}<small>{locale==='ru'?'Доставка отключена':'Notifications muted'}</small>{/if}
-                {#if alert.component === 'tls'}<a class="events-refresh" href="#tls-certificates">{locale==='ru'?'Открыть источник':'Open source'}</a>{:else if alertSourcePath(alert.component)}<a class="events-refresh" href={alertSourcePath(alert.component)} target="_top">{locale==='ru'?'Открыть источник':'Open source'}</a>{/if}
+                {#if alert.context?.source==='network-doctor'}<a class="events-refresh" href="/network-tools?view=distributed" target="_top">{locale==='ru'?'Открыть диагностику':'Open diagnostics'}</a>{:else if alert.component === 'tls'}<a class="events-refresh" href="#tls-certificates">{locale==='ru'?'Открыть источник':'Open source'}</a>{:else if alertSourcePath(alert.component)}<a class="events-refresh" href={alertSourcePath(alert.component)} target="_top">{locale==='ru'?'Открыть источник':'Open source'}</a>{/if}
                 <small>{copy.since} {formatTime(alert.since)}{#if alert.context?.freshness === 'stale'} · {locale==='ru'?'Данные устарели':'Stale data'}{:else if alert.context?.freshness === 'unknown'} · {locale==='ru'?'Свежесть неизвестна':'Freshness unknown'}{/if}</small>
 
             </article>
@@ -595,7 +597,7 @@
                 {#if event.context?.archived_metadata}<small>{locale==='ru'?'Архивные метаданные · без исходных подробностей':'Archived metadata · original details excluded'}</small>{/if}
 
                 <p>{human.text}</p>
-                {#if event.component === 'tls'}<a class="events-refresh" href="#tls-certificates">{locale==='ru'?'Открыть источник':'Open source'}</a>{:else if alertSourcePath(event.component)}<a class="events-refresh" href={alertSourcePath(event.component)} target="_top">{locale==='ru'?'Открыть источник':'Open source'}</a>{/if}
+                {#if String(event.type||'').startsWith('network-doctor.')}<a class="events-refresh" href="/network-tools?view=distributed" target="_top">{locale==='ru'?'Открыть диагностику':'Open diagnostics'}</a>{:else if event.component === 'tls'}<a class="events-refresh" href="#tls-certificates">{locale==='ru'?'Открыть источник':'Open source'}</a>{:else if alertSourcePath(event.component)}<a class="events-refresh" href={alertSourcePath(event.component)} target="_top">{locale==='ru'?'Открыть источник':'Open source'}</a>{/if}
 
                 <details class="event-details">
 

@@ -5,6 +5,9 @@
   $: tr = locale === 'ru' ? ((ru,en)=>ru) : ((ru,en)=>en);
   let view = null, busy = false, error = '', mounted = false;
   let host = '', port = 443, warning = 30, critical = 7;
+  let editing='', editWarning=30, editCritical=7;
+  function editThreshold(t){editing=key(t);editWarning=t.warning_days;editCritical=t.critical_days;}
+  async function applyThreshold(t){if(!Number.isInteger(editWarning)||!Number.isInteger(editCritical)||editWarning<1||editWarning>90||editCritical<1||editCritical>editWarning)return;await update(t,{warning_days:editWarning,critical_days:editCritical});if(!error)editing='';}
   const key = t => `${t.host}:${t.port}`;
   $: targets = view?.config?.targets || [];
   const date = (s,lang) => s ? new Date(s).toLocaleString(lang==='ru'?'ru-RU':'en-US') : '—';
@@ -34,6 +37,7 @@
       <article class="tls-target">
         <div class="tls-title"><strong>{key(target)}</strong><small>{!target.enabled?tr('Выключен','Disabled'):!o?tr('Ожидание проверки','Awaiting check'):o.status==='verified'?tr('Цепочка и имя проверены','Chain and hostname verified'):o.status==='untrusted'?tr('Ошибка доверия','Trust error'):tr('Проверка недоступна','Check unavailable')}{o&&!row.fresh?` · ${tr('Нет свежего подтверждения','No fresh confirmation')}`:''}</small></div>
         <div class="tls-actions"><button disabled={busy} onclick={()=>update(target,{enabled:!target.enabled})}>{target.enabled?tr('Выключить','Disable'):tr('Включить наблюдение','Enable monitoring')}</button><button disabled={busy} onclick={()=>update(target,{notify:!target.notify})}>{target.notify?tr('Отключить уведомления','Disable notifications'):tr('Включить уведомления','Enable notifications')}</button><button disabled={busy||target.enabled} onclick={()=>remove(target)}>{tr('Удалить','Delete')}</button></div>
+        <button disabled={busy} onclick={()=>editThreshold(target)}>{tr('Изменить пороги','Edit thresholds')}</button>{#if editing===key(target)}<div class="tls-form"><label>{tr('Предупреждение, дней','Warning, days')}<input type="number" min="1" max="90" bind:value={editWarning}/></label><label>{tr('Критично, дней','Critical, days')}<input type="number" min="1" max="90" bind:value={editCritical}/></label><button disabled={busy||!Number.isInteger(editWarning)||!Number.isInteger(editCritical)||editWarning<1||editWarning>90||editCritical<1||editCritical>editWarning} onclick={()=>applyThreshold(target)}>{tr('Сохранить','Save')}</button><button onclick={()=>editing=''}>{tr('Отмена','Cancel')}</button></div>{/if}
         <small>{tr('Пороги','Thresholds')}: {target.warning_days} / {target.critical_days} {tr('дн.','days')} · F03: {target.notify?'ON':'OFF'}</small>
         {#if o}
           <dl><dt>{tr('Проверено','Checked')}</dt><dd>{date(o.checked_at,locale)}</dd><dt>IP</dt><dd>{o.address||'—'}</dd><dt>{tr('Ошибка','Error')}</dt><dd>{o.trust_error||o.error_class||'—'}</dd>

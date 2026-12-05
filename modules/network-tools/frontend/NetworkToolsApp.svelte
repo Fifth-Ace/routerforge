@@ -10,12 +10,13 @@
   import NetworkRouteViews from './NetworkRouteViews.svelte';
   import NetworkFlowViews from './NetworkFlowViews.svelte';
   import NetworkProbeViews from './NetworkProbeViews.svelte';
+  import DoctorWorkspace from './DoctorWorkspace.svelte';
 
   // Svelte owns DOM, theme mounting, resize and network adapter lifecycle.
   // runtime.js exports a pure adapter; no global RFNet and no document listeners.
   const params = U.params();
   const locale = params.get('locale') === 'en' ? 'en' : 'ru';
-  const views = ['doctor', 'routes', 'flows', 'probes'];
+  const views = ['doctor', 'routes', 'flows', 'probes', 'distributed'];
   let view = $state(views.includes(params.get('view')) ? params.get('view') : 'doctor');
   let output = $state({});
   let input = $state({
@@ -205,7 +206,7 @@
     mounted=true;viewAbort = new AbortController();
     U.applyTheme();
     document.documentElement.lang=locale;document.title=tr('title');
-    if(!params.get('view'))try{const s=sessionStorage.getItem('rf-network-tools-view');if(views.includes(s))view=s;}catch(_){}
+    if(!views.includes(params.get('view')))try{const s=sessionStorage.getItem('rf-network-tools-view');if(views.includes(s))view=s;}catch(_){}
     probeKindChanged();
     void (async()=>{try{state.health=await read('/health');state.summary=await read('/summary');
       putText('kpi-sessions',Number(state.summary?.active_sessions||0).toLocaleString(locale==='ru'?'ru-RU':'en-US'));
@@ -231,11 +232,12 @@
   </header>
 
   <!-- svelte-ignore a11y_no_noninteractive_element_to_interactive_role -->
-  <nav class="nt-tabs" role="tablist" aria-label="Network Tools" data-contract="Network Doctor | Route Inspector | Flow Explorer | Active Probes">
+  <nav class="nt-tabs" role="tablist" aria-label="Network Tools" data-contract="Network Doctor | Route Inspector | Flow Explorer | Active Probes | Distributed diagnostics">
     <button class="nt-tab" id="tab-doctor" role="tab" aria-controls="panel-doctor" data-view="doctor" class:active={view==="doctor"} aria-selected={view==="doctor"} tabindex={view==="doctor"?0:-1} onclick={() => chooseView("doctor")} onkeydown={(event) => tabKey(event,"doctor")}><span data-i18n="tabDoctor">{tr("tabDoctor")}</span></button>
     <button class="nt-tab" id="tab-routes" role="tab" aria-controls="panel-routes" data-view="routes" class:active={view==="routes"} aria-selected={view==="routes"} tabindex={view==="routes"?0:-1} onclick={() => chooseView("routes")} onkeydown={(event) => tabKey(event,"routes")}><span data-i18n="tabRoutes">{tr("tabRoutes")}</span></button>
     <button class="nt-tab" id="tab-flows" role="tab" aria-controls="panel-flows" data-view="flows" class:active={view==="flows"} aria-selected={view==="flows"} tabindex={view==="flows"?0:-1} onclick={() => chooseView("flows")} onkeydown={(event) => tabKey(event,"flows")}><span data-i18n="tabFlows">{tr("tabFlows")}</span></button>
     <button class="nt-tab" id="tab-probes" role="tab" aria-controls="panel-probes" data-view="probes" class:active={view==="probes"} aria-selected={view==="probes"} tabindex={view==="probes"?0:-1} onclick={() => chooseView("probes")} onkeydown={(event) => tabKey(event,"probes")}><span data-i18n="tabProbes">{tr("tabProbes")}</span></button>
+    <button class="nt-tab" id="tab-distributed" role="tab" aria-controls="panel-distributed" data-view="distributed" class:active={view==="distributed"} aria-selected={view==="distributed"} tabindex={view==="distributed"?0:-1} onclick={()=>chooseView("distributed")} onkeydown={event=>tabKey(event,"distributed")}>{lx("Распределённая диагностика","Distributed diagnostics")}</button>
   </nav>
 
   <!-- svelte-ignore a11y_no_noninteractive_element_to_interactive_role -->
@@ -341,5 +343,8 @@
       <PolicyPicker consumer="network" disabled={probeBusy} onChoose={values=>{if(probeBusy)return false;input.probeTarget=values[0];return true;}} />
       <div class="probe-summary" id="probe-summary"><NetworkProbeViews section="summary" data={state.activeProbe} busy={probeBusy} message={output["probe-summary"]} {lx} {tr}/></div><div class="probe-history-title">{lx('Проверки текущего окна','Current window probes')}</div><details><summary>{lx('История Network Tools (до 64)','Network Tools history (up to 64)')}</summary><small>{lx('Ручные проверки всех окон, в памяти процесса. Содержит адреса целей; не входит в Support Bundle.','Manual probes from all windows, in process memory. Contains targets; not included in Support Bundle.')}</small><button type="button" class="nt-button compact" onclick={refreshServerProbes} disabled={serverProbeBusy}>{lx('Загрузить историю','Load history')}</button>{#if serverProbeError}<div role="alert">{serverProbeError}</div>{/if}<NetworkProbeViews section="history" history={serverProbeHistory.map(item=>({...item,at:new Date(item.at).toLocaleString()}))} {lx} {tr}/></details><div class="probe-history" id="probe-history"><NetworkProbeViews section="history" history={state.probeHistory} {lx} {tr}/></div><details class="probe-raw" id="probe-raw"><summary id="probe-raw-summary">{lx("Технические данны JSON","Raw JSON details")}</summary><pre class="nt-console" id="probe-output" data-i18n="probeReady">{output["probe-output"] || tr("probeReady")}</pre></details>
     </article>
+  </section>
+  <section class="nt-view" id="panel-distributed" role="tabpanel" aria-labelledby="tab-distributed" data-panel="distributed" class:active={view==="distributed"} aria-hidden={view!=="distributed"}>
+    {#if view==="distributed"}<DoctorWorkspace {locale}/>{/if}
   </section>
 </main>

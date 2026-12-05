@@ -2,21 +2,15 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
-	"fmt"
-	"net"
-	"net/http"
 	"net/netip"
 	"os"
-	"os/exec"
 	"sort"
-	"strconv"
 	"sync"
 	"time"
 
 	"github.com/Fifth-Ace/routerforge/internal/platform/contract"
-	"github.com/Fifth-Ace/routerforge/internal/safety"
+	"github.com/Fifth-Ace/routerforge/internal/platform/netdoctor"
 )
 
 const monitoringMarker = "/opt/etc/routerforge/server-manager.monitoring-enabled"
@@ -150,110 +144,21 @@ func targets(s contract.State) ([]target, bool, error) {
 	}
 	return out, limited, nil
 }
-func allowedAddress(a netip.Addr) bool {
-	a = a.Unmap()
-	return a.IsValid() && a.IsGlobalUnicast() && !a.IsLoopback() && !a.IsLinkLocalUnicast() && !a.IsLinkLocalMulticast() && !a.IsMulticast() && !netip.MustParsePrefix("100.100.100.200/32").Contains(a) && !netip.MustParsePrefix("fd00:ec2::254/128").Contains(a) && !netip.MustParsePrefix("168.63.129.16/32").Contains(a) && !netip.MustParsePrefix("192.0.0.0/24").Contains(a)
-}
+func allowedAddress(a netip.Addr) bool { return netdoctor.AllowedAddress(a) }
 func resolve(ctx context.Context, host string) (netip.Addr, error) {
-	if a, e := netip.ParseAddr(host); e == nil {
-		if allowedAddress(a) {
-			return a.Unmap(), nil
-		}
-		return netip.Addr{}, fmt.Errorf("address blocked")
-	}
-	addrs, e := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-	if e != nil {
-		return netip.Addr{}, e
-	}
-	if len(addrs) == 0 {
-		return netip.Addr{}, fmt.Errorf("no addresses")
-	}
-	for _, a := range addrs {
-		if !allowedAddress(a) {
-			return netip.Addr{}, fmt.Errorf("address blocked")
-		}
-	}
-	return addrs[0].Unmap(), nil
+	return netdoctor.Resolve(ctx, host)
 }
 func probe(ctx context.Context, t target) sample { return probeWithResolver(ctx, t, resolve) }
 func probeWithResolver(ctx context.Context, t target, resolver func(context.Context, string) (netip.Addr, error)) sample {
 	return probeAtPath(ctx, t, resolver, "/")
 }
-func probeAtPath(ctx context.Context, t target, resolver func(context.Context, string) (netip.Addr, error), path string) (out sample) {
-	start := time.Now()
-	out = sample{At: start.UTC(), Status: "down"}
-	defer func() { out.LatencyMs = time.Since(start).Milliseconds() }()
+func probeAtPath(ctx context.Context, t target, resolver func(context.Context, string) (netip.Addr, error), path string) sample {
 	limit := t.P.TimeoutMs
 	if t.C.TimeoutMs < limit {
 		limit = t.C.TimeoutMs
 	}
-	if limit > 5000 {
-		limit = 5000
-	}
-	if limit < 100 {
-		limit = 100
-	}
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(limit)*time.Millisecond)
-	defer cancel()
-	ip, e := resolver(ctx, t.E.Host)
-	if e != nil {
-		out.Error = "RESOLVE_OR_ADDRESS_BLOCKED"
-		return out
-	}
-	addr := net.JoinHostPort(ip.String(), strconv.Itoa(t.E.Port))
-	switch t.C.Protocol {
-	case "icmp":
-		name := "ping"
-		if ip.Is6() {
-			name = "ping6"
-		}
-		path, e := exec.LookPath(name)
-		if e != nil {
-			out.Status = "unsupported"
-			out.Error = "PING_UNAVAILABLE"
-			return out
-		}
-		cmd, e := safety.CommandContext(ctx, path, "-c", "1", "-W", "2", ip.String())
-		if e == nil {
-			e = cmd.Run()
-		}
-		if e != nil {
-			out.Error = "ICMP_FAILED"
-		} else {
-			out.Status = "up"
-		}
-	case "tcp":
-		c, e := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
-		if e != nil {
-			out.Error = "TCP_FAILED"
-		} else {
-			c.Close()
-			out.Status = "up"
-		}
-	case "http", "https":
-		tr := &http.Transport{Proxy: nil, DisableKeepAlives: true, MaxResponseHeaderBytes: 16 << 10, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}, DialContext: func(c context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(c, "tcp", addr)
-		}}
-		defer tr.CloseIdleConnections()
-		client := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		req, e := http.NewRequestWithContext(ctx, http.MethodHead, t.C.Protocol+"://"+net.JoinHostPort(t.E.Host, strconv.Itoa(t.E.Port))+path, nil)
-		if e != nil {
-			out.Error = "HTTP_REQUEST_FAILED"
-			return out
-		}
-		resp, e := client.Do(req)
-		if e != nil {
-			out.Error = "HTTP_OR_TLS_FAILED"
-		} else {
-			resp.Body.Close()
-			out.HTTPStatus = resp.StatusCode
-			out.Status = "up"
-			if resp.StatusCode >= 400 {
-				out.Status = "http-error"
-			}
-		}
-	}
-	return out
+	v := netdoctor.ProbeAtPath(ctx, t.C.Protocol, t.E.Host, t.E.Port, path, limit, resolver)
+	return sample{At: v.At, Status: v.Status, LatencyMs: v.LatencyMs, HTTPStatus: v.HTTPStatus, Error: v.Error}
 }
 
 // Only retain fields used by historical resource charts. Never synthesize

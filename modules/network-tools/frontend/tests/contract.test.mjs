@@ -29,3 +29,10 @@ test('safe API adapter remains separate from Svelte controller and legacy app.js
   assert.doesNotMatch(entry + source, /import\s+[^\n]*['"]\.\/app\.js['"]/);
   assert.doesNotMatch(entry + html, /app\.js/);
 });
+
+test('distributed doctor is a native fifth tab, not a second page',()=>{
+ assert.match(source,/id="tab-distributed"/);assert.match(source,/id="panel-distributed"/);assert.match(source,/<DoctorWorkspace /);
+ const workspace=read('DoctorWorkspace.svelte');assert.match(workspace,/<DistributedDoctor /);assert.match(workspace,/<LocalDoctor /);
+ assert.match(read('LocalDoctor.svelte'),/network-doctor-local/);assert.match(read('DoctorCertificates.svelte'),/api\/platform\/tls-monitor/);
+ const coreRoute=read('../../../components/core/frontend/src/routes/network-tools/+page.svelte');assert.doesNotMatch(coreRoute,/doctor-link|server-hub\?view=doctor/);
+});

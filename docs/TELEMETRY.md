@@ -19,7 +19,12 @@ local router metrics. The project does not count uninstalls.
 
 - Installed CPU architecture (`arm64`, `mips`, `mipsel`, `unknown`).
 - A bounded allowlist of official installed RouterForge module IDs and **installed
-  OPKG versions**. Uninstalled modules are absent from each replacement snapshot.
+  OPKG versions**, including DNS Router and Server Manager. Core is reported
+  separately. Uninstalled modules are absent from each replacement snapshot.
+- The client and collector catalogs are generated from the existing release
+  channel manifests (`python3 scripts/sync-telemetry-modules.py`). The collector
+  discards well-formed unknown module records without discarding the event or
+  storing those identifiers. The 2048-byte request limit and opt-out are unchanged.
 - Core version and release channel are repeated in the optional report.
 - **Not sent:** CPU load, RAM usage, temperature, a synthetic health status,
   DNS traffic, domain names, IP/MAC addresses as payload fields, credentials,

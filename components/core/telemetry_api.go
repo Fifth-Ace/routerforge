@@ -91,20 +91,5 @@ func registerRouterForgeTelemetryHandlers(mux *http.ServeMux) {
 // Official package names only. We intentionally exclude external integrations,
 // unknown Entware packages and any free-form user-controlled names.
 func installedRouterForgeModules(packages map[string]string) []telemetry.Module {
-	known := map[string]string{
-		"routerforge-admin": "admin", "routerforge-monitoring": "monitoring",
-		"routerforge-dns": "dns", "routerforge-network-tools": "network-tools",
-		"routerforge-nfqws-manager":       "nfqws-manager",
-		"routerforge-antiscan-manager":    "antiscan-manager",
-		"routerforge-port-access-manager": "port-access-manager",
-		"routerforge-crowdsec-manager":    "crowdsec-manager",
-		"routerforge-profiling":           "profiling",
-	}
-	raw := make([]telemetry.Module, 0, len(known))
-	for pkg, id := range known {
-		if v, exists := packages[pkg]; exists {
-			raw = append(raw, telemetry.Module{ID: id, Version: v})
-		}
-	}
-	return telemetry.CanonicalModules(raw)
+	return telemetry.InstalledModules(packages)
 }

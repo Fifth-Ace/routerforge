@@ -21,8 +21,24 @@ HEX32 = re.compile(r"^[0-9a-f]{32}$")
 VERSION = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_~\-]{0,49}$")
 ARCHES = frozenset(("mips", "mipsel", "arm64", "unknown"))
 CHANNELS = frozenset(("stable", "beta", "dev"))
-MODULES = frozenset(("admin", "monitoring", "dns", "network-tools", "nfqws-manager",
-                     "antiscan-manager", "port-access-manager", "crowdsec-manager", "profiling"))
+# BEGIN GENERATED OFFICIAL TELEMETRY MODULES
+MODULES = frozenset((
+    "admin",
+    "antiscan-manager",
+    "crowdsec-manager",
+    "dns",
+    "dns-router",
+    "monitoring",
+    "network-tools",
+    "nfqws-manager",
+    "port-access-manager",
+    "profiling",
+    "server-manager",
+))
+# END GENERATED OFFICIAL TELEMETRY MODULES
+# Bound incoming lists independently of this collector's catalog revision.
+MAX_MODULES = 32
+MODULE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
 # Legacy v1 remains accepted for devices that have not yet upgraded.
 BANDS = frozenset(("0-19", "20-39", "40-59", "60-79", "80-100", "unavailable"))
 TEMP_BANDS = frozenset(("below-40", "40-49", "50-59", "60-69", "70-79", "80-plus", "unavailable"))
@@ -62,18 +78,24 @@ def validate(payload):
             if payload.get("architecture") not in ARCHES:
                 raise ValueError("invalid architecture")
             mods = payload.get("modules")
-            if not isinstance(mods, list) or len(mods) > len(MODULES):
+            if not isinstance(mods, list) or len(mods) > MAX_MODULES:
                 raise ValueError("invalid module list")
             seen = set()
+            known = []
             for mod in mods:
                 if not isinstance(mod, dict) or set(mod) != {"id", "version"}:
                     raise ValueError("invalid module record")
                 name, version = mod["id"], mod["version"]
-                if not isinstance(name, str) or name not in MODULES or name in seen:
-                    raise ValueError("unknown or repeated module")
+                if not isinstance(name, str) or not MODULE_ID.fullmatch(name) or name in seen:
+                    raise ValueError("invalid or repeated module")
                 if not isinstance(version, str) or not VERSION.fullmatch(version):
                     raise ValueError("invalid module version")
                 seen.add(name)
+                # A newer Core may know additional modules. Accept the event,
+                # but never store identifiers outside our official catalog.
+                if name in MODULES:
+                    known.append(mod)
+            return {**payload, "modules": known}
     elif kind == "diagnostic":
         if payload["architecture"] not in ARCHES:
             raise ValueError("invalid arch")
@@ -141,7 +163,7 @@ class Store:
             db.execute("UPDATE installations SET current_core_version=first_core_version WHERE current_core_version=''")
 
     def receive(self, payload, now=None):
-        validate(payload)
+        payload = validate(payload)
         now = now or dt.datetime.now(dt.timezone.utc)
         stamp = now.isoformat(timespec="seconds")
         kind = payload["kind"]

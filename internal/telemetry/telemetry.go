@@ -76,10 +76,33 @@ func VersionChannel(v string) string {
 	return "stable"
 }
 
-var officialModules = map[string]bool{
-	"admin": true, "monitoring": true, "dns": true, "network-tools": true,
-	"nfqws-manager": true, "antiscan-manager": true, "port-access-manager": true,
-	"crowdsec-manager": true, "profiling": true,
+// BEGIN GENERATED OFFICIAL TELEMETRY MODULES
+var officialModules = map[string]string{
+	"admin":               "routerforge-admin",
+	"antiscan-manager":    "routerforge-antiscan-manager",
+	"crowdsec-manager":    "routerforge-crowdsec-manager",
+	"dns":                 "routerforge-dns",
+	"dns-router":          "routerforge-dns-router",
+	"monitoring":          "routerforge-monitoring",
+	"network-tools":       "routerforge-network-tools",
+	"nfqws-manager":       "routerforge-nfqws-manager",
+	"port-access-manager": "routerforge-port-access-manager",
+	"profiling":           "routerforge-profiling",
+	"server-manager":      "routerforge-server-manager",
+}
+
+// END GENERATED OFFICIAL TELEMETRY MODULES
+
+// InstalledModules selects only official release packages and uses their actual
+// installed versions, never user-defined names or unrelated Entware packages.
+func InstalledModules(packages map[string]string) []Module {
+	raw := make([]Module, 0, len(officialModules))
+	for id, pkg := range officialModules {
+		if v, ok := packages[pkg]; ok {
+			raw = append(raw, Module{ID: id, Version: v})
+		}
+	}
+	return CanonicalModules(raw)
 }
 
 // CanonicalModules discards unrecognized identifiers or invalid versions, limits size,
@@ -88,7 +111,7 @@ func CanonicalModules(source []Module) []Module {
 	out := make([]Module, 0, len(officialModules))
 	seen := map[string]bool{}
 	for _, mod := range source {
-		if !officialModules[mod.ID] || seen[mod.ID] || !versionRE.MatchString(mod.Version) {
+		if officialModules[mod.ID] == "" || seen[mod.ID] || !versionRE.MatchString(mod.Version) {
 			continue
 		}
 		seen[mod.ID] = true

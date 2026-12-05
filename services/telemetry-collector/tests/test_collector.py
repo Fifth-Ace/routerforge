@@ -93,6 +93,37 @@ class CollectorV2Tests(unittest.TestCase):
         self.assertNotIn("cpu",collector.dashboard(stats).lower())
         self.assertIn("Популярность модулей",collector.dashboard(stats))
 
+    def test_all_official_modules_and_future_module(self):
+        import json
+        self.db.receive(self.register,self.now)
+        self.assertIn("dns-router",collector.MODULES)
+        self.assertIn("server-manager",collector.MODULES)
+        modules=[{"id":name,"version":"1.1.0~beta.1"} for name in sorted(collector.MODULES)]
+        modules.append({"id":"future-module","version":"1.2.0"})
+        event=self.event("diagnostic","4",modules=modules)
+        self.assertLessEqual(len(json.dumps(event,separators=(",",":")).encode()),collector.MAX_BODY)
+        self.assertTrue(self.db.receive(event,self.now))
+        self.assertTrue(self.db.receive(event,self.now))
+        stats=self.db.metrics(self.now)
+        self.assertEqual(stats["registered_total"],1)
+        self.assertEqual(dict(stats["module_stats"]),dict.fromkeys(collector.MODULES,1))
+        page=collector.dashboard(stats)
+        self.assertIn("dns-router",page)
+        self.assertIn("server-manager",page)
+        self.assertNotIn("future-module",page)
+        with self.db.connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM installed_modules WHERE module_id=?",("future-module",)).fetchone()[0],0)
+        # The next snapshot replaces the previous one, keeping normal accounting.
+        self.assertTrue(self.db.receive(self.event("diagnostic","5",modules=[{"id":"dns-router","version":"1.1.0~beta.1"}]),self.now+dt.timedelta(days=1)))
+        self.assertEqual(self.db.metrics(self.now+dt.timedelta(days=1))["module_stats"],[("dns-router",1)])
+
+    def test_catalog_matches_release_manifests(self):
+        import subprocess,sys
+        root=Path(__file__).resolve().parents[3]
+        if not (root/"release/channels/dev.json").is_file():
+            self.skipTest("standalone collector checkout")
+        subprocess.run([sys.executable,str(root/"scripts/sync-telemetry-modules.py"),"--check"],cwd=root,check=True)
+
     def test_no_diagnostic_outside_window(self):
         self.db.receive(self.register,self.now)
         self.db.receive(self.event("diagnostic","4"),self.now)
@@ -102,7 +133,7 @@ class CollectorV2Tests(unittest.TestCase):
 
     def test_strict_allowlist_and_privacy(self):
         bad = [
-            self.event("diagnostic","4",modules=[{"id":"extra","version":"1.0.0"}]),
+            self.event("diagnostic","4",modules=[{"id":"bad spaces","version":"1.0.0"}]),
             self.event("diagnostic","4",modules=[{"id":"dns","version":"1.0.0"},{"id":"dns","version":"1.0.0"}]),
             self.event("diagnostic","4",temperature_band_c="60-69"),
             self.event("diagnostic","4",modules=None),

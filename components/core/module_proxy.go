@@ -92,7 +92,7 @@ func moduleMutationBodyLimit(moduleID string) int64 {
 }
 
 func moduleMutationBodyLimitForRequest(r *http.Request, moduleID string) int64 {
-	if sshCredentialWrite(r) {
+	if sshCredentialWrite(r) || serverManagerDoctorRequest(r) {
 		return 64 << 10
 	}
 	if serverManagerProtectedWrite(r) {
@@ -736,6 +736,10 @@ func serverManagerTerminalRequest(r *http.Request) bool {
 	return r.Method == http.MethodGet && (r.URL.EscapedPath() == "/api/modules/server-manager/terminal/ws" || r.URL.EscapedPath() == "/api/modules/server-manager/sftp/ws" || r.URL.EscapedPath() == "/api/modules/server-manager/proxy/ws")
 }
 
+func serverManagerDoctorRequest(r *http.Request) bool {
+	return r.Method == http.MethodPost && r.URL.EscapedPath() == "/api/modules/server-manager/network-doctor" && r.URL.RawQuery == "" && !r.URL.ForceQuery
+}
+
 func serverManagerProtectedWrite(r *http.Request) bool {
-	return rfsCredentialWrite(r) || sshHostTrustWrite(r) || sshCredentialWrite(r) || serverManagerManualCheck(r)
+	return rfsCredentialWrite(r) || sshHostTrustWrite(r) || sshCredentialWrite(r) || serverManagerManualCheck(r) || serverManagerDoctorRequest(r)
 }

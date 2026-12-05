@@ -87,6 +87,7 @@ type monitor struct {
 	epoch       uint64
 	credentials credentialStore
 	credMu      sync.Mutex
+	doctor      *doctorState
 }
 
 func newMonitor() *monitor {
@@ -175,7 +176,10 @@ func resolve(ctx context.Context, host string) (netip.Addr, error) {
 	return addrs[0].Unmap(), nil
 }
 func probe(ctx context.Context, t target) sample { return probeWithResolver(ctx, t, resolve) }
-func probeWithResolver(ctx context.Context, t target, resolver func(context.Context, string) (netip.Addr, error)) (out sample) {
+func probeWithResolver(ctx context.Context, t target, resolver func(context.Context, string) (netip.Addr, error)) sample {
+	return probeAtPath(ctx, t, resolver, "/")
+}
+func probeAtPath(ctx context.Context, t target, resolver func(context.Context, string) (netip.Addr, error), path string) (out sample) {
 	start := time.Now()
 	out = sample{At: start.UTC(), Status: "down"}
 	defer func() { out.LatencyMs = time.Since(start).Milliseconds() }()
@@ -232,7 +236,7 @@ func probeWithResolver(ctx context.Context, t target, resolver func(context.Cont
 		}}
 		defer tr.CloseIdleConnections()
 		client := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		req, e := http.NewRequestWithContext(ctx, http.MethodHead, t.C.Protocol+"://"+net.JoinHostPort(t.E.Host, strconv.Itoa(t.E.Port))+"/", nil)
+		req, e := http.NewRequestWithContext(ctx, http.MethodHead, t.C.Protocol+"://"+net.JoinHostPort(t.E.Host, strconv.Itoa(t.E.Port))+path, nil)
 		if e != nil {
 			out.Error = "HTTP_REQUEST_FAILED"
 			return out
@@ -412,6 +416,9 @@ func (m *monitor) loop(ctx context.Context, s catalogueReader) {
 		case <-ctx.Done():
 			return
 		case now := <-tick.C:
+			if m.doctor != nil {
+				m.doctor.tick(ctx, m, s, now)
+			}
 			if pollingEnabled() {
 				m.tick(ctx, s, now, m.probe)
 			} else {

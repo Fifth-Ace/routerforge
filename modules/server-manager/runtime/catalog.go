@@ -102,9 +102,18 @@ func handler(store catalogueReader, monitors ...*monitor) http.Handler {
 	}
 	var trust *hostTrust
 	if m != nil {
-		trust = newHostTrust()
+		if m.doctor == nil {
+			trust = newHostTrust()
+			m.doctor = newDoctor(doctorConfigPath, trust)
+		} else {
+			trust = m.doctor.trust
+		}
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.EscapedPath() == "/v1/network-doctor" && r.URL.RawQuery == "" && !r.URL.ForceQuery && m != nil && m.doctor != nil {
+			m.doctor.action(store, w, r)
+			return
+		}
 		if r.Method == http.MethodGet && (r.URL.EscapedPath() == "/v1/terminal/ws" || r.URL.EscapedPath() == "/v1/sftp/ws" || r.URL.EscapedPath() == "/v1/proxy/ws") && trust != nil {
 			m.remoteTerminal(trust, store, w, r)
 			return
@@ -136,7 +145,7 @@ func handler(store catalogueReader, monitors ...*monitor) http.Handler {
 		}
 		switch r.URL.Path {
 		case "/v1/health":
-			reply(w, r, 200, map[string]any{"schema_version": 1, "api_version": 1, "id": "server-manager", "version": version, "status": "ok", "mode": "catalog-read-only", "monitoring": m != nil, "polling_enabled": m != nil && pollingEnabled(), "ssh": trust != nil, "ssh_terminal": trust != nil, "sftp": trust != nil, "reverse_proxy": trust != nil, "ssh_host_trust": trust != nil, "ssh_credentials": trust != nil, "rfs_api": m != nil, "manual_checks": m != nil})
+			reply(w, r, 200, map[string]any{"schema_version": 1, "api_version": 1, "id": "server-manager", "version": version, "status": "ok", "mode": "catalog-read-only", "monitoring": m != nil, "polling_enabled": m != nil && pollingEnabled(), "ssh": trust != nil, "ssh_terminal": trust != nil, "sftp": trust != nil, "reverse_proxy": trust != nil, "ssh_host_trust": trust != nil, "ssh_credentials": trust != nil, "rfs_api": m != nil, "manual_checks": m != nil, "distributed_doctor": m != nil && m.doctor != nil})
 		case "/v1/checks":
 			if m == nil {
 				reply(w, r, 503, map[string]string{"error": "MONITOR_UNAVAILABLE"})

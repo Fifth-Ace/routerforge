@@ -332,46 +332,107 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def dashboard(m):
-    def number(v):
-        return f"{int(v):,}".replace(",", " ")
-    def card(name, value, note=""):
-        return (f'<div class="card"><div class="caption">{html.escape(name)}</div>'
-                f'<div class="value">{number(value)}</div><div class="muted">{html.escape(note)}</div></div>')
-    def row(*items):
-        return "<tr>" + "".join(f"<td>{html.escape(str(i))}</td>" for i in items) + "</tr>"
-    def table(headers, values, empty="Пока нет данных"):
-        body = "".join(row(*v) for v in values) if values else f'<tr><td colspan="{len(headers)}" class="muted">{html.escape(empty)}</td></tr>'
-        return '<div class="table-wrap"><table><thead>' + row(*headers) + '</thead><tbody>' + body + '</tbody></table></div>'
-    def bars(data, denominator):
-        if not data:
-            return '<p class="muted">Нет свежих сведений.</p>'
-        lines = []
-        for name, count in data:
-            width = round(100 * count / max(1,denominator))
-            lines.append('<div class="bar-line"><div class="bar-label">'
-                         + html.escape(str(name)) + '<span>' + number(count) + '</span></div>'
-                         + f'<div class="bar-bg"><div class="bar-fill" style="width:{min(100,width)}%"></div></div></div>')
-        return "".join(lines)
-    modules = [(name, n) for name, n in m["module_stats"]]
-    versions = [(f"{c.upper()} · {v}", number(n)) for c,v,n in m["versions"]]
-    modversions = [(name, ver, number(n)) for name,ver,n in m["module_versions"]]
-    return f'''<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>RouterForge — статистика проекта</title>
-<style>
-:root{{color-scheme:dark;font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#0d1218;color:#eaf0f6}}
-*{{box-sizing:border-box}}body{{margin:0;padding:35px 18px}}main{{max-width:1120px;margin:auto}}header{{display:flex;align-items:flex-start;justify-content:space-between;gap:15px;flex-wrap:wrap;margin-bottom:28px}}
-h1{{font-size:26px;margin:0 0 8px}}h2{{font-size:19px;margin:0 0 15px}}p{{line-height:1.5}}.muted,.caption{{color:#a0afbf;font-size:13px}}.caption{{font-weight:600}}.eyebrow{{color:#75b7d6;font-size:12px;letter-spacing:.1em;text-transform:uppercase;margin-bottom:6px}}
-.grid{{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px}}.card{{padding:18px;background:#18212c;border:1px solid #334253;border-radius:12px;min-height:119px}}.value{{font-size:29px;font-weight:730;margin:8px 0}}section{{margin:25px 0}}.panel{{border:1px solid #2b3948;border-radius:12px;background:#131b24;padding:20px;margin:16px 0}}.two{{display:grid;grid-template-columns:1fr 1fr;gap:14px}}
-.table-wrap{{overflow:auto}}table{{width:100%;border-collapse:collapse;font-size:13px}}td{{padding:11px 9px;border-bottom:1px solid #2d3a49;text-align:left}}tr:last-child td{{border-bottom:0}}thead td{{color:#b8cce1;font-weight:700}}.bar-line{{margin:12px 0}}.bar-label{{display:flex;justify-content:space-between;gap:8px;font-size:13px;margin-bottom:6px}}.bar-bg{{height:9px;background:#2d3b4a;border-radius:20px;overflow:hidden}}.bar-fill{{height:100%;background:#5fa6cd;border-radius:20px}}
-@media(max-width:780px){{.grid{{grid-template-columns:repeat(2,minmax(0,1fr))}}.two{{grid-template-columns:1fr}}}}@media(max-width:420px){{.grid{{grid-template-columns:1fr}}}}
-</style></head><body><main>
-<header><div><div class="eyebrow">RouterForge / Analytics</div><h1>Статистика проекта</h1><p class="muted">Установки, каналы Stable / Beta / Dev и популярность модулей.</p></div><div class="muted">Обновляется при открытии страницы · UTC</div></header>
-<section><h2>Установки RouterForge</h2><div class="grid">{card('Всего зарегистрировано',m['registered_total'])}{card('Новых за 24 часа',m['new_24h'])}{card('Активны за 7 дней',m['active_7d'])}{card('Активны за 30 дней',m['active_30d'])}</div></section>
-<section class="two"><div class="panel"><h2>Каналы · активны 30 дней</h2>{bars(m['channels'],m['active_30d'])}</div><div class="panel"><h2>Новые установки по дням</h2>{table(['Дата (UTC)','Установок'],[(d,number(n)) for d,n in m['daily']])}</div></section>
-<section><h2>Версии Core</h2><div class="panel">{table(['Канал','Версия','Установок'],[(c.upper(),v,number(n)) for c,v,n in m['versions']])}</div></section>
-<section><h2>Модули RouterForge</h2><p class="muted">Уникальные установки с включённой телеметрией за 7 дней: {number(m['telemetry_7d'])}. При выключенной телеметрии список модулей не передаётся.</p><div class="two"><div class="panel"><h2>Популярность модулей</h2>{bars(modules,m['telemetry_7d'])}</div><div class="panel"><h2>Архитектуры</h2>{bars(m['architectures'],m['telemetry_7d'])}</div></div><div class="panel"><h2>Версии модулей</h2>{table(['Модуль','Версия','Установок'],modversions)}</div></section>
-<footer class="muted">Счётчики установки и активности не означают количество устройств, включённых прямо сейчас. Нет отслеживания удаления, IP-адресов или истории посещений.</footer>
-</main></body></html>'''
+    """Private analytics; render the existing aggregate metrics, no JS or new data."""
+    def esc(value):
+        return html.escape(str(value), quote=True)
+
+    def num(value):
+        return f"{int(value):,}".replace(",", " ")
+
+    def percent(value, total):
+        return f"{100 * value / total:.1f}".replace(".", ",") + "%" if total else "—"
+
+    def width(value, total):
+        return max(0, min(100, 100 * value / total)) if total else 0
+
+    def label(name):
+        return {"dns": "DNS", "dns-router": "DNS Router", "nfqws-manager": "NFQWS Manager",
+                "network-tools": "Network Tools", "port-access-manager": "Port Access Manager",
+                "crowdsec-manager": "CrowdSec Manager", "antiscan-manager": "Antiscan Manager",
+                "server-manager": "Server Manager", "admin": "Admin", "monitoring": "Monitoring",
+                "profiling": "Profiling", "arm64": "ARM64", "mips": "MIPS", "mipsel": "MIPSEL",
+                "unknown": "Неизвестно"}.get(name, str(name))
+
+    def badge(channel):
+        c = str(channel).lower()
+        cls = c if c in {"stable", "beta", "dev"} else "unknown"
+        return f'<span class="tag {cls}">{esc(c.upper())}</span>'
+
+    def card(name, value, note, accent=""):
+        return (f'<article class="kpi {accent}"><div class="caption">{esc(name)}</div>'
+                f'<strong>{num(value)}</strong><div class="muted">{esc(note)}</div></article>')
+
+    def meter(name, value, total, color="blue", extra=""):
+        return (f'<div class="meter"><div class="meter-label"><span>{esc(name)}</span>'
+                f'<span class="meter-value"><b>{num(value)}</b><small>{esc(percent(value,total))}</small></span></div>'
+                f'<div class="track" role="img" aria-label="{esc(name)}: {num(value)}"><i class="{color}" style="width:{width(value,total):.3f}%"></i></div>{extra}</div>')
+
+    def table(headers, rows, empty="Пока нет данных"):
+        head = "".join(f'<th scope="col">{esc(h)}</th>' for h in headers)
+        body = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in row) + "</tr>" for row in rows)
+        if not body:
+            body = f'<tr><td colspan="{len(headers)}" class="muted">{esc(empty)}</td></tr>'
+        return f'<div class="table-wrap"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
+
+    total, active, covered = m['registered_total'], m['active_30d'], m['telemetry_7d']
+    today = dt.datetime.now(dt.timezone.utc).date()
+    days = [(today - dt.timedelta(days=i)).isoformat() for i in range(29, -1, -1)]
+    daily = dict(m['daily'])
+    values = [int(daily.get(d, 0)) for d in days]
+    highest = max(values, default=0)
+    step = max(1, (highest + 3) // 4)
+    ceiling = step * 4
+    # 30 calendar days, including zeros. The last bar is today's partial UTC day.
+    bars = ''.join(f'<div class="day" title="{d}: {num(n)}"><div class="daybar{" today" if d == days[-1] else ""}" style="height:{100*n/ceiling:.3f}%"></div><span class="sr-only">{d}: {num(n)}</span></div>' for d,n in zip(days,values))
+    axis = ''.join(f'<span>{num(i*step)}</span>' for i in range(4,-1,-1))
+    ticks = ''.join(f'<span>{dt.date.fromisoformat(days[i]).strftime("%d.%m")}</span>' for i in (0,7,14,21,29))
+    trend = (f'<div class="chart-summary"><strong>{num(sum(values))}</strong><span>новых за 30 календарных дней</span></div>'
+             f'<div class="chart"><div class="y-axis">{axis}</div><div class="plot" role="group" aria-label="Новые установки по дням UTC">{bars}</div><div class="x-axis">{ticks}</div></div>'
+             '<div class="chart-note"><i></i> Новые установки <span>Сегодня — неполный день · UTC</span></div>'
+             '<details class="daily-details"><summary>Данные по дням</summary>' + table(['Дата (UTC)','Установок'],[(esc(d),num(n)) for d,n in reversed(list(zip(days,values)))]) + '</details>')
+    channels = dict(m['channels'])
+    channel_order = list(dict.fromkeys(['stable','beta','dev']+list(channels)))
+    colors = {'stable':'green','beta':'amber','dev':'violet'}
+    channel_rows = ''.join(meter(c.upper(),channels.get(c,0),active,colors.get(c,'blue')) for c in channel_order if c in {'stable','beta','dev'} or channels.get(c,0))
+    composition = ''.join(f'<i class="{colors.get(c,"blue")}" style="width:{width(channels.get(c,0),active):.3f}%" title="{esc(c)}: {num(channels.get(c,0))}"></i>' for c in channel_order)
+    arch = ''.join(meter(label(a),n,covered,'blue') for a,n in m['architectures']) or '<p class="muted">Нет свежих сведений.</p>'
+    core = table(['Канал','Версия Core','Установок'],[(badge(c),f'<code>{esc(v)}</code>',num(n)) for c,v,n in m['versions']])
+    # Missing reports are not zero installations. Keep them distinct from counted modules.
+    counts = dict(m['module_stats'])
+    official = set(MODULES)
+    ids = sorted(official | set(counts),key=lambda x: (-counts.get(x,0),str(x)))
+    popularity = ''.join(meter(label(k),counts[k],covered) if k in counts else f'<div class="module-empty"><span>{esc(label(k))}</span><small>Нет данных</small></div>' for k in ids)
+    if not ids:
+        popularity = '<p class="muted">Нет свежих сведений.</p>'
+    grouped = {}
+    for key, version, n in m['module_versions']:
+        grouped.setdefault(key,[]).append((version,n))
+    module_groups = []
+    for key in ids:
+        versions = grouped.get(key,[])
+        if not versions:
+            module_groups.append(f'<div class="module-empty"><span>{esc(label(key))}</span><small>Нет данных о версиях</small></div>')
+            continue
+        content = table(['Версия','Установок'],[(f'<code>{esc(v)}</code>',num(n)) for v,n in versions])
+        module_groups.append(f'<details class="module-group"><summary><span class="module-name">{esc(label(key))}</span><span class="summary-meta">{num(len(versions))} верс. <b>{num(counts.get(key,sum(n for _,n in versions)))}</b></span></summary>{content}</details>')
+    module_versions = ''.join(module_groups)
+    cards = ''.join([card('Всего зарегистрировано',total,'За всё время'),card('Новых за 24 часа',m['new_24h'],'Скользящее окно','accent'),card('Активны за 7 дней',m['active_7d'],f"{percent(m['active_7d'],total)} от всех регистраций"),card('Активны за 30 дней',active,f'{percent(active,total)} от всех регистраций')])
+    timestamp = dt.datetime.now(dt.timezone.utc).strftime('%d.%m.%Y · %H:%M UTC')
+    css = '''
+:root{color-scheme:dark;--bg:#0e131a;--panel:#161e29;--line:#283546;--fg:#edf3fa;--muted:#9aadc2;--blue:#69b5e7;--green:#57c7a1;--amber:#e5b46a;--violet:#a69bf1;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:var(--bg);color:var(--fg)}
+*{box-sizing:border-box}body{margin:0;padding:24px 24px 30px}main{max-width:1360px;margin:auto}h1,h2,p{margin:0}h1{font-size:clamp(23px,3vw,30px);letter-spacing:-.04em;line-height:1.2}h2{font-size:16px;letter-spacing:-.015em}p{line-height:1.55}.muted,.caption{color:var(--muted);font-size:12px;line-height:1.55}.eyebrow{font-size:10px;font-weight:700;letter-spacing:.16em;color:var(--blue);text-transform:uppercase;margin-bottom:7px}.head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin:0 0 20px}.head p{margin-top:5px}.stamp{text-align:right;font-size:12px;color:var(--muted);white-space:nowrap}.stamp strong{display:block;color:var(--fg);font-weight:550;margin-top:3px}.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}.kpi,.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;min-width:0}.kpi{padding:14px 16px}.kpi strong{display:block;font-size:34px;line-height:1.2;font-variant-numeric:tabular-nums;letter-spacing:-.055em;margin:8px 0 4px}.kpi.accent strong{color:var(--green)}.panel{padding:16px 18px}.panel-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:14px}.overview{display:grid;grid-template-columns:minmax(0,1.85fr) minmax(0,1fr);align-items:start;gap:14px}.stack{display:grid;gap:14px}.chart-summary{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:0 0 16px}.chart-summary strong{font-size:28px;letter-spacing:-.04em;font-variant-numeric:tabular-nums}.chart-summary span{font-size:12px;color:var(--muted)}.chart{display:grid;grid-template-columns:25px minmax(0,1fr);grid-template-rows:176px 22px;gap:7px 8px}.y-axis{display:flex;flex-direction:column;justify-content:space-between;color:var(--muted);font-size:10px;text-align:right;line-height:1}.plot{display:grid;grid-template-columns:repeat(30,minmax(0,1fr));gap:clamp(2px,.48vw,6px);height:100%;border-bottom:1px solid var(--line);background:repeating-linear-gradient(to top,transparent 0,transparent calc(25% - 1px),#283546 calc(25% - 1px),#283546 25%)}.day{height:100%;display:flex;align-items:flex-end;min-width:0}.daybar{background:var(--blue);border-radius:3px 3px 0 0;width:100%;min-height:0}.daybar.today{background:var(--green)}.day:hover .daybar{filter:brightness(1.35)}.x-axis{grid-column:2;display:flex;justify-content:space-between;color:var(--muted);font-size:10px}.chart-note{display:flex;align-items:center;gap:6px;flex-wrap:wrap;color:var(--muted);font-size:11px;margin:8px 0 0}.chart-note i{width:7px;height:7px;background:var(--blue);border-radius:2px}.chart-note span{margin-left:auto}.composition{display:flex;gap:2px;height:10px;border-radius:4px;overflow:hidden;background:var(--line);margin:0 0 14px}.track{height:6px;background:#293848;border-radius:4px;overflow:hidden}.track i,.composition i{display:block;height:100%;flex-shrink:0}.blue{background:var(--blue)}.green{background:var(--green)}.amber{background:var(--amber)}.violet{background:var(--violet)}.meter{margin:9px 0}.meter:last-child{margin-bottom:0}.meter-label{display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:12px;margin-bottom:6px}.meter-value{display:flex;align-items:baseline;gap:9px;white-space:nowrap;font-variant-numeric:tabular-nums}.meter-value b{font-size:12px}.meter-value small{color:var(--muted);font-size:11px;min-width:44px;text-align:right}.section-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:22px 0 10px}.section-head h2{font-size:19px}.modules{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:14px;align-items:start}.coverage{padding:12px 14px;border:1px solid var(--line);border-radius:9px;margin-bottom:14px;background:#121923;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.coverage b{font-variant-numeric:tabular-nums}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;font-size:12px;line-height:1.4}th,td{text-align:left;padding:8px 9px;border-bottom:1px solid var(--line)}th{font-size:11px;color:var(--muted);font-weight:600;background:#141b25}td:last-child,th:last-child{text-align:right;font-variant-numeric:tabular-nums}tbody tr:last-child td{border-bottom:0}code{font:12px ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere;color:#d4e2f1}.tag{display:inline-flex;font-size:10px;font-weight:700;letter-spacing:.04em;border-radius:4px;padding:3px 6px;background:#293848;color:#c6d4e3}.tag.stable{background:#1b3d37;color:#87dfbd}.tag.beta{background:#3e3426;color:#f1ca8c}.tag.dev{background:#37314e;color:#c6bdf8}.module-group{border-bottom:1px solid var(--line)}.module-group:last-child{border-bottom:0}summary{cursor:pointer;list-style:none}summary::-webkit-details-marker{display:none}summary:before{content:'›';font-size:17px;color:var(--muted);margin-right:7px;display:inline-block}details[open]>summary:before{transform:rotate(90deg)}.module-group summary{display:flex;align-items:center;gap:4px;padding:9px 1px;font-size:12px}.module-name{font-weight:600;overflow-wrap:anywhere}.summary-meta{display:flex;align-items:center;gap:12px;margin-left:auto;color:var(--muted);font-size:11px;white-space:nowrap}.summary-meta b{font-size:13px;color:var(--fg);min-width:30px;text-align:right;font-variant-numeric:tabular-nums}.module-group .table-wrap{padding:0 0 8px 15px}.module-empty{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;padding:10px 0;border-bottom:1px solid var(--line);color:var(--muted)}.module-empty small{font-size:11px;text-align:right}.module-empty:last-child{border-bottom:0}.daily-details{border-top:1px solid var(--line);margin-top:12px;padding-top:10px;font-size:12px;color:var(--muted)}.daily-details .table-wrap{max-height:250px;margin-top:8px}footer{font-size:11px;color:var(--muted);margin-top:18px;line-height:1.6}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}summary:focus-visible{outline:2px solid var(--blue);outline-offset:3px;border-radius:3px}
+@media(min-width:1051px){.overview>.panel{min-height:350px}.stack .panel{padding:14px 16px}.core-panel{margin-top:14px}}
+@media(max-width:1050px){body{padding:16px}.overview{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}.modules{grid-template-columns:1fr 1fr}.kpi strong{font-size:29px}}
+@media(max-width:740px){body{padding:12px}.head{flex-direction:column;gap:8px}.stamp{text-align:left}.kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.kpi{padding:11px 12px}.kpi strong{font-size:28px}.overview,.modules{grid-template-columns:minmax(0,1fr);gap:10px}.panel{padding:13px 12px}.chart{grid-template-rows:145px 20px}.chart-note span{margin-left:0}.section-head{margin-top:18px}.core-panel{margin-top:10px}}
+'''
+    return f'''<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>RouterForge — аналитика</title><style>{css}</style></head><body><main>
+<header class="head"><div><div class="eyebrow">RouterForge / Analytics</div><h1>Статистика проекта</h1><p class="muted">Установки, активность и версии компонентов</p></div><div class="stamp">Снимок при открытии страницы<strong>{esc(timestamp)}</strong></div></header>
+<section class="kpis" aria-label="Установки RouterForge">{cards}</section>
+<section class="overview"><article class="panel"><div class="panel-head"><h2>Новые установки</h2><span class="muted">30 календарных дней</span></div>{trend}</article><div class="stack"><article class="panel"><div class="panel-head"><h2>Каналы</h2><span class="muted">{num(active)} · 30 дней</span></div><div class="composition">{composition}</div>{channel_rows}</article><article class="panel"><div class="panel-head"><h2>Архитектуры</h2><span class="muted">{num(covered)} отчётов устройств</span></div>{arch}</article></div></section>
+<section class="panel core-panel"><div class="panel-head"><h2>Версии Core</h2><span class="muted">Активны 30 дней · до 15 версий</span></div>{core}</section>
+<div class="section-head"><h2>Модули RouterForge</h2><span class="muted">Свежие диагностические снимки · 7 дней</span></div><div class="coverage"><span>Устройства с отчётом за 7 дней: <b>{num(covered)}</b></span><span class="muted">Без диагностики сведения о модулях не передаются</span></div>
+<section class="modules"><article class="panel"><div class="panel-head"><h2>Популярность модулей</h2><span class="muted">Доля среди {num(covered)} установок</span></div>{popularity}</article><article class="panel"><div class="panel-head"><h2>Версии модулей</h2><span class="muted">Раскрой нужный модуль · до 60 сочетаний</span></div>{module_versions}</article></section>
+<footer>Активность означает последнее обращение к Collector, а не текущее подключение. «Нет данных» не означает отсутствие установок. Нет отслеживания удаления, IP-адресов или истории посещений.</footer></main></body></html>'''
 
 
 def run():

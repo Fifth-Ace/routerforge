@@ -108,8 +108,8 @@ class CollectorV2Tests(unittest.TestCase):
         self.assertEqual(stats["registered_total"],1)
         self.assertEqual(dict(stats["module_stats"]),dict.fromkeys(collector.MODULES,1))
         page=collector.dashboard(stats)
-        self.assertIn("dns-router",page)
-        self.assertIn("server-manager",page)
+        self.assertIn("DNS Router",page)
+        self.assertIn("Server Manager",page)
         self.assertNotIn("future-module",page)
         with self.db.connect() as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM installed_modules WHERE module_id=?",("future-module",)).fetchone()[0],0)

@@ -39,5 +39,9 @@ done </lab/order.tsv
 [ "$n" -eq 23 ]
 echo 'BETA_REAL_OPKG_VERSION_ORDER: PASS / 23 forward comparisons / no install'
 LAB
+# The container runs without DAC override capabilities; allow traversal of
+# this disposable fixture directory and reading of the two public fixtures.
+chmod 0755 "$WORK"
+chmod 0644 "$WORK/check.sh" "$WORK/order.tsv"
 docker pull ubuntu:24.04
 docker run --rm --init --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 64 --memory 128m --cpus 1 --tmpfs /opt:rw,exec,nosuid,nodev,size=16m,mode=0755 --tmpfs /tmp:rw,nosuid,nodev,size=16m,mode=1777 --mount "type=bind,src=$WORK,dst=/lab,readonly" ubuntu:24.04 /bin/sh /lab/check.sh

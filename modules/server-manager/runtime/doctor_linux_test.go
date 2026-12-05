@@ -21,24 +21,24 @@ func TestDoctorTargetNormalization(t *testing.T) {
 		{"tls://[2001:4860:4860::8888]", "tls://[2001:4860:4860::8888]:443", 443},
 		{"icmp://example.org", "icmp://example.org", 0},
 	} {
-		r, e := normalizeDoctorTarget(doctorSpec{tc.input, "General"})
+		r, e := normalizeDoctorTarget(doctorSpec{Spec: tc.input, Group: "General"})
 		if e != nil || r.Spec != tc.canonical || r.Port != tc.port || len(r.ID) != 24 {
 			t.Fatalf("%s: %#v %v", tc.input, r, e)
 		}
-		n, e := normalizeDoctorTarget(doctorSpec{r.Spec, r.Group})
+		n, e := normalizeDoctorTarget(doctorSpec{Spec: r.Spec, Group: r.Group})
 		if e != nil || n != r {
 			t.Fatalf("not idempotent: %#v %v", n, e)
 		}
 	}
 	for _, s := range []string{"tcp://example.org", "https://user:pass@example.org/", "http://example.org/?token=x", "http://example.org/#x", "http://127.0.0.1/", "tcp://169.254.169.254:80", "http://100.100.100.200/", "https://example.org:65536/", "file:///etc/passwd", "dns://1.1.1.1", "icmp://example.org:443", "tls://example.org/path", "http://-invalid.example/"} {
-		if _, e := normalizeDoctorTarget(doctorSpec{s, "General"}); e == nil {
+		if _, e := normalizeDoctorTarget(doctorSpec{Spec: s, Group: "General"}); e == nil {
 			t.Fatalf("accepted %s", s)
 		}
 	}
 }
 func TestDoctorConfigAndHistory(t *testing.T) {
 	c := defaultDoctorConfig()
-	c.Targets = []doctorSpec{{"dns://example.org", "Group"}, {"dns://EXAMPLE.org", "Group"}}
+	c.Targets = []doctorSpec{{Spec: "dns://example.org", Group: "Group"}, {Spec: "dns://EXAMPLE.org", Group: "Group"}}
 	if _, _, e := validateDoctorConfig(c); e == nil {
 		t.Fatal("duplicate accepted")
 	}
@@ -68,7 +68,7 @@ func TestDoctorConfigAndHistory(t *testing.T) {
 	}
 }
 func TestDoctorWireContract(t *testing.T) {
-	r, e := normalizeDoctorTarget(doctorSpec{"dns://example.org", "Group"})
+	r, e := normalizeDoctorTarget(doctorSpec{Spec: "dns://example.org", Group: "Group"})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -92,8 +92,8 @@ func TestDoctorRemotePythonContract(t *testing.T) {
 	if e != nil {
 		t.Skip("python3 unavailable")
 	}
-	a, _ := normalizeDoctorTarget(doctorSpec{"dns://localhost", "Fixture"})
-	b, _ := normalizeDoctorTarget(doctorSpec{"tcp://localhost:80", "Fixture"})
+	a, _ := normalizeDoctorTarget(doctorSpec{Spec: "dns://localhost", Group: "Fixture"})
+	b, _ := normalizeDoctorTarget(doctorSpec{Spec: "tcp://localhost:80", Group: "Fixture"})
 	raw, _ := json.Marshal([]doctorRequest{a, b})
 	cmd := exec.Command(python, "-B", "-c", doctorRemoteSource)
 	cmd.Stdin = bytes.NewReader(raw)

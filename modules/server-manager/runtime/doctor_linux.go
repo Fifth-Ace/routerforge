@@ -107,7 +107,7 @@ func validateDoctorConfig(c doctorConfig) (doctorConfig, []doctorRequest, error)
 			return c, nil, fmt.Errorf("DUPLICATE_TARGET_%d", i+1)
 		}
 		seen[t.ID] = true
-		c.Targets[i] = doctorSpec{t.Spec, t.Group}
+		c.Targets[i] = doctorSpec{Spec: t.Spec, Group: t.Group}
 		ts = append(ts, t)
 	}
 	seen = map[string]bool{}
@@ -523,7 +523,7 @@ func localDoctorHelper() error {
 		return errSSHCredential
 	}
 	for _, t := range in.Targets {
-		n, e := normalizeDoctorTarget(doctorSpec{t.Spec, t.Group})
+		n, e := normalizeDoctorTarget(doctorSpec{Spec: t.Spec, Group: t.Group})
 		if e != nil || n != t {
 			return errors.New("INVALID_TARGET")
 		}

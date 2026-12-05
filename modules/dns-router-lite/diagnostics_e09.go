@@ -1,6 +1,7 @@
 package lite
 
 import (
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -31,12 +32,34 @@ func (m *Manager) servePolicyAuditE09(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for k, v := range q {
-		if (k != "domain" && k != "mac") || len(v) != 1 {
+		if (k != "domain" && k != "mac" && k != "client" && k != "qtype") || len(v) != 1 {
 			jsonResponse(w, 400, map[string]string{"error": "INVALID_QUERY"})
 			return
 		}
 	}
 	name, mac := q.Get("domain"), q.Get("mac")
+	client, qtype := q.Get("client"), q.Get("qtype")
+	if !q.Has("domain") && (q.Has("client") || q.Has("qtype")) {
+		jsonResponse(w, 400, map[string]string{"error": "INVALID_QUERY"})
+		return
+	}
+	if q.Has("client") {
+		ip := net.ParseIP(client)
+		if ip == nil || len(client) > 45 {
+			jsonResponse(w, 400, map[string]string{"error": "INVALID_CLIENT"})
+			return
+		}
+		client = ip.String()
+	}
+	if !q.Has("qtype") {
+		qtype = "A"
+	}
+	switch qtype {
+	case "A", "AAAA", "PTR", "CNAME", "TXT", "MX", "SRV", "HTTPS":
+	default:
+		jsonResponse(w, 400, map[string]string{"error": "INVALID_QTYPE"})
+		return
+	}
 	if (q.Has("domain") && (len(name) == 0 || len(name) > 253)) || len(mac) > 17 || (!q.Has("domain") && q.Has("mac")) {
 		jsonResponse(w, 400, map[string]string{"error": "INVALID_QUERY"})
 		return
@@ -60,10 +83,12 @@ func (m *Manager) servePolicyAuditE09(w http.ResponseWriter, r *http.Request) {
 	active := m.engine != nil
 	applied, appliedRev := m.applied, m.revision
 	var engine *dr.Engine
+	var observedEngine *Engine
 	var cache map[string]any
 	var requests, hits, failures *uint64
 	var listenerV6 *bool
 	if active {
+		observedEngine = m.engine
 		engine = m.engine.policy
 		cache = m.engine.policyCache.Stats()
 		a, b, c := m.engine.requests.Load(), m.engine.cacheHits.Load(), m.engine.failures.Load()
@@ -78,8 +103,11 @@ func (m *Manager) servePolicyAuditE09(w http.ResponseWriter, r *http.Request) {
 	m.mu.Unlock()
 	now := time.Now().UTC()
 	out := map[string]any{"schema_version": 1, "observed_at": now, "saved_revision": rev, "active": active, "applied_revision": appliedRev, "saved": dr.AuditPolicyE09(saved, now), "applied": nil, "same_revision": active && rev == appliedRev, "policy_cache": cache, "requests": requests, "cache_hits": hits, "failures": failures, "listener_ipv6": listenerV6, "gate_coverage": coverage, "dry_run": true}
+	out["list_refresh_f10"] = m.Store.ListRefreshEvidenceF10(saved)
 	if active {
 		out["applied"] = dr.AuditPolicyE09(applied, now)
+		out["trace_f10"] = f10TraceSummary(observedEngine.Traces(""), name, strings.ToLower(mac), client, qtype, now)
+		out["response_f10"] = observedEngine.f10Responses.snapshot()
 	}
 	if name != "" {
 		p, e := dr.Compile(saved)
@@ -93,6 +121,7 @@ func (m *Manager) servePolicyAuditE09(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out["saved_explain"] = view
+		out["saved_simulation_f10"] = f10Simulate(saved, p, nil, view.Decision, view.Decision.Domain, strings.ToLower(mac), client, qtype)
 		if active {
 			v, e := engine.ExplainE09(name, strings.ToLower(mac))
 			if e != nil {
@@ -100,6 +129,7 @@ func (m *Manager) servePolicyAuditE09(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			out["applied_explain"] = v
+			out["applied_simulation_f10"] = f10Simulate(applied, engine, observedEngine, v.Decision, v.Decision.Domain, strings.ToLower(mac), client, qtype)
 		}
 	}
 	jsonResponse(w, 200, out)

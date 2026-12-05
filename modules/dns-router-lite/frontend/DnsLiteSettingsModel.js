@@ -5,6 +5,7 @@ import { rfUi } from './rf-localization.js';
 
 import {parseP35Records,formatP35Records} from './DnsP35LocalModel.js';
 import {buildP36SecureDNS,hydrateP36} from './DnsP36SecureModel.js';
+import {parseF10Filter,formatF10Filter,parseF10ECS,parseF10ReverseScope} from './F10PolicySettings.js';
 
 export function createLiteSettingsFields() {
   return {
@@ -14,7 +15,8 @@ export function createLiteSettingsFields() {
     p28Enabled:false, p28Mode:'sequential', p28Timeout:3000,
     p29Enabled:false, p29MinTTL:0, p29MaxTTL:0, p29Optimistic:false, p29Pending:'default', p29Concurrent:32,
     p33MaxAge:0, p33AnswerTTL:0, p33DeviceCache:false,
-    p30Enabled:false, p30ECSMode:'inherit', p30ECSAddress:'', p30DNSSECMode:'off',
+    p30Enabled:false, p30ECSMode:'inherit', p30ECSAddress:'', p30DNSSECMode:'off', f10ECSPrefix:'',
+    f10FilterEnabled:false, f10FilterRules:'', f10ReverseScope:'',
     p31DNS64Enabled:false, p31DNS64Prefix:'64:ff9b::/96', p31NAT64Confirmed:false,
     p31ReverseEnabled:false, p31ReverseUpstream:'',
     p35Enabled:false, p35Records:'',
@@ -75,11 +77,13 @@ export function hydrateLiteSettings(fields, config) {
   const privacy=svc.privacy||{};
   d.p30Enabled=Boolean(privacy.enabled);d.p30ECSMode=privacy.ecs_mode||d.p30ECSMode;
   d.p30ECSAddress=privacy.ecs_address||'';d.p30DNSSECMode=privacy.dnssec_mode||'off';
+  d.f10ECSPrefix=privacy.ecs_prefix_bits==null?'':String(privacy.ecs_prefix_bits);
+  d.f10FilterEnabled=Boolean(svc.domain_filter?.enabled);d.f10FilterRules=formatF10Filter(svc.domain_filter?.rules);
   const dns64=svc.dns64||{};
   d.p31DNS64Enabled=Boolean(dns64.enabled);d.p31DNS64Prefix=dns64.prefix||d.p31DNS64Prefix;
   d.p31NAT64Confirmed=Boolean(dns64.nat64_confirmed);
   const reverse=svc.reverse_dns||{};
-  d.p31ReverseEnabled=Boolean(reverse.enabled);d.p31ReverseUpstream=reverse.upstream||'';
+  d.p31ReverseEnabled=Boolean(reverse.enabled);d.p31ReverseUpstream=reverse.upstream||'';d.f10ReverseScope=(reverse.scope_cidrs||[]).join('\n');
   d.p35Enabled=Boolean(svc.local_dns?.enabled);
   d.p35Records=formatP35Records(svc.local_dns?.records);
   hydrateP36(d,svc);
@@ -145,11 +149,13 @@ export function buildLiteServicePrefs(f, config, requireDefault=true) {
     prefs.privacy={enabled:true,ecs_mode:member(f.p30ECSMode,['inherit','strip','fixed'],'p30ECSMode'),
       ecs_address:f.p30ECSMode==='fixed'?String(f.p30ECSAddress||'').trim():'',
       dnssec_mode:member(f.p30DNSSECMode,['off','request_do','require_ad'],'p30DNSSECMode')};
+    if(f.p30ECSMode==='fixed'){const bits=parseF10ECS(f.f10ECSPrefix,f.p30ECSAddress);if(bits!==undefined)prefs.privacy.ecs_prefix_bits=bits;}
   }
+  if(f.f10FilterEnabled)prefs.domain_filter={enabled:true,rules:parseF10Filter(f.f10FilterRules,config.lists)};
   if (f.p31DNS64Enabled) prefs.dns64={enabled:true,prefix:String(f.p31DNS64Prefix||'').trim(),nat64_confirmed:Boolean(f.p31NAT64Confirmed)};
   if (f.p31ReverseEnabled) {
     if (!f.p31ReverseUpstream||!config.upstreams.some(x=>x.id===f.p31ReverseUpstream&&x.transport!=='native')) throw Error(rfUi('Выбери DNS для приватного rDNS',"Select DNS for private reverse DNS"));
-    prefs.reverse_dns={enabled:true,upstream:f.p31ReverseUpstream};
+    prefs.reverse_dns={enabled:true,upstream:f.p31ReverseUpstream};const scope=parseF10ReverseScope(f.f10ReverseScope);if(scope.length)prefs.reverse_dns.scope_cidrs=scope;
   }
   if (f.p35Enabled) prefs.local_dns={enabled:true,records:parseP35Records(String(f.p35Records||''))};
   if (f.p36Enabled) prefs.secure_dns=buildP36SecureDNS(f);
@@ -184,7 +190,7 @@ export function buildLiteServicePrefs(f, config, requireDefault=true) {
 
 export function mergeLiteServicePrefs(previous, next) {
   const merged={...(previous||{}),...next};
-  for(const key of ['ip_intelligence','protection','upstream_selection','performance','privacy','dns64','reverse_dns','local_dns','secure_dns']) {
+  for(const key of ['ip_intelligence','protection','upstream_selection','performance','privacy','dns64','reverse_dns','local_dns','secure_dns','domain_filter']) {
     if (!next[key]) delete merged[key];
   }
   if(previous?.default_upstream!==next.default_upstream) delete merged.default_group;

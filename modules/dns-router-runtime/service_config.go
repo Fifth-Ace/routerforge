@@ -20,6 +20,7 @@ type ServiceConfig struct {
 	Protection        *QueryProtectionConfig   `json:"protection,omitempty"`
 	UpstreamSelection *UpstreamSelectionConfig `json:"upstream_selection,omitempty"`
 	Performance       *DNSPerformanceConfig    `json:"performance,omitempty"`
+	DomainFilter      *F10FilterConfig         `json:"domain_filter,omitempty"`
 	Privacy           *DNSPrivacyConfig        `json:"privacy,omitempty"`
 	DNS64             *DNS64Config             `json:"dns64,omitempty"`
 	ReverseDNS        *DNSReverseConfig        `json:"reverse_dns,omitempty"`
@@ -45,10 +46,11 @@ type DNSPerformanceConfig struct {
 	MaxConcurrent              int    `json:"max_concurrent"`
 }
 type DNSPrivacyConfig struct {
-	Enabled    bool   `json:"enabled"`
-	ECSMode    string `json:"ecs_mode"` // inherit, strip, fixed
-	ECSAddress string `json:"ecs_address,omitempty"`
-	DNSSECMode string `json:"dnssec_mode"` // off, request_do, require_ad
+	Enabled       bool   `json:"enabled"`
+	ECSMode       string `json:"ecs_mode"` // inherit, strip, fixed
+	ECSAddress    string `json:"ecs_address,omitempty"`
+	ECSPrefixBits *int   `json:"ecs_prefix_bits,omitempty"`
+	DNSSECMode    string `json:"dnssec_mode"` // off, request_do, require_ad
 }
 type DNS64Config struct {
 	Enabled        bool   `json:"enabled"`
@@ -56,11 +58,18 @@ type DNS64Config struct {
 	NAT64Confirmed bool   `json:"nat64_confirmed"`
 }
 type DNSReverseConfig struct {
-	Enabled  bool   `json:"enabled"`
-	Upstream string `json:"upstream"`
+	Enabled    bool     `json:"enabled"`
+	Upstream   string   `json:"upstream"`
+	ScopeCIDRs []string `json:"scope_cidrs,omitempty"`
 }
 
 func validateP28P31(s *ServiceConfig, upstreams map[string]Upstream) error {
+	if err := validateF10ECS(s.Privacy); err != nil {
+		return err
+	}
+	if err := validateF10Reverse(s.ReverseDNS); err != nil {
+		return err
+	}
 	if s.UpstreamSelection != nil && s.UpstreamSelection.Enabled {
 		p := s.UpstreamSelection
 		switch p.Mode {

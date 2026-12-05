@@ -29,6 +29,10 @@ test('Svelte bundled DNS Lite: read-only boot, cards, draft list, mode, no unreq
     else if(endpoint==='service/status')response={mode:'independent-dns',active:false,applied_revision:'',system_gate:{state:'STOCK',active:false,desired:false},connection:{state:'disconnected'},requests:0};
     else if(endpoint==='service/upstreams/health')response={upstreams:[]};
     else if(endpoint==='service/traces')response={traces:[]};
+    else if(endpoint==='service/policy-audit'){
+      const config={rules:0,rule_limit:10000,conflicts:{total:0,rows:[]},lists:[],dnssec_mode:'off'};
+      response={schema_version:1,dry_run:true,active:true,same_revision:true,saved_revision:'fixture',applied_revision:'fixture',saved:config,applied:config,trace_f10:{records:2,failed:1,cache:0,failure_fallback:1,clients:[],domains:[],upstreams:[]},response_f10:{handled:2,replies:2,no_reply:0,client_do:1,reply_ad:0,aaaa_replies:1,aaaa_with_answer:1,dns64_synthesized:1},list_refresh_f10:[]};
+    }
     else if(endpoint==='service/devices')response={devices:[],issues:[]};
     else if(endpoint==='service/gate/status')response={state:'STOCK',active:false,desired:false};
     return {ok:true,status:200,headers:{get:()=> 'application/json'},json:async()=>response};
@@ -70,6 +74,13 @@ test('Svelte bundled DNS Lite: read-only boot, cards, draft list, mode, no unreq
     await until(()=>d.getElementById('p25Settings_diagnostics').hidden===false);
     await until(()=>d.querySelector('#p25Settings_diagnostics [data-p34-native="true"]'));
     await until(()=>calls.some(x=>x.endpoint==='service/diagnostics'));
+    await until(()=>d.querySelector('.audit-e09 .actions button'));
+    d.querySelector('.audit-e09 .actions button').click();
+    await until(()=>d.querySelector('.audit-e09 .f10-grid'));
+    assert.ok(d.querySelector('.audit-e09').textContent.includes('2/128'));
+    assert.match(d.querySelector('.audit-e09').textContent,/DNS64/);
+    assert.ok(d.querySelector('.f10-nat64 button'));
+    assert.ok(calls.every(x=>x.method==='GET'),'F10 evidence collection must be read only');
     const localNav=d.querySelector('[data-settings-section="local"]');
     assert.ok(localNav,'P35 local DNS Settings navigation exists');
     localNav.click();
@@ -86,6 +97,8 @@ test('Svelte bundled DNS Lite: read-only boot, cards, draft list, mode, no unreq
     assert.ok(calls.every(x=>x.method==='GET'),'P34 diagnostics navigation must be read-only');
     d.querySelector('[data-settings-section="privacy"]').click();
     await until(()=>d.getElementById('p25Settings_privacy').hidden===false);
+    assert.ok(d.getElementById('f10ECSPrefix') && d.getElementById('f10FilterRules') && d.getElementById('f10ReverseScope'));
+    assert.equal(d.getElementById('f10FilterEnabled').checked,false);
     d.getElementById('cacheSize').value='2';
     d.getElementById('p30ECSMode').value='strip';
     d.getElementById('p30ECSMode').dispatchEvent(new w.Event('change',{bubbles:true}));

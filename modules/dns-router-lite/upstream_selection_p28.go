@@ -102,10 +102,11 @@ func p28ResponseValid(q, a *dns.Msg) error {
 }
 
 type p28ExchangeResult struct {
-	answer  *dns.Msg
-	err     error
-	server  dr.Upstream
-	latency time.Duration
+	answer          *dns.Msg
+	err             error
+	server          dr.Upstream
+	latency         time.Duration
+	failureFallback bool
 }
 
 func (e *Engine) exchangeOneP28(ctx context.Context, q *dns.Msg, u dr.Upstream, timeout time.Duration) p28ExchangeResult {
@@ -141,11 +142,14 @@ func (e *Engine) recordSelectionP28(ctx context.Context, q *dns.Msg, d dr.Decisi
 	}
 	client, _ := ctx.Value(requestClientKey{}).(string)
 	name := strings.TrimSuffix(strings.ToLower(q.Question[0].Name), ".")
-	t := Trace{Internal: internal, Time: time.Now().UTC(), Client: client, Name: name, Type: q.Question[0].Qtype, Rule: d.RuleID, Assigned: d.Upstream, Used: r.server.ID, AssignedEndpoint: traceDNSLabel(primary), UsedEndpoint: traceDNSLabel(r.server), Transport: r.server.Transport, Success: r.err == nil, LatencyMS: r.latency.Milliseconds(), RCode: -1}
+	t := Trace{Internal: internal, Time: time.Now().UTC(), Client: client, Name: name, Type: q.Question[0].Qtype, Rule: d.RuleID, Assigned: d.Upstream, Used: r.server.ID, AssignedEndpoint: traceDNSLabel(primary), UsedEndpoint: traceDNSLabel(r.server), Transport: r.server.Transport, FailureFallback: r.failureFallback, Success: r.err == nil, LatencyMS: r.latency.Milliseconds(), RCode: -1}
 	if r.answer != nil && r.err == nil {
 		t.RCode = r.answer.Rcode
 	}
 	attachClientRoute(&t, ctx)
+	if !internal && r.failureFallback {
+		e.f10Fallbacks.Add(1)
+	}
 	e.addTrace(t)
 }
 func (e *Engine) exchangeSelectedP28(ctx context.Context, q *dns.Msg, d dr.Decision) (*dns.Msg, error) {
@@ -204,6 +208,7 @@ func (e *Engine) exchangeSelectedP28(ctx context.Context, q *dns.Msg, d dr.Decis
 			return nil, err
 		}
 		r := e.exchangeOneP28(ctx, q, u, timeout)
+		r.failureFallback = last != nil && r.err == nil && r.answer != nil && (r.answer.Rcode == dns.RcodeSuccess || r.answer.Rcode == dns.RcodeNameError)
 		e.recordSelectionP28(ctx, q, d, chain[0], r)
 		if r.err == nil {
 			return r.answer, nil

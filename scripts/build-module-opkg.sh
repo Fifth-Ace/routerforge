@@ -61,6 +61,7 @@ build_dns() {
     clients_stats.go
     compact_events.go
     diagnostics.go
+    f10_benchmark.go
     discovery.go
     dns.go
     dns_info.go

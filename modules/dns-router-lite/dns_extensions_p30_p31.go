@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	dr "github.com/Fifth-Ace/routerforge/modules/dns-router-runtime"
 	"github.com/miekg/dns"
 )
 
@@ -47,12 +48,20 @@ func (e *Engine) upstreamRequestP30(original *dns.Msg) *dns.Msg {
 				subnet := &dns.EDNS0_SUBNET{Code: dns.EDNS0SUBNET}
 				if x := ip.To4(); x != nil {
 					subnet.Family = 1
-					subnet.SourceNetmask = 24
-					subnet.Address = x.Mask(net.CIDRMask(24, 32))
+					bits := 24
+					if p.ECSPrefixBits != nil {
+						bits = *p.ECSPrefixBits
+					}
+					subnet.SourceNetmask = uint8(bits)
+					subnet.Address = x.Mask(net.CIDRMask(bits, 32))
 				} else {
 					subnet.Family = 2
-					subnet.SourceNetmask = 56
-					subnet.Address = ip.To16().Mask(net.CIDRMask(56, 128))
+					bits := 56
+					if p.ECSPrefixBits != nil {
+						bits = *p.ECSPrefixBits
+					}
+					subnet.SourceNetmask = uint8(bits)
+					subnet.Address = ip.To16().Mask(net.CIDRMask(bits, 128))
 				}
 				opt.Option = append(opt.Option, subnet)
 			}
@@ -70,38 +79,41 @@ func (e *Engine) upstreamDNSSECCheckP30(q, a *dns.Msg) error {
 	return nil
 }
 
-func isPrivateReverseP31(q *dns.Msg) bool {
+func reverseAddrP31(q *dns.Msg) netip.Addr {
 	if q == nil || len(q.Question) != 1 || q.Question[0].Qtype != dns.TypePTR {
-		return false
+		return netip.Addr{}
 	}
 	name := strings.TrimSuffix(strings.ToLower(q.Question[0].Name), ".")
 	if strings.HasSuffix(name, ".in-addr.arpa") {
 		raw := strings.TrimSuffix(name, ".in-addr.arpa")
 		labels := strings.Split(raw, ".")
 		if len(labels) != 4 {
-			return false
+			return netip.Addr{}
 		}
 		parts := make([]string, 4)
 		for i := 0; i < 4; i++ {
 			v, e := strconv.Atoi(labels[3-i])
 			if e != nil || v < 0 || v > 255 {
-				return false
+				return netip.Addr{}
 			}
 			parts[i] = strconv.Itoa(v)
 		}
 		ip, e := netip.ParseAddr(strings.Join(parts, "."))
-		return e == nil && (ip.IsPrivate() || ip.IsLoopback())
+		if e != nil {
+			return netip.Addr{}
+		}
+		return ip
 	}
 	if strings.HasSuffix(name, ".ip6.arpa") {
 		raw := strings.TrimSuffix(name, ".ip6.arpa")
 		labels := strings.Split(raw, ".")
 		if len(labels) != 32 {
-			return false
+			return netip.Addr{}
 		}
 		var hexdigits strings.Builder
 		for i := 31; i >= 0; i-- {
 			if len(labels[i]) != 1 || !strings.ContainsAny(labels[i], "0123456789abcdef") {
-				return false
+				return netip.Addr{}
 			}
 			hexdigits.WriteString(labels[i])
 		}
@@ -111,12 +123,28 @@ func isPrivateReverseP31(q *dns.Msg) bool {
 			groups[i] = rawhex[i*4 : (i+1)*4]
 		}
 		ip, e := netip.ParseAddr(strings.Join(groups, ":"))
-		return e == nil && (ip.IsPrivate() || ip.IsLoopback())
+		if e != nil {
+			return netip.Addr{}
+		}
+		return ip
 	}
-	return false
+	return netip.Addr{}
+}
+func isPrivateReverseP31(q *dns.Msg) bool {
+	ip := reverseAddrP31(q)
+	return ip.IsValid() && (ip.IsPrivate() || ip.IsLoopback())
+}
+func reverseDNSMatchesF10(p *dr.DNSReverseConfig, q *dns.Msg) bool {
+	if p == nil || !p.Enabled {
+		return false
+	}
+	if len(p.ScopeCIDRs) == 0 {
+		return isPrivateReverseP31(q)
+	}
+	return dr.F10ReverseMatches(p, reverseAddrP31(q))
 }
 func (e *Engine) customReverseP31(q *dns.Msg) bool {
-	return e.cfg.Service != nil && e.cfg.Service.ReverseDNS != nil && e.cfg.Service.ReverseDNS.Enabled && isPrivateReverseP31(q)
+	return e.cfg.Service != nil && reverseDNSMatchesF10(e.cfg.Service.ReverseDNS, q)
 }
 func (e *Engine) synthesizeDNS64P31(ctx context.Context, q, res *dns.Msg) *dns.Msg {
 	if e.cfg.Service == nil || e.cfg.Service.DNS64 == nil || !e.cfg.Service.DNS64.Enabled || q == nil || res == nil || len(q.Question) != 1 {

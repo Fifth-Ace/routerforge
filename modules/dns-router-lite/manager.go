@@ -219,6 +219,12 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.mu.Unlock()
 		jsonResponse(w, 200, map[string]any{"enabled": monitor != nil, "protocol": "tcp/tls/http/https", "entries": monitor.Snapshot()})
 		return
+	case "/v1/service/nat64-check-f10":
+		m.serveF10NAT64(w, r)
+		return
+	case "/v1/service/f10-events":
+		m.serveF10Events(w, r)
+		return
 	case "/v1/service/policy-audit":
 		m.servePolicyAuditE09(w, r)
 		return
@@ -483,3 +489,27 @@ func (m *Manager) migrateNative(expected string) error {
 }
 
 func (m *Manager) InterceptionState() bool { return m.Gate != nil && m.Gate.Status()["active"] == true }
+
+// Only bounded, safe observations for the native Core event engine. This
+// endpoint does not load/compile a config, call upstreams or expose query names.
+func (m *Manager) serveF10Events(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
+		jsonResponse(w, 405, map[string]string{"error": "GET required"})
+		return
+	}
+	m.mu.Lock()
+	active := m.engine != nil && !m.maintenance
+	var epoch time.Time
+	var fallback uint64
+	if active {
+		epoch = m.engine.f10Epoch
+		fallback = m.engine.f10Fallbacks.Load()
+	}
+	m.mu.Unlock()
+	rows := []dr.F10ListRefresh{}
+	if m.Store != nil {
+		rows = m.Store.ListRefreshEventsF10()
+	}
+	jsonResponse(w, 200, map[string]any{"active": active, "epoch": epoch, "failure_fallbacks": fallback, "lists": rows})
+}

@@ -436,6 +436,7 @@ func (s *dnsModuleServer) Serve() error {
 	mux.HandleFunc("/v1/resolvers", s.handleResolvers)
 	mux.HandleFunc("/v1/resolvers/", s.handleResolverAction)
 	mux.HandleFunc("/v1/preview", s.handlePreview)
+	mux.HandleFunc("/v1/benchmark-f10", s.handleF10Benchmark)
 
 	uiFS := http.FileServer(http.Dir(s.uiPath))
 	mux.HandleFunc("/v1/ui", func(w http.ResponseWriter, r *http.Request) {

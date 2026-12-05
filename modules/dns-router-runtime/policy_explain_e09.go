@@ -106,6 +106,7 @@ func (e *Engine) ExplainE09(name, mac string) (DiagnosticExplainE09, error) {
 }
 
 type ListAuditE09 struct {
+	F10ListEvidence
 	ID                string `json:"id"`
 	Name              string `json:"name"`
 	Kind              string `json:"kind"`
@@ -142,8 +143,9 @@ func AuditPolicyE09(c Config, now time.Time) PolicyAuditE09 {
 		rules = append(rules, diagnosticRule(r))
 	}
 	out.Conflicts = dnsaudit.Audit(rules)
+	listEvidence := f10ListEvidence(c)
 	for _, l := range c.Lists {
-		row := ListAuditE09{ID: l.ID, Name: l.Name, Kind: l.Kind, Rules: counts[l.ID], AutoUpdateMinutes: l.AutoUpdateMinutes, UpdatedAt: l.UpdatedAt}
+		row := ListAuditE09{F10ListEvidence: listEvidence[l.ID], ID: l.ID, Name: l.Name, Kind: l.Kind, Rules: counts[l.ID], AutoUpdateMinutes: l.AutoUpdateMinutes, UpdatedAt: l.UpdatedAt}
 		if t, err := time.Parse(time.RFC3339, l.UpdatedAt); err == nil && !t.After(now) {
 			age := int64(now.Sub(t) / time.Second)
 			row.AgeSeconds = &age

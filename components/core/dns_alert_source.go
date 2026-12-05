@@ -242,6 +242,7 @@ func (g *dnsAppliedEvidence) filter(b []byte, rows []dnsAlertRow, status string,
 func startDNSAlertObserver() {
 	go func() {
 		var applied dnsAppliedEvidence
+		var f10 dnsF10EventObserver
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
 		for {
@@ -260,7 +261,78 @@ func startDNSAlertObserver() {
 				}
 				coreDNSAlerts.observe(src.module, rows, status, now, emitPlatformEvent)
 			}
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			b, err := foundationReadNative(ctx, "dns-router", "/v1/service/f10-events")
+			cancel()
+			if err == nil {
+				f10.observe(b, time.Now().UTC(), emitPlatformEvent)
+			}
 			<-ticker.C
 		}
 	}()
+}
+
+// F10 observations are consumed by the existing DNS observer. No additional
+// scheduler, raw URL, domain, MAC, IP or certificate is exported in events.
+type dnsF10EventObserver struct {
+	epoch    time.Time
+	count    uint64
+	lastPoll time.Time
+	listSeen map[string]time.Time
+}
+
+func (o *dnsF10EventObserver) observe(b []byte, now time.Time, emit func(platformevents.Event)) {
+	var data struct {
+		Active    bool      `json:"active"`
+		Epoch     time.Time `json:"epoch"`
+		Fallbacks uint64    `json:"failure_fallbacks"`
+		Lists     []struct {
+			ID        string     `json:"list_id"`
+			State     string     `json:"state"`
+			Completed *time.Time `json:"completed_at"`
+		} `json:"lists"`
+	}
+	if json.Unmarshal(b, &data) != nil || data.Lists == nil || len(data.Lists) > 64 || data.Epoch.After(now.Add(10*time.Second)) || data.Active && data.Epoch.IsZero() {
+		return
+	}
+	for _, l := range data.Lists {
+		if l.ID == "" || len(l.ID) > 40 || l.Completed != nil && l.Completed.After(now.Add(10*time.Second)) {
+			return
+		}
+	}
+	if data.Active && !o.epoch.IsZero() && data.Epoch.Equal(o.epoch) && data.Fallbacks > o.count {
+		emit(platformevents.Event{Time: now, Component: "dns-router", Severity: platformevents.Info, Type: "dns.fallback.observed", Message: "DNS serial fallback returned a valid DNS response after failure", Context: map[string]any{"count": data.Fallbacks - o.count}})
+	}
+	o.epoch = data.Epoch
+	o.count = data.Fallbacks
+	if !data.Active {
+		o.epoch = time.Time{}
+		o.count = 0
+	}
+	seen := map[string]time.Time{}
+	for _, l := range data.Lists {
+		if l.Completed == nil || l.Completed.IsZero() {
+			continue
+		}
+		at := *l.Completed
+		key := dnsAlertKey("dns-list", l.ID)
+		seen[key] = at
+		if o.lastPoll.IsZero() || !at.After(o.lastPoll) || !at.After(o.listSeen[key]) {
+			continue
+		}
+		event := platformevents.Event{Time: now, Component: "dns-router", ObjectID: "DNS list " + key[:8], Severity: platformevents.Info, Type: "dns.list.refreshed", Message: "DNS list draft refreshed; active policy unchanged"}
+		switch l.State {
+		case "SAVED":
+		case "FETCH_FAILED", "REJECTED", "SAVE_FAILED":
+			event.Type = "dns.list.refresh_failed"
+			event.Severity = platformevents.Warning
+			event.Message = "DNS list refresh failed; active policy unchanged"
+			event.Context = map[string]any{"state": l.State}
+		default:
+			continue
+		}
+		emit(event)
+	}
+	o.listSeen = seen
+	o.lastPoll = now
 }

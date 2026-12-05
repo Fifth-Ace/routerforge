@@ -77,6 +77,7 @@ type Engine struct {
 	ruleCount int
 	devices   devicePolicies
 	service   *ServiceConfig
+	filterF10 f10FilterIndex
 }
 
 var protected = []string{"localhost", "local", "lan", "home.arpa", "in-addr.arpa", "ip6.arpa"}
@@ -284,6 +285,11 @@ func Compile(cfg Config) (*Engine, error) {
 		}
 		current.rules = append(current.rules, raw)
 	}
+	filter, err := compileF10Filter(cfg)
+	if err != nil {
+		return nil, err
+	}
+	e.filterF10 = filter
 	if err := e.compileDevicePolicies(cfg); err != nil {
 		return nil, err
 	}

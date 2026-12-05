@@ -6,6 +6,7 @@
   import { createReadSessions } from '$lib/readSessions.js';
   import { deriveDNSRouterAwareness } from './dnsRouterAwareness.js';
   import { evidenceCounts, qualityText } from './dnsHealthEvidence.js';
+  import F10Benchmark from './F10Benchmark.svelte';
 
   const API = '/api/modules/dns';
   const DNS_READ_TIMEOUT_MS = 12000;
@@ -43,6 +44,9 @@
   let controlInterfacesError = '';
   let systemInfo = {};
   let errorBursts = { minutes: 60, bursts: [] };
+  let f10CompareIDs=[];
+  $: f10CompareRows=configuredResolvers.filter(r=>f10CompareIDs.includes(r.id)).slice(0,8).map(resolver=>({resolver,runtime:buildResolverRuntime(resolver,allUpstreams,plainResolvers)}));
+  function toggleF10Compare(id,checked){const valid=f10CompareIDs.filter(x=>configuredResolvers.some(r=>r.id===x));f10CompareIDs=checked?[...new Set([...valid,id])].slice(0,8):valid.filter(x=>x!==id);}
 
   let editorOpen = false;
   let editorClosing = false;
@@ -428,11 +432,11 @@
   }
 
   function plainHealthState(rows = []) {
-    if (!rows.length) return { cls:'neutral', label:L.detected, detail:'', failures:0, failRate:0, errors:0, timeouts:0, nxdomain:0, quality:100 };
+    if (!rows.length) return { cls:'neutral', label:L.detected, detail:'', failures:0, failRate:0, errors:0, timeouts:0, nxdomain:0, quality:null };
     const buckets = mergePlainHealthBuckets(rows);
     const active = rows.some(plainRecentlyActive);
     if (!buckets.size) {
-      return { cls:active ? 'good' : 'neutral', label:active ? L.active : L.detected, detail:'', failures:0, failRate:0, errors:0, timeouts:0, nxdomain:0, quality:100 };
+      return { cls:active ? 'good' : 'neutral', label:active ? L.active : L.detected, detail:'', failures:0, failRate:0, errors:0, timeouts:0, nxdomain:0, quality:null };
     }
 
     const cfg = dnsHealthConfig();
@@ -442,7 +446,7 @@
     const down = plainHealthWindow(buckets, nowMinute, downMinutes);
     const downState = healthWindowState(down, cfg, true);
     const currentState = downState === 'down' ? 'down' : healthWindowState(current, cfg, false);
-    const quality = Math.max(0, 100 - current.fail_rate);
+    const quality = current.responses + current.timeouts > 0 ? Math.max(0, 100 - current.fail_rate) : null;
 
     if (currentState === 'down') {
       return { cls:'error', label:L.unavailable, detail:healthDetail(down, cfg, 'down'), failures:down.failures, failRate:down.fail_rate, errors:down.errors, timeouts:down.timeouts, nxdomain:down.nxdomain, quality };
@@ -582,7 +586,8 @@
   }
 
   function qualityClass(w = {}) {
-    const q = num(w.quality_pct ?? 100);
+    if (![w?.success,w?.errors,w?.timeouts].some(v=>typeof v==='number'&&Number.isFinite(v)&&v>0) || !Number.isFinite(w?.quality_pct)) return '';
+    const q = w.quality_pct;
     if (w.quality_status === 'BAD' || q < 90) return 'bad-text';
     if (w.quality_status === 'WARN' || q < 98) return 'warn-text';
     return 'good-text';
@@ -959,7 +964,7 @@
     return latest;
   }
   function aggregateWindow(rows = [], key = 'stats_5m') {
-    const out = { requests:0, responses:0, late_responses:0, pending:0, success:0, errors:0, timeouts:0, fallbacks:0, avg_latency_ms:0, p95_latency_ms:0, max_latency_ms:0, quality_pct:100, fallback_pct:0, quality_status:'OK' };
+    const out = { requests:0, responses:0, late_responses:0, pending:0, success:0, errors:0, timeouts:0, fallbacks:0, avg_latency_ms:0, p95_latency_ms:0, max_latency_ms:0, quality_pct:null, fallback_pct:0, quality_status:'OK' };
     let latencyWeighted = 0;
     let latencyWeight = 0;
     for (const row of rows) {
@@ -981,11 +986,11 @@
     const attempts = out.success + out.errors + out.timeouts;
     if (attempts > 0) out.quality_pct = out.success / attempts * 100;
     if (out.requests > 0) out.fallback_pct = out.fallbacks / out.requests * 100;
-    out.quality_status = out.quality_pct < 90 ? 'BAD' : out.quality_pct < 98 ? 'WARN' : 'OK';
+    out.quality_status = out.quality_pct === null ? 'UNKNOWN' : out.quality_pct < 90 ? 'BAD' : out.quality_pct < 98 ? 'WARN' : 'OK';
     return out;
   }
   function aggregatePlain(rows = []) {
-    const out = { requests:0, responses:0, errors:0, timeouts:0, nxdomain:0, fallbacks:0, avg_latency_ms:0, p95_latency_ms:0, quality_pct:100, fallback_pct:0 };
+    const out = { requests:0, responses:0, errors:0, timeouts:0, nxdomain:0, fallbacks:0, avg_latency_ms:0, p95_latency_ms:0, quality_pct:null, fallback_pct:0 };
     let latencyWeighted = 0;
     let latencyWeight = 0;
     for (const row of rows) {
@@ -1719,7 +1724,7 @@
               <td><strong>{fmtInt(r.requests)}</strong><div class="cell-sub">{fmtPct(share(r.requests), 2)} {L.trafficShare}</div></td>
               <td>{#if num(r.p95_latency_ms)}<span class="latency {latencyClass(r.p95_latency_ms)}">p95 {fmtMs(r.p95_latency_ms)}</span><div class="cell-sub">avg {fmtMs(r.avg_latency_ms)}</div>{:else}—{/if}</td>
               <td><strong class={plainStatus(r).failures > 0 ? 'warn-text' : ''}>{fmtInt(plainStatus(r).failures)}</strong><div class="cell-sub">{fmtInt(plainStatus(r).timeouts)} timeout · {fmtInt(plainStatus(r).errors)} error · {fmtInt(r.nxdomain)} NX</div></td>
-              <td><strong class={plainStatus(r).quality < 98 ? 'warn-text' : 'good-text'}>{fmtPct(plainStatus(r).quality)}</strong><div class="cell-sub">{locale === 'en' ? 'current window' : 'текущее окно'}</div></td>
+              <td><strong class={!plainFresh||plainStatus(r).quality===null?'':plainStatus(r).quality < 98 ? 'warn-text' : 'good-text'}>{plainFresh&&plainStatus(r).quality!==null?fmtPct(plainStatus(r).quality):L.noData}</strong><div class="cell-sub">{locale === 'en' ? 'current window' : 'текущее окно'}</div></td>
               <td>{r.interface || '—'}</td>
             </tr>
           {/each}
@@ -1740,7 +1745,7 @@
               <td>{#if num(u.stats_5m?.p95_latency_ms)}<span class="latency {latencyClass(u.stats_5m?.p95_latency_ms)}">p95 {fmtMs(u.stats_5m?.p95_latency_ms)}</span><div class="cell-sub">avg {fmtMs(u.stats_5m?.avg_latency_ms)}</div>{:else}—{/if}</td>
               <td><strong class={num(u.stats_5m?.errors) + num(u.stats_5m?.timeouts) > 0 ? 'warn-text' : ''}>{fmtInt(num(u.stats_5m?.errors) + num(u.stats_5m?.timeouts))}</strong><div class="cell-sub">{fmtInt(u.stats_5m?.timeouts)} timeout</div></td>
               <td><strong class={num(u.stats_5m?.fallbacks) > 0 ? 'warn-text' : ''}>{fmtInt(u.stats_5m?.fallbacks)}</strong><div class="cell-sub">{fmtPct(u.stats_5m?.fallback_pct || 0)}</div></td>
-              <td><strong class={qualityClass(u.stats_5m)}>{fmtPct(u.stats_5m?.quality_pct ?? 100, 1)}</strong></td>
+              <td><strong class={overviewFresh?qualityClass(u.stats_5m):''}>{overviewFresh?qualityText(u.stats_5m,locale):L.noData}</strong></td>
               <td class="mono">{u.port}</td>
             </tr>
           {/each}
@@ -1943,7 +1948,7 @@
             <div><strong>{fmtInt(selectedRuntime?.summary?.requests || 0)}</strong><span>{L.requests}{selectedRuntime?.kind === 'secure' ? ' · 5m' : ''}</span></div>
             <div><strong>{num(selectedRuntime?.summary?.p95_latency_ms) ? fmtMs(selectedRuntime.summary.p95_latency_ms) : '—'}</strong><span>{locale === 'en' ? 'p95 latency' : 'Задержка p95'}{selectedRuntime?.kind === 'secure' ? ' · 5m' : ''}</span></div>
             <div><strong>{fmtPct(selectedRuntime?.summary?.fallback_pct || 0, 2)}</strong><span>{L.fallback}{selectedRuntime?.kind === 'secure' ? ' · 5m' : ''}</span></div>
-            <div><strong class={selectedRuntime?.rows?.length ? qualityClass(selectedRuntime?.summary || {}) : ''}>{selectedRuntime?.rows?.length ? fmtPct(selectedRuntime?.summary?.quality_pct ?? 100, 1) : '—'}</strong><span>{L.quality}{selectedRuntime?.kind === 'secure' ? ' · 5m' : ''}</span></div>
+            <div><strong class={selectedRuntime?.kind==='secure'&&overviewFresh?qualityClass(selectedRuntime?.summary||{}):''}>{selectedRuntime?.kind==='secure'?(overviewFresh?qualityText(selectedRuntime.summary,locale):L.noData):selectedRuntime?.kind==='plain'&&plainFresh&&selectedRuntime.summary.quality_pct!==null?fmtPct(selectedRuntime.summary.quality_pct,1):L.noData}</strong><span>{L.quality}{selectedRuntime?.kind === 'secure' ? ' · 5m' : ''}</span></div>
           </div>
           <div class="resolver-runtime-line"><span>{locale === 'en' ? 'Runtime state' : 'Состояние runtime'}</span><span class="state-chip {selectedRuntime?.state?.cls || 'neutral'}">{selectedRuntime?.state?.label || '—'}</span><span>{selectedRuntime?.last_request ? fmtAgo(selectedRuntime.last_request) : (locale === 'en' ? 'no observed queries' : 'запросы не наблюдались')}</span></div>
         </section>
@@ -1953,7 +1958,7 @@
             <div class="panel-head"><div><strong>{locale === 'en' ? 'Resolver quality' : 'Качество resolver'}</strong><span>{locale === 'en' ? 'Aggregated windows across native entries' : 'Агрегированные окна по нативным записям'}</span></div><span class="state-pill info">{selectedRuntime.rows.length} native</span></div>
             {#each ['stats_5m','stats_1h','stats_24h'] as key}
               {@const w = selectedRuntime.windows[key]}
-              <div class="info-row resolver-window-row"><div><strong>{runtimeWindowLabel(key)}</strong><span>{fmtInt(w.requests)} {locale === 'en' ? 'requests' : 'запросов'} · {fmtInt(w.errors)} DNS errors · {fmtInt(w.timeouts)} timeout</span></div><div class="info-value"><strong class={qualityClass(w)}>{fmtPct(w.quality_pct ?? 100, 2)}</strong> · p95 {num(w.p95_latency_ms) ? fmtMs(w.p95_latency_ms) : '—'} · fallback {fmtPct(w.fallback_pct || 0, 2)}</div></div>
+              <div class="info-row resolver-window-row"><div><strong>{runtimeWindowLabel(key)}</strong><span>{fmtInt(w.requests)} {locale === 'en' ? 'requests' : 'запросов'} · {fmtInt(w.errors)} DNS errors · {fmtInt(w.timeouts)} timeout</span></div><div class="info-value"><strong class={overviewFresh?qualityClass(w):''}>{overviewFresh?qualityText(w,locale):L.noData}</strong> · p95 {num(w.p95_latency_ms) ? fmtMs(w.p95_latency_ms) : '—'} · fallback {fmtPct(w.fallback_pct || 0, 2)}</div></div>
             {/each}
           </section>
         {:else if selectedRuntime?.kind === 'plain'}
@@ -2129,6 +2134,11 @@
       <section class="panel table-panel"><div class="panel-head"><div><strong>{L.localProxies}</strong><span>{allUpstreams.length} endpoints</span></div></div><div class="table-wrap"><table><thead><tr><th>{L.profile}</th><th>DNS</th><th>{L.protocol}</th><th>Local</th><th>{L.target}</th><th>{L.iface}</th><th>{L.status}</th></tr></thead><tbody>{#each allUpstreams as u (u.port)}<tr><td>{u.profile}</td><td><strong>{u.name}</strong></td><td><span class="pill accent">{u.protocol}</span></td><td class="mono">127.0.0.1:{u.port}</td><td class="mono">{u.target || '—'}</td><td>{u.interface || u.linux_interface || '—'}</td><td><span class="state-chip {upstreamStatus(u).cls}">{upstreamStatus(u).label}</span></td></tr>{/each}</tbody></table></div></section>
 
     {:else if diagnosticsTab === 'dns'}
+      <F10Benchmark upstreams={allUpstreams} plain={plainResolvers} {overviewFresh} {plainFresh}/>
+      <section class="panel table-panel"><div class="panel-head"><div><strong>{rfUi('Сравнение DNS по наблюдаемым данным','DNS comparison by observed evidence')}</strong><span>{rfUi('До 8 резолверов. Без новых запросов; не активный benchmark.','Up to 8 resolvers. No additional queries; not an active benchmark.')}</span></div><span class="panel-meta">{f10CompareRows.length}/8</span></div>
+        <div class="detail-grid padded">{#each configuredResolvers as resolver (resolver.id)}<label><input type="checkbox" checked={f10CompareIDs.includes(resolver.id)} disabled={!f10CompareIDs.includes(resolver.id)&&f10CompareRows.length>=8} onchange={(e)=>toggleF10Compare(resolver.id,e.currentTarget.checked)}/> {resolver.protocol} · {resolver.address||resolver.uri||resolver.id}</label>{/each}</div>
+        {#if f10CompareRows.length}<div class="table-wrap"><table><thead><tr><th>DNS</th><th>{L.configured} / Runtime</th><th>{rfUi('Снимок / наблюдение','Snapshot / observation')}</th><th>{L.quality}</th><th>{rfUi('p95 (макс. по записям)','p95 (max across entries)')}</th><th>{L.iface}</th><th>{L.stage} / {L.healthError}</th></tr></thead><tbody>{#each f10CompareRows as item (item.resolver.id)}{@const r=item.resolver}{@const v=item.runtime}{@const fresh=v.kind==='plain'?plainFresh:overviewFresh}<tr><td>{r.protocol} · {r.address||r.uri||r.id}</td><td>{r.disabled?rfUi('Выключен','Disabled'):rfUi('Настроен','Configured')} / {v.rows.length}</td><td>{fresh?rfUi('Снимок свежий','Fresh snapshot'):rfUi('Нет свежего снимка','No fresh snapshot')} · {v.last_request||'—'}</td><td>{!fresh?L.noData:v.kind==='secure'?qualityText(v.summary,locale):v.summary.quality_pct===null?L.noData:fmtPct(v.summary.quality_pct,1)}</td><td>{fresh&&v.summary.p95_latency_ms>0?fmtMs(v.summary.p95_latency_ms):'—'}</td><td>{r.interface||'—'} / {v.rows.map(u=>u.linux_interface||u.interface).filter(Boolean).join(', ')||'—'}</td><td>{v.diagnostic?.stage||'—'} · {v.diagnostic?.error||'—'}</td></tr>{/each}</tbody></table></div><small>{rfUi('Окна защищённых DNS — 5 минут; обычный DNS — накопленный снимок. Не сравнивайте эти проценты как одинаковый эксперимент. Состояние TLS и активную проверку смотрите в существующих инструментах.','Protected DNS uses 5-minute windows; plain DNS uses accumulated snapshot. These percentages are not the same experiment. See existing tools for TLS and active checks.')}</small>{/if}
+      </section>
       <div class="two-col parity-two-col">
         <section class="panel"><div class="panel-head"><div><strong>{L.discovery}</strong><span>{L.status}</span></div></div><div class="info-row"><div><strong>{L.lastDiscovery}</strong></div><div class="info-value">{snapshot?.last_discovery ? fmtAgo(snapshot.last_discovery) : '—'}</div></div><div class="info-row"><div><strong>{L.discoveryError}</strong></div><div class="info-value">{snapshot?.discovery_error || L.none}</div></div><div class="info-row"><div><strong>{L.captureError}</strong></div><div class="info-value">{snapshot?.capture_error || L.none}</div></div><div class="info-row"><div><strong>{L.clientCaptureError}</strong></div><div class="info-value">{snapshot?.client_capture_error || L.none}</div></div></section>
         <section class="panel"><div class="panel-head"><div><strong>{L.counters}</strong><span>runtime totals</span></div></div><div class="info-row"><div><strong>{L.requests}</strong></div><div class="info-value">{fmtInt(snapshot?.total_requests)}</div></div><div class="info-row"><div><strong>{L.responses}</strong></div><div class="info-value">{fmtInt(snapshot?.total_responses)}</div></div><div class="info-row"><div><strong>{L.fallback}</strong></div><div class="info-value">{fmtInt(snapshot?.total_fallbacks)}</div></div><div class="info-row"><div><strong>{L.timeouts}</strong></div><div class="info-value">{fmtInt(snapshot?.total_timeouts)}</div></div></section>

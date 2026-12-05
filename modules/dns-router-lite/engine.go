@@ -44,6 +44,7 @@ type Trace struct {
 	UsedEndpoint     string    `json:"used_endpoint,omitempty"`
 	Transport        string    `json:"transport,omitempty"`
 	Cache            bool      `json:"cache"`
+	FailureFallback  bool      `json:"failure_fallback,omitempty"`
 	Success          bool      `json:"success"`
 	RCode            int       `json:"rcode"`
 	LatencyMS        int64     `json:"latency_ms"`
@@ -87,6 +88,9 @@ type Engine struct {
 	protectionDenied atomic.Uint64
 	cacheHits        atomic.Uint64
 	failures         atomic.Uint64
+	f10Responses     f10ResponseEvidence
+	f10Fallbacks     atomic.Uint64
+	f10Epoch         time.Time
 }
 
 func transportFactory(roots *x509.CertPool) Factory {
@@ -175,6 +179,7 @@ func newEngineWithTopology(c dr.Config, factory Factory, discover func() (string
 	if policy.DevicePoliciesActive() && c.Service.Performance != nil && c.Service.Performance.Enabled && c.Service.Performance.DevicePolicyCache {
 		e.policyCache = newPolicyCacheP33(c.Service.CacheBytes)
 	}
+	e.f10Epoch = time.Now().UTC()
 	e.localRecords = compileLocalRecordsP35(c.Service.LocalDNS)
 	// Only servers reachable by a rule/default chain are constructed. Unused
 	// legacy native catalog entries do not prevent an independent service start.
@@ -404,6 +409,10 @@ func (e *Engine) handle(ctx context.Context, p *proxy.Proxy, d *proxy.DNSContext
 		name := strings.ToLower(d.Req.Question[0].Name)
 		internal = localPeer && d.Req.Question[0].Qtype == dns.TypeTXT && strings.HasPrefix(name, "rf-ready-") && strings.HasSuffix(name, ".invalid.")
 	}
+	synthesized := false
+	if !internal {
+		defer func() { e.f10Responses.observe(d.Req, d.Res, synthesized) }()
+	}
 	allowed := internal
 	for _, n := range e.allowed {
 		if n.Contains(net.IP(d.Addr.Addr().AsSlice())) {
@@ -501,6 +510,18 @@ func (e *Engine) handle(ctx context.Context, p *proxy.Proxy, d *proxy.DNSContext
 		e.addTrace(t)
 		return nil
 	}
+	if filter := e.policy.EvaluateDomainFilterF10(name, time.Now()); filter.Action == "block" {
+		d.Res = new(dns.Msg)
+		d.Res.SetRcode(d.Req, dns.RcodeRefused)
+		d.Res.AuthenticatedData = false
+		e.denied.Add(1)
+		trace := Trace{Time: time.Now().UTC(), Client: d.Addr.Addr().String(), Name: name, Type: d.Req.Question[0].Qtype, Assigned: "domain-filter", Success: false, RCode: dns.RcodeRefused}
+		attachClientRoute(&trace, ctx)
+		trace.Rule = filter.Domain
+		trace.RouteReason = "domain-filter: block"
+		e.addTrace(trace)
+		return nil
+	}
 	// P33: an opt-in per-client/per-route cache. DNSProxy's global cache
 	// remains disabled whenever device policies are active.
 	cacheKey, cacheEligible := policyCacheKeyP33(route, d.Addr.Addr().String(), identity.MAC, d.Req)
@@ -530,7 +551,9 @@ func (e *Engine) handle(ctx context.Context, p *proxy.Proxy, d *proxy.DNSContext
 		}
 	}
 	if err == nil && d.Res != nil {
+		beforeDNS64 := d.Res
 		d.Res = e.synthesizeDNS64P31(ctx, d.Req, d.Res)
+		synthesized = d.Res != beforeDNS64
 	}
 	// Perform response transformation AFTER Resolve and its cache lookup,
 	// on a deep copy.  Original and every pre-P24.1 config are inert.

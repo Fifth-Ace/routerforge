@@ -26,6 +26,7 @@ func RunManagedListUpdater(ctx context.Context, store *ConfigStore, shadowActive
 			logf("DNS lists: config load failed: %v", err)
 			continue
 		}
+		store.f10PruneRefresh(cfg)
 		now := time.Now().UTC()
 		for _, list := range cfg.Lists {
 			if ctx.Err() != nil {
@@ -43,28 +44,41 @@ func RunManagedListUpdater(ctx context.Context, store *ConfigStore, shadowActive
 			if shadowActive != nil && shadowActive() {
 				break
 			}
+			store.f10StartRefresh(list, time.Now())
 			fetchCtx, cancel := context.WithTimeout(ctx, 18*time.Second)
 			raw, fetchErr := FetchManagedListText(fetchCtx, list.URL)
 			cancel()
 			if fetchErr != nil {
-				logf("DNS lists: automatic refresh %s skipped: %v", list.ID, fetchErr)
+				store.f10FinishRefresh(list, "FETCH_FAILED", time.Now(), nil, nil, nil)
+				logf("DNS lists: automatic refresh %s FETCH_FAILED", list.ID)
 				continue
 			}
-			list.UpdatedAt = now.Format(time.RFC3339)
+			list.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 			preview, previewErr := PreviewManagedList(cfg, ManagedListRequest{List: list, Text: raw})
 			if previewErr != nil || preview.Invalid != 0 {
-				logf("DNS lists: automatic refresh %s rejected: %v, invalid=%d", list.ID, previewErr, preview.Invalid)
+				invalid := preview.Invalid
+				store.f10FinishRefresh(list, "REJECTED", time.Now(), nil, nil, &invalid)
+				logf("DNS lists: automatic refresh %s REJECTED, invalid=%d", list.ID, invalid)
 				continue
 			}
-			if shadowActive != nil && shadowActive() {
+			if ctx.Err() != nil || (shadowActive != nil && shadowActive()) {
+				store.f10FinishRefresh(list, "CANCELLED", time.Now(), nil, nil, nil)
 				break
 			}
+			added, removed := f10ListDelta(cfg, preview.Config, list.ID)
 			updated, saveErr := store.Save(preview.Config, rev)
 			if saveErr != nil {
-				logf("DNS lists: automatic refresh %s CAS skip: %v", list.ID, saveErr)
+				store.f10FinishRefresh(list, "SAVE_FAILED", time.Now(), nil, nil, nil)
+				logf("DNS lists: automatic refresh %s SAVE_FAILED", list.ID)
 				break
 			}
-			logf("DNS lists: automatic refresh %s saved %d rules; runtime NOT applied", list.ID, preview.ListRules)
+			state := "SAVED"
+			if added == 0 && removed == 0 {
+				state = "UNCHANGED"
+			}
+			invalid := preview.Invalid
+			store.f10FinishRefresh(list, state, time.Now(), &added, &removed, &invalid)
+			logf("DNS lists: automatic refresh %s %s, added=%d removed=%d; runtime NOT applied", list.ID, state, added, removed)
 			cfg = preview.Config
 			rev = updated
 		}

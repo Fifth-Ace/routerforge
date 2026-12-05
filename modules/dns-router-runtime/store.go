@@ -18,8 +18,10 @@ const MaxConfigBytes int64 = 4 << 20
 var ErrStale = errors.New("configuration revision changed; refresh before saving")
 
 type ConfigStore struct {
-	path string
-	mu   sync.Mutex
+	path       string
+	mu         sync.Mutex
+	refreshMu  sync.Mutex
+	refreshF10 map[string]F10ListRefresh
 }
 
 func NewConfigStore(path string) *ConfigStore { return &ConfigStore{path: path} }

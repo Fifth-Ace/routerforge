@@ -44,11 +44,12 @@ type Package struct {
 	Size    int64  `json:"size"`
 }
 type Plan struct {
-	ID       string    `json:"id"`
-	Channel  string    `json:"channel"`
-	Target   string    `json:"target"`
-	Commit   string    `json:"commit"`
-	Packages []Package `json:"packages"`
+	ID            string            `json:"id"`
+	Channel       string            `json:"channel"`
+	Target        string            `json:"target"`
+	Commit        string            `json:"commit"`
+	Packages      []Package         `json:"packages"`
+	DowngradeFrom map[string]string `json:"downgrade_from,omitempty"`
 }
 
 func (p Plan) validate() error {
@@ -74,8 +75,19 @@ func (p Plan) validate() error {
 		if !releasePackageAllowed(v.Name) || seen[v.Name] || (p.Channel == "dev" && v.Version != version) || (p.Channel == "beta" && !betaPackageVersion(v.Version)) || v.Asset != expected || !digest.MatchString(v.SHA256) || v.Size <= 0 || v.Size > 64<<20 || priority < last {
 			return fmt.Errorf("invalid package plan: %s", v.Name)
 		}
+		if from, ok := p.DowngradeFrom[v.Name]; ok {
+			force, err := ReleaseUpgradeDecision(p.Channel, from, v.Version)
+			if err != nil || !force {
+				return fmt.Errorf("invalid channel transition: %s", v.Name)
+			}
+		}
 		seen[v.Name] = true
 		last = priority
+	}
+	for name := range p.DowngradeFrom {
+		if !seen[name] {
+			return errors.New("transition package not selected")
+		}
 	}
 	return nil
 }

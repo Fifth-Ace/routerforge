@@ -29,11 +29,17 @@ type profilingMigrationRecord struct {
 // Only an absent or canonical empty marker is supported. Never guess or
 // overwrite a custom marker. Durable evidence is exclusive and never replayed.
 func recordProfilingMigration(store *Store, p Package, current, marker string, uid uint32) (string, error) {
-	if store == nil || p.Name != "routerforge-profiling" || !digest.MatchString(p.SHA256) || current == p.Version {
-		return "", errors.New("invalid profiling migration request")
-	}
 	if err := allowUpgrade(current, p.Version); err != nil {
 		return "", err
+	}
+	return recordProfilingIntent(store, p, current, marker, uid)
+}
+
+// The verified OPKG adapter has already admitted the exact transition before
+// calling this shared intent capture. Do not apply a second Dev-only gate.
+func recordProfilingIntent(store *Store, p Package, current, marker string, uid uint32) (string, error) {
+	if store == nil || p.Name != "routerforge-profiling" || !digest.MatchString(p.SHA256) || current == p.Version {
+		return "", errors.New("invalid profiling migration request")
 	}
 	hash, raw, err := readCoreFile(marker, uid)
 	if err != nil {

@@ -3,7 +3,7 @@
   import { fade } from 'svelte/transition';
   import { catalog } from '$lib/stores/catalog.js';
   import { appUpdates, openUpdateProgress, closeUpdateProgress, refreshUpdateProgress } from '$lib/stores/app-updates.js';
-  import { progressRows, downloadStats, transactionProgress, opkgLockWaiting } from '$lib/transaction-preview.js';
+  import { progressRows, downloadStats, transactionProgress, opkgLockWaiting, visibleUpdateSnapshot, transactionErrorText } from '$lib/transaction-preview.js';
   import { updateIndicatorState } from '$lib/app-center-ux.js';
   export let locale='ru';
   const words={
@@ -11,22 +11,23 @@
     en:{title:'RouterForge update',history:'Update history',collapse:'Minimize',logs:'Technical log',queued:'Queued',preparing:'Downloading',downloading:'Downloading',finalizing:'Finishing download',checking:'Checking file',staging:'Preparing file',downloaded:'Downloaded',prepared:'Packages verified',applying:'Installing',verifying:'Verifying',completed:'Completed',failed:'Failed',cancelled:'Stopped',recovery_required:'Interrupted',busy:'Busy',idle:'No updates',loading:'Preparing update',stale:'Core connection lost. Waiting for it to return…',unconfirmed:'Start not confirmed. Check status; no automatic retry.',installed:'Updated',download:'Download',install:'Install',verify:'Verify',done:'Done',noLog:'No log yet',empty:'No records',refresh:'Refresh status'}
   };
   $: w=words[locale] || words.en;
-  $: slot=$appUpdates.snapshot?.slot;
+  $: shown=visibleUpdateSnapshot($appUpdates);
+  $: slot=shown?.slot;
   $: progress=$appUpdates.launching?{verified:0,total:$appUpdates.pending.length}:transactionProgress(slot) || {verified:0,total:slot?.plan?.packages?.length || $appUpdates.pending.length || 0};
   $: percent=progress.total?Math.floor(100*progress.verified/progress.total):0;
-  $: downloads=$appUpdates.launching?downloadStats(null):downloadStats(slot,$appUpdates.snapshot?.downloads);
-  $: rows=$appUpdates.launching?$appUpdates.pending.map(name=>({name,state:'queued'})):progressRows(slot,$appUpdates.snapshot?.downloads);
+  $: downloads=$appUpdates.launching?downloadStats(null):downloadStats(slot,shown?.downloads);
+  $: rows=$appUpdates.launching?$appUpdates.pending.map(name=>({name,state:'queued'})):progressRows(slot,shown?.downloads);
   $: downloading=phase==='preparing';
   $: installing=['applying','verifying','prepared'].includes(phase);
   $: currentPackage=rows.find(row=>['applying','verifying'].includes(row.state));
-  $: lockWaiting=$appUpdates.launching?'':opkgLockWaiting(slot,$appUpdates.snapshot?.log);
+  $: lockWaiting=$appUpdates.launching?'':opkgLockWaiting(slot,shown?.log);
   $: lockWaitLabel=locale==='ru'?'Ожидание освобождения OPKG':'Waiting for OPKG lock';
-  $: phase=$appUpdates.launching?'loading':slot?.state || 'idle';
+  $: phase=$appUpdates.launching?'loading':slot?.state || ($appUpdates.error?'failed':'idle');
   let dismissed='';
   $: indicator=updateIndicatorState({running:$appUpdates.running,launching:$appUpdates.launching,slot,error:$appUpdates.error,now,dismissed});
   $: if ($appUpdates.launching) dismissed='';
   function dismissResult(){dismissed=slot?.plan?.id || 'launch-error';try{sessionStorage.setItem('rf:update-dismissed',dismissed);}catch{}}
-  $: dev=($catalog.release?.channel==='dev' && $catalog.release?.target==='aarch64-3.10') || ($catalog.modules || []).some(m=>m.id==='routerforge-core' && String(m.version||'').startsWith('1~dev.r'));
+  $: dev=($catalog.modules || []).some(m=>m.id==='routerforge-core' && (/^1~dev\.r/.test(String(m.version||'')) || /~beta\./.test(String(m.version||''))));
   let timer,controller,stopped=false,polling=false,fast=false;
   let now=Date.now();
   let logElement;
@@ -76,7 +77,7 @@
     </header>
     <div class="rf-update-body">
       {#if $appUpdates.stale}<p class="rf-note" role="status">{w.stale}</p>{/if}
-      {#if $appUpdates.error}<p class="rf-note error" role="alert">{$appUpdates.error==='START_UNCONFIRMED'?w.unconfirmed:$appUpdates.error}</p>{/if}
+      {#if $appUpdates.error}<p class="rf-note error" role="alert">{transactionErrorText($appUpdates.error,locale)}</p>{/if}
       {#if progress.total}
         <div class="rf-progress-group">
           <div class="rf-progress-label"><strong>{w.download}</strong><strong>{downloads.percent}%</strong></div>
@@ -101,7 +102,7 @@
         {/each}
       </div>
       {#if !$appUpdates.launching && slot?.journal?.error_code}<p class="rf-note error" role="alert">{localizedError(slot.journal.error_code)}</p>{/if}
-      <details><summary>{w.logs}</summary><pre bind:this={logElement} onscroll={logScroll}>{(!$appUpdates.launching && $appUpdates.snapshot?.log) || w.noLog}</pre></details>
+      <details><summary>{w.logs}</summary><pre bind:this={logElement} onscroll={logScroll}>{(!$appUpdates.launching && shown?.log) || w.noLog}</pre></details>
     </div>
   </section>
 {/if}

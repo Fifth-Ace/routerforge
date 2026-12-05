@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Fifth-Ace/routerforge/internal/apptransaction"
 	"github.com/Fifth-Ace/routerforge/internal/releasetransport"
 	"github.com/Fifth-Ace/routerforge/internal/safety"
 )
@@ -371,6 +372,20 @@ func runRouterForgeReleasePlan(ctx context.Context, item catalogItem, action str
 	result.Sources = append(result.Sources, "routerforge-"+release.Channel+":"+sourceURL+"#sha256="+actual)
 
 	args := routerForgeIPKOpkgArgs(action, release.Package, local)
+	if action == "update" {
+		current := readInstalledPackages()[release.Package]
+		if current != item.Version {
+			return fmt.Errorf("installed release version changed: %s", release.Package)
+		}
+		force, err := apptransaction.ReleaseUpgradeDecision(release.Channel, current, release.Version)
+		if err != nil {
+			return err
+		}
+		if current == release.Version {
+			return nil
+		}
+		args = apptransaction.ReleaseInstallArgs(force, local)
+	}
 	opkgStarted := time.Now()
 	output, runErr := runCommandStreaming(ctx, opkg, args, log.EmitLine)
 	log.EmitLine(fmt.Sprintf("RF_APP_CENTER_PHASE: opkg elapsed_ms=%d ok=%t", time.Since(opkgStarted).Milliseconds(), runErr == nil))

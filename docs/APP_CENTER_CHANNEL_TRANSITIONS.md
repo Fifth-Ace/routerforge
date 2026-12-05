@@ -1,0 +1,28 @@
+# App Center — channel transitions
+
+Keep independent package versions and the existing rolling Dev train. A later
+Dev build can have a lower OPKG version than Beta or Stable. Selecting a channel
+and confirming the update explicitly chooses that channel's official assets.
+
+The packaged Dev/Beta worker can use a supported Dev/Beta release index for its
+own architecture. Dev remains ARM64; Beta remains ARM64, MIPS and MIPSEL. The
+server's capability determines whether the frontend uses the worker. Stable
+keeps the existing legacy official-package execution path. A new numerical
+downgrade is allowed only across known release version families, never an
+ordinary same-family downgrade. A worker plan freezes the exact installed
+version for every forced downgrade and uses the single `--force-downgrade`
+option only where required. No forced dependency handling, reinstall, removal,
+or automatic rollback. Normal version and staged SHA256 verification and Core
+last ordering remain unchanged. Packages absent from the destination catalogue
+are not silently removed. Older versions can lack newer features and config
+compatibility is not guaranteed by the version decision alone.
+
+The progress panel displays only the newly requested transaction, while
+previous records remain in operation history. A rejected launch cannot show
+old green completion rows. The worker's Beta and Dev profiling intent capture
+uses the same admitted version decision. Upgrading Profiling is not removal.
+
+Existing published Beta 1 and Stable 1.0.0 packages cannot receive fixes by
+editing their release assets. Their old Core must receive a supported update
+containing the fix before the new behaviour is available. Release version
+matrices and publication approval remain independent of this Dev change.

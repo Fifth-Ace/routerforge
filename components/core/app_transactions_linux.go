@@ -129,8 +129,15 @@ func buildCoreTransactionPreview(id string, req appTransactionPreviewRequest, do
 			if !item.Installed || !item.UpdateAvailable || !catalogActionAllowed(item, "update") || !officialRouterForgePackageAction(item, "update") || !packageManagementAllowsCatalogAction(item, "update") || appSourceActionBlockReason(item, "update", "") != "" {
 				return out, fmt.Errorf("package not eligible: %s", p.Name)
 			}
-			if item.Version == p.Version || apptransaction.ValidateReleaseUpgrade(plan.Channel, item.Version, p.Version) != nil {
-				return out, fmt.Errorf("package is not a forward release upgrade: %s", p.Name)
+			force, upgradeErr := apptransaction.ReleaseUpgradeDecision(plan.Channel, item.Version, p.Version)
+			if item.Version == p.Version || upgradeErr != nil {
+				return out, fmt.Errorf("package is not an allowed release update: %s", p.Name)
+			}
+			if force {
+				if plan.DowngradeFrom == nil {
+					plan.DowngradeFrom = make(map[string]string)
+				}
+				plan.DowngradeFrom[p.Name] = item.Version
 			}
 			rel := item.Release
 			if rel.Package != p.Name || rel.Version != p.Version || rel.SHA256 != p.SHA256 || rel.Asset != p.Asset || rel.SizeBytes != uint64(p.Size) || rel.Architecture != plan.Target || rel.Channel != plan.Channel {
@@ -286,13 +293,14 @@ func confirmedTransactionPlan(req appTransactionStartRequest, doc routerForgeRel
 	return preview.Plan, nil
 }
 func coreExecutionPolicyActive() bool {
-	// A Beta build must not silently use the old update route if its worker
-	// is missing. Explicit channel transitions retain their previous path.
-	return coreExecutionConfigured() || (normalizedReleaseChannel() == "beta" && coreWorkerMatchesSelectedRelease())
+	// A supported Dev/Beta worker route must not silently fall back to legacy
+	// execution when its packaged worker is unavailable. Stable retains the
+	// existing single-package route.
+	return coreWorkerMatchesSelectedRelease()
 }
 
 func coreWorkerMatchesSelectedRelease() bool {
-	return apptransaction.WorkerBuildMatches(version, runtime.GOARCH, normalizedReleaseChannel(), normalizedReleaseTarget())
+	return apptransaction.WorkerCanTarget(version, runtime.GOARCH, normalizedReleaseChannel(), normalizedReleaseTarget())
 }
 func coreExecutionConfigured() bool {
 	return apptransaction.DeviceUpdateAvailable(version) && coreTransactionIntegration.enabled && coreTransactionIntegration.coordinator != nil && coreWorkerMatchesSelectedRelease()
@@ -401,7 +409,7 @@ func registerCoreAppTransactionHandlers(mux *http.ServeMux, auth *authManager) {
 		}
 		if r.URL.Query().Get("progress") == "1" {
 			history, historyErr := coreTransactionIntegration.coordinator.UpdateHistory(20)
-			writeCatalogJSON(w, http.StatusOK, map[string]any{"slot": status, "history": history, "history_available": historyErr == nil, "log": coreTransactionIntegration.coordinator.UpdateLog(), "downloads": coreTransactionIntegration.coordinator.UpdateDownloads(status.Plan)})
+			writeCatalogJSON(w, http.StatusOK, map[string]any{"slot": status, "history": history, "history_available": historyErr == nil, "log": coreTransactionIntegration.coordinator.UpdateLog(), "downloads": coreTransactionIntegration.coordinator.UpdateDownloads(status.Plan), "execution_policy_active": coreExecutionPolicyActive(), "execution_available": coreExecutionConfigured() && coreExecutionAuthorized(auth, r), "release_channel": normalizedReleaseChannel(), "release_target": normalizedReleaseTarget()})
 			return
 		}
 		doc, releaseStatus := routerForgeReleaseSnapshot()
@@ -411,7 +419,7 @@ func registerCoreAppTransactionHandlers(mux *http.ServeMux, auth *authManager) {
 			eligible = nil
 		}
 		history, historyErr := coreTransactionIntegration.coordinator.UpdateHistory(20)
-		writeCatalogJSON(w, http.StatusOK, map[string]any{"execution_available": coreExecutionConfigured() && coreExecutionAuthorized(auth, r), "execution_policy_active": coreExecutionPolicyActive(), "slot": status, "release_commit": commit, "eligible_packages": eligible, "history": history, "history_available": historyErr == nil})
+		writeCatalogJSON(w, http.StatusOK, map[string]any{"execution_available": coreExecutionConfigured() && coreExecutionAuthorized(auth, r), "execution_policy_active": coreExecutionPolicyActive(), "release_channel": releaseStatus.Channel, "release_target": releaseStatus.Target, "slot": status, "release_commit": commit, "eligible_packages": eligible, "history": history, "history_available": historyErr == nil})
 	})
 	mux.HandleFunc("/api/apps/transactions/preview", func(w http.ResponseWriter, r *http.Request) {
 		if !authorized(r) || !sameOriginRequest(r) {

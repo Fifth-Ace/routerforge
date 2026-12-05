@@ -16,7 +16,8 @@
   import CatalogIcon from '$lib/components/CatalogIcon.svelte';
   import { displayVersion, integrationDescription } from '$lib/app-center-ux.js';
   import { mergeOperationHistory, transactionHistoryDetail } from '$lib/unified-history.js';
-  import { appUpdates, startOfficialUpdates, openUpdateProgress } from '$lib/stores/app-updates.js';
+  import { appUpdates, startOfficialUpdates, openUpdateProgress, refreshUpdateProgress } from '$lib/stores/app-updates.js';
+  import { officialUpdateMode, transactionErrorText } from '$lib/transaction-preview.js';
   import RemoveConfirm from '$lib/components/RemoveConfirm.svelte';
   import ExternalWebWorkspace from '$lib/components/ExternalWebWorkspace.svelte';
   import SourceManager from '$lib/components/SourceManager.svelte';
@@ -40,7 +41,11 @@
   let tab = 'routerforge';
   let viewMode = 'cards';
   let selectedUpdates = [];
-  $: workerMode = releaseChannel === 'dev' && releaseTarget === 'aarch64-3.10';
+  $: workerMode = officialUpdateMode($appUpdates.capability,releaseChannel,releaseTarget)==='worker';
+  async function selectedOfficialUpdateMode(){
+    const next=await refreshUpdateProgress();
+    return officialUpdateMode(next,releaseChannel,releaseTarget);
+  }
   $: updateBusy = Boolean($appUpdates.launching || $appUpdates.running);
   $: selectedOfficialUpdates = officialRouterForgeUpdates.filter(item => selectedUpdates.includes(item.id));
   let search = '';
@@ -777,9 +782,13 @@
   }
   async function runCatalogAction(item, action, confirm = '', skipConfirm = false) {
     if (!canAction(item, action) || busyId || updateBusy) return;
-    if (workerMode && action === 'update' && isOfficialRouterForgeUpdate(item)) {
-      if (skipConfirm || window.confirm(`${a(locale,'update')} ${item.name}?`)) await launchOfficial([item]);
-      return;
+    if (action === 'update' && isOfficialRouterForgeUpdate(item)) {
+      const mode=await selectedOfficialUpdateMode();
+      if(mode==='unknown'){actionNotice={cls:'error',text:transactionErrorText('UPDATE_UNAVAILABLE',locale)};return;}
+      if(mode==='worker'){
+        if (skipConfirm || window.confirm(`${a(locale,'update')} ${item.name}?`)) await launchOfficial([item]);
+        return;
+      }
     }
     if (item.id !== 'routerforge-core') {
       await runAsyncCatalogAction(item, action, confirm, skipConfirm);
@@ -827,7 +836,8 @@
         ? 'channelBeta'
         : 'channelStable';
 
-    if (!window.confirm(a(locale, confirmKey))) {
+    const channelNotice=locale==='ru'?'\n\nПри смене канала версии пакетов могут стать численно ниже. Новые функции могут быть недоступны на более старой версии.':'\n\nSwitching channels may install numerically older packages. Newer features may be unavailable on older releases.';
+    if (!window.confirm(a(locale, confirmKey)+channelNotice)) {
       select.value = current;
       return;
     }
@@ -836,6 +846,8 @@
     try {
       const result = await setCatalogChannel(next);
       await refreshCatalog();
+      selectedUpdates=[];
+      await refreshUpdateProgress();
       const release = result?.release || {};
       actionNotice = {
         cls: release.online === false ? 'warn' : 'good',
@@ -853,6 +865,7 @@
     try {
       await forceRefreshCatalog(false);
       await refreshCatalog();
+      await refreshUpdateProgress();
     } catch {
       // App Center remains usable from the last known snapshot.
     }
@@ -1027,7 +1040,9 @@
     const names = initial.map((item) => item.name || item.id).join('\n• ');
     const question = a(locale,'msgBulkConfirm',{count:initial.length,names});
     if (!window.confirm(question)) return;
-    if (workerMode) { await launchOfficial(initial); return; }
+    const mode=await selectedOfficialUpdateMode();
+    if(mode==='unknown'){actionNotice={cls:'error',text:transactionErrorText('UPDATE_UNAVAILABLE',locale)};return;}
+    if (mode==='worker') { await launchOfficial(initial); return; }
 
     const priority = (item) => item.id === 'profiling' ? 20 : item.id === 'routerforge-core' ? 30 : 10;
     const queue = [...initial].sort((a, b) => priority(a) - priority(b) || String(a.id).localeCompare(String(b.id)));
@@ -1086,7 +1101,7 @@
     if (updateBusy || !items.length) return;
     actionNotice=null;
     try { await startOfficialUpdates(items.map(item=>item.release?.package)); selectedUpdates=[]; }
-    catch(error) { actionNotice={cls:'error',text:error?.payload?.error || error?.message || 'update failed'}; }
+    catch(error) { actionNotice={cls:'error',text:transactionErrorText(error?.payload?.error || error?.message || 'UPDATE_UNAVAILABLE',locale)}; }
   }
   async function updateSelected() { if (selectedOfficialUpdates.length && window.confirm(locale==='ru'?'Обновить выбранные пакеты?':'Update selected packages?')) await launchOfficial(selectedOfficialUpdates); }
   function reviewRouterForgeUpdates() {

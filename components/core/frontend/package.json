@@ -7,7 +7,7 @@
     "dev": "vite dev",
     "generate:release-notes": "node scripts/generate-release-notes.mjs",
     "build": "npm run generate:release-notes && svelte-kit sync && vite build",
-    "check": "npm run generate:release-notes && svelte-kit sync && svelte-check --threshold error && node --test tests/polling.test.mjs tests/http.test.mjs tests/catalog-web-security.test.mjs tests/integrations.test.mjs tests/release-notes.test.mjs tests/release-notes-feed.test.mjs tests/design-system.test.mjs tests/workspace.test.mjs tests/transaction-preview.test.mjs tests/remote-file-model.test.mjs tests/proxy-profile.test.mjs tests/server-transfer.test.mjs"
+    "check": "npm run generate:release-notes && svelte-kit sync && svelte-check --threshold error && node --test tests/polling.test.mjs tests/http.test.mjs tests/catalog-web-security.test.mjs tests/integrations.test.mjs tests/release-notes.test.mjs tests/release-notes-feed.test.mjs tests/design-system.test.mjs tests/workspace.test.mjs tests/transaction-preview.test.mjs tests/channel-transition.test.mjs tests/remote-file-model.test.mjs tests/proxy-profile.test.mjs tests/server-transfer.test.mjs"
   },
   "devDependencies": {
     "@fontsource/inter": "5.2.8",

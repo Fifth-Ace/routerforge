@@ -47,7 +47,7 @@ func TestCoreTransactionPreviewFrozenPlan(t *testing.T) {
 	}
 }
 func TestCoreTransactionPreviewRejectsDrift(t *testing.T) {
-	for _, mode := range []string{"offline", "cache", "wrong commit", "wrong target", "foreign URL", "duplicate selection", "missing package", "catalog hash", "uninstalled", "denied", "no update", "third-party", "duplicate catalog", "downgrade", "stable installed", "already current"} {
+	for _, mode := range []string{"offline", "cache", "wrong commit", "wrong target", "foreign URL", "duplicate selection", "missing package", "catalog hash", "uninstalled", "denied", "no update", "third-party", "duplicate catalog", "downgrade", "invalid installed", "already current"} {
 		t.Run(mode, func(t *testing.T) {
 			req, doc, status, items := coreTransactionFixture()
 			switch mode {
@@ -79,8 +79,8 @@ func TestCoreTransactionPreviewRejectsDrift(t *testing.T) {
 				items = append(items, items[0])
 			case "downgrade":
 				items[0].Version = "1~dev.r1460.000000000000"
-			case "stable installed":
-				items[0].Version = "1.0.0"
+			case "invalid installed":
+				items[0].Version = "unknown"
 			case "already current":
 				items[0].Version = items[0].Release.Version
 			}

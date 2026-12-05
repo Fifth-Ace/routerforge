@@ -14,7 +14,7 @@ export function selectionKey(snapshot) {
   return JSON.stringify([snapshot?.release_commit || '', previewSelection(snapshot).map((row) => [row.package, row.installed_version, row.target_version])]);
 }
 export function previewMatches(preview, commit, selected) {
-  if (typeof preview?.execution_available !== 'boolean' || preview?.plan?.commit !== commit || preview?.plan?.channel !== 'dev' || preview?.plan?.target !== 'aarch64-3.10' || !/^[a-f0-9]{64}$/.test(preview?.plan_sha256 || '')) return false;
+  if (typeof preview?.execution_available !== 'boolean' || preview?.plan?.commit !== commit || !workerTargetSupported(preview?.plan?.channel,preview?.plan?.target) || !/^[a-f0-9]{64}$/.test(preview?.plan_sha256 || '')) return false;
   if (!Array.isArray(preview?.plan?.packages)) return false;
   const names = preview.plan.packages.map((p) => p?.name);
   return Array.isArray(names) && names.length === selected.length && new Set(names).size === names.length && names.every((name) => selected.includes(name));
@@ -30,7 +30,12 @@ export function transactionProgress(slot) {
 // the exact plan under its lease; the client cannot supply executable metadata.
 export function executionRequest(snapshot, preview, selected) {
   if (snapshot?.execution_available !== true || preview?.execution_available !== true || !previewMatches(preview,snapshot.release_commit,selected) || !/^[a-f0-9]{32}$/.test(preview.plan.id || '') || (snapshot?.slot?.busy || !['idle','completed','failed','cancelled','recovery_required'].includes(snapshot?.slot?.state))) return null;
+  if (snapshot.release_channel && snapshot.release_channel!==preview.plan.channel) return null;
+  if (snapshot.release_target && snapshot.release_target!==preview.plan.target) return null;
   if (selected.some((name) => !previewSelection(snapshot).some((row) => row.package === name && row.target_version === preview.plan.packages.find((p) => p.name === name)?.version))) return null;
+  for(const [name,from] of Object.entries(preview.plan.downgrade_from || {})){
+    if(!selected.includes(name) || !previewSelection(snapshot).some(row=>row.package===name&&row.installed_version===from)) return null;
+  }
   return { id:preview.plan.id, expected_commit:preview.plan.commit, packages:[...selected], plan_sha256:preview.plan_sha256, confirm:'EXECUTE:'+preview.plan_sha256 };
 }
 
@@ -85,4 +90,31 @@ export function opkgLockWaiting(slot, log) {
     return m[1]==='OPKG_LOCK_WAIT' && m[2]===name ? name : '';
   }
   return '';
+}
+
+// Capability is reported by the running Core, not inferred from a channel dropdown.
+export function workerTargetSupported(channel,target){
+  return channel==='dev'?target==='aarch64-3.10':channel==='beta'&&['aarch64-3.10','mips-3.4','mipsel-3.4'].includes(target);
+}
+export function officialUpdateMode(snapshot,channel,target){
+  if(snapshot?.legacy===true)return 'legacy'; // explicit HTTP 501, never transport failure
+  if(!snapshot || snapshot.release_channel!==channel || snapshot.release_target!==target)return 'unknown';
+  if(snapshot.execution_policy_active===true)return 'worker';
+  return snapshot.execution_policy_active===false?'legacy':'unknown';
+}
+// The snapshot remains available to unified history. Only the presentation
+// of the attempted update is filtered by its new transaction identity.
+export function visibleUpdateSnapshot(state){
+  if(state?.launching)return null;
+  if(state?.attemptId!=null && (!state.attemptId || state.snapshot?.slot?.plan?.id!==state.attemptId))return null;
+  return state?.snapshot || null;
+}
+export function transactionErrorText(code,locale='ru'){
+  const key=String(code||'');
+  const aliases={'Release changed; check updates again':'RELEASE_CHANGED','Update unavailable; refresh catalog and try again':'UPDATE_UNAVAILABLE','Update already in progress':'UPDATE_IN_PROGRESS','Update start was not confirmed':'START_UNCONFIRMED','confirmed plan changed':'RELEASE_CHANGED','release selection changed':'RELEASE_CHANGED','update worker unavailable':'UPDATE_UNAVAILABLE'};
+  const labels={
+    ru:{RELEASE_CHANGED:'Список обновлений изменился. Обновите список и повторите выбор.',UPDATE_UNAVAILABLE:'Обновление сейчас недоступно. Проверьте состояние Центра приложений.',UPDATE_IN_PROGRESS:'Обновление уже выполняется.',INVALID_SELECTION:'Не удалось определить выбранные пакеты.',START_UNCONFIRMED:'Запуск не подтверждён. Проверьте состояние; автоматически не повторяем.'},
+    en:{RELEASE_CHANGED:'Available updates have changed. Refresh the list and select again.',UPDATE_UNAVAILABLE:'Updates are currently unavailable. Check App Center status.',UPDATE_IN_PROGRESS:'An update is already running.',INVALID_SELECTION:'The selected packages could not be identified.',START_UNCONFIRMED:'Start not confirmed. Check status; no automatic retry.'}
+  };
+  return (labels[locale]||labels.en)[aliases[key]||key]||key;
 }

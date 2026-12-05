@@ -197,12 +197,13 @@ func (b *boundedBytes) Write(p []byte) (int, error) { *b = append(*b, p...); ret
 // The adapter retains the exact plan, rejects caller substitutions and hashes
 // staged bytes again immediately before passing a verified descriptor onward.
 type Staging struct {
-	channel  string
-	target   string
-	store    *Store
-	packages map[string]Package
-	client   *http.Client
-	report   func(Package, DownloadProgress)
+	channel       string
+	target        string
+	store         *Store
+	packages      map[string]Package
+	downgradeFrom map[string]string
+	client        *http.Client
+	report        func(Package, DownloadProgress)
 }
 
 func NewStaging(dir string, p Plan) (*Staging, error) {
@@ -213,7 +214,10 @@ func NewStaging(dir string, p Plan) (*Staging, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &Staging{channel: p.Channel, target: p.Target, store: s, packages: map[string]Package{}, client: releaseClient()}
+	a := &Staging{channel: p.Channel, target: p.Target, store: s, packages: map[string]Package{}, downgradeFrom: map[string]string{}, client: releaseClient()}
+	for name, from := range p.DowngradeFrom {
+		a.downgradeFrom[name] = from
+	}
 	for _, v := range p.Packages {
 		a.packages[v.Name] = v
 	}

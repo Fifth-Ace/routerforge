@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -21,7 +20,8 @@ import (
 // VerifiedOPKG is an update-only adapter. It does not expose an HTTP endpoint
 // or start a worker. The integrating caller must hold the global lease for the
 // entire transaction and provide module-specific lifecycle verification.
-// No forced reinstall, downgrade, removal or automatic repair is allowed.
+// A numerical downgrade is allowed only for a frozen official channel transition.
+// No forced reinstall, removal or automatic repair is allowed.
 type VerifiedOPKG struct {
 	*Staging
 	lease      *os.File
@@ -165,28 +165,6 @@ func installedReleaseVersion(raw, name, target string) (string, error) {
 	}
 	return version, nil
 }
-func devRevision(v string) (uint64, error) {
-	s, ok := strings.CutPrefix(v, "1~dev.r")
-	if !ok {
-		return 0, errors.New("not a dev version")
-	}
-	n, sha, ok := strings.Cut(s, ".")
-	if !ok || len(sha) != 12 {
-		return 0, errors.New("invalid dev version")
-	}
-	for _, c := range sha {
-		if !strings.ContainsRune("0123456789abcdef", c) {
-			return 0, errors.New("invalid dev version")
-		}
-	}
-	for _, c := range n {
-		if c < '0' || c > '9' {
-			return 0, errors.New("invalid revision")
-		}
-	}
-	return strconv.ParseUint(n, 10, 64)
-}
-
 func (a *VerifiedOPKG) Prepare(ctx context.Context, p Package) error {
 	if err := a.checkLease(); err != nil {
 		return err
@@ -198,24 +176,10 @@ func (a *VerifiedOPKG) Prepare(ctx context.Context, p Package) error {
 	if err != nil {
 		return err
 	}
-	if err = ValidateReleaseUpgrade(a.channel, current, p.Version); err != nil {
+	if _, err = admittedReleaseUpgrade(a.channel, current, p.Version, a.downgradeFrom[p.Name]); err != nil {
 		return err
 	}
 	return a.Staging.Prepare(ctx, p)
-}
-func allowUpgrade(current, target string) error {
-	old, err := devRevision(current)
-	if err != nil {
-		return err
-	}
-	next, err := devRevision(target)
-	if err != nil {
-		return err
-	}
-	if current != target && next <= old {
-		return errors.New("downgrade or same-revision replacement rejected")
-	}
-	return nil
 }
 func (a *VerifiedOPKG) Install(ctx context.Context, p Package) error {
 	if err := a.checkLease(); err != nil {
@@ -229,7 +193,8 @@ func (a *VerifiedOPKG) Install(ctx context.Context, p Package) error {
 	if err != nil {
 		return err
 	}
-	if err = ValidateReleaseUpgrade(a.channel, current, p.Version); err != nil {
+	forceDowngrade, err := admittedReleaseUpgrade(a.channel, current, p.Version, a.downgradeFrom[p.Name])
+	if err != nil {
 		return err
 	}
 	f, err := a.OpenVerified(p)
@@ -254,13 +219,13 @@ func (a *VerifiedOPKG) Install(ctx context.Context, p Package) error {
 	// closes. Hardware acceptance must check lifecycle scripts for FD leaks.
 	intent := ""
 	if p.Name == "routerforge-profiling" {
-		intent, err = recordProfilingMigration(a.store, p, current, profilingMarkerPath, uint32(os.Geteuid()))
+		intent, err = recordProfilingIntent(a.store, p, current, profilingMarkerPath, uint32(os.Geteuid()))
 		if err != nil {
 			return err
 		}
 	}
 	attempt := func() (bool, error) {
-		cmd, e := safety.CommandContext(context.Background(), a.executable, "install", path)
+		cmd, e := safety.CommandContext(context.Background(), a.executable, ReleaseInstallArgs(forceDowngrade, path)...)
 		if e != nil {
 			return false, e
 		}

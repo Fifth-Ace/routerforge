@@ -44,7 +44,7 @@ gh release download "$TAG" \
     -p 'routerforge-beta-bootstrap*.sh' \
     >/dev/null
 
-python3 - "$TMP" "$ASSETS" <<'PY'
+python3 - "$TMP" "$ASSETS" release/channels/beta.json <<'PY'
 import json
 import pathlib
 import sys
@@ -63,7 +63,12 @@ targets = {
     "mipsel-3.4": root / "routerforge-beta-index-mipsel-3.4.json",
 }
 
+cfg = json.loads(pathlib.Path(sys.argv[3]).read_text(encoding="utf-8"))
+expected = {r["package"]: r for r in cfg["components"]}
+if len(expected) != 12 or len(cfg["components"]) != 12:
+    raise SystemExit("invalid configured Beta package matrix")
 all_ipks = set()
+all_digests = {}
 
 for target, path in targets.items():
     with path.open("r", encoding="utf-8") as fh:
@@ -79,19 +84,7 @@ for target, path in targets.items():
         )
 
     components = doc.get("components")
-    expected_packages = [
-        "routerforge-core",
-        "routerforge-dns",
-        "routerforge-admin",
-        "routerforge-monitoring",
-        "routerforge-network-tools",
-        "routerforge-nfqws-manager",
-        "routerforge-antiscan-manager",
-        "routerforge-port-access-manager",
-        "routerforge-crowdsec-manager",
-        "routerforge-profiling",
-    ]
-    expected_packages.insert(-1, "routerforge-dns-router")
+    expected_packages = list(expected)
     if not isinstance(components, list):
         raise SystemExit(f"{path.name}: components is not a list")
     actual_packages = [item.get("package") for item in components]
@@ -113,6 +106,11 @@ for target, path in targets.items():
         if not package or package in seen_packages:
             raise SystemExit(f"{path.name}: invalid/duplicate package {package!r}")
         seen_packages.add(package)
+        configured = expected[package]
+        if item.get("version") != configured["version"] or item.get("min_core_version", "") != configured.get("min_core_version", "") or item.get("architecture") != target:
+            raise SystemExit(f"{path.name}: version/architecture mismatch: {package}")
+        if asset != package + "_" + configured["version"].replace("~", "-") + "_" + target + ".ipk":
+            raise SystemExit(f"{path.name}: asset version mismatch: {package}")
 
         expected_suffix = f"_{target}.ipk"
         if not isinstance(asset, str) or not asset.endswith(expected_suffix):
@@ -133,9 +131,10 @@ for target, path in targets.items():
                 )
 
         all_ipks.add(asset)
+        all_digests[asset] = sha256
 
-if len(all_ipks) != 33:
-    raise SystemExit(f"expected 33 target-specific IPKs, got {len(all_ipks)}")
+if len(all_ipks) != 36:
+    raise SystemExit(f"expected 36 target-specific IPKs, got {len(all_ipks)}")
 
 sums_path = root / "routerforge-beta-SHA256SUMS"
 sum_assets = set()
@@ -149,6 +148,8 @@ for raw in sums_path.read_text(encoding="utf-8").splitlines():
     digest, asset = parts[0], parts[-1].lstrip("*")
     if len(digest) != 64:
         raise SystemExit(f"invalid SHA256SUMS digest for {asset}")
+    if asset in sum_assets or all_digests.get(asset) != digest:
+        raise SystemExit(f"SHA256SUMS digest mismatch or duplicate: {asset}")
     sum_assets.add(asset)
 
 if sum_assets != all_ipks:
@@ -159,7 +160,7 @@ if sum_assets != all_ipks:
     )
 
 print("Published beta indexes/assets: OK")
-print("Published target IPKs: 33 (11 ARM64 / 11 MIPS / 11 MIPSEL)")
+print("Published target IPKs: 36 (12 ARM64 / 12 MIPS / 12 MIPSEL)")
 PY
 
 for bootstrap in \

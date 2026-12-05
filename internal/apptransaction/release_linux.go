@@ -46,6 +46,11 @@ type releaseIndex struct {
 // must obtain it through the authenticated release transport, never from an
 // HTTP request body. expectedCommit is the release commit, not the dev head.
 func FreezeDevPlan(data []byte, id, expectedCommit string, selected []string) (Plan, error) {
+	return FreezeReleasePlan(data, id, expectedCommit, "dev", "aarch64-3.10", selected)
+}
+
+// The requested channel and target come from the trusted Core release status.
+func FreezeReleasePlan(data []byte, id, expectedCommit, channel, target string, selected []string) (Plan, error) {
 	var empty Plan
 	if len(data) > indexLimit || len(selected) == 0 || len(selected) > 12 {
 		return empty, errors.New("invalid release selection")
@@ -54,13 +59,15 @@ func FreezeDevPlan(data []byte, id, expectedCommit string, selected []string) (P
 	if err := json.Unmarshal(data, &idx); err != nil {
 		return empty, err
 	}
-	if idx.Schema != 1 || idx.Channel != "dev" || idx.Target != "aarch64-3.10" || idx.Commit != expectedCommit || (len(idx.Components) != 11 && len(idx.Components) != 12) {
+	if idx.Schema != 1 || idx.Channel != channel || idx.Target != target || !ReleasePlanTargetSupported(channel, target) || idx.Commit != expectedCommit || (len(idx.Components) != 12 && !(channel == "dev" && len(idx.Components) == 11)) {
 		return empty, errors.New("unexpected official release snapshot")
 	}
 	all := Plan{ID: id, Channel: idx.Channel, Target: idx.Target, Commit: idx.Commit}
 	entries := map[string]Package{}
+	base := releasetransport.GitHubBase + "routerforge-" + channel + "/"
+	legacy := releasetransport.LegacyBase + "routerforge-" + channel + "/"
 	for _, e := range idx.Components {
-		if e.Architecture != idx.Target || e.CanonicalURL != releaseBase+e.Asset || (e.URL != legacyReleaseBase+e.Asset && e.URL != releaseBase+e.Asset) {
+		if e.Architecture != idx.Target || e.CanonicalURL != base+e.Asset || (e.URL != legacy+e.Asset && e.URL != base+e.Asset) {
 			return empty, errors.New("unexpected release provenance")
 		}
 		p := Package{e.Package, e.Version, e.SHA256, e.Asset, e.Size}
@@ -73,6 +80,11 @@ func FreezeDevPlan(data []byte, id, expectedCommit string, selected []string) (P
 	for name := range official {
 		if _, ok := entries[name]; !ok {
 			return empty, errors.New("missing required release package")
+		}
+	}
+	if channel == "beta" {
+		if _, ok := entries["routerforge-server-manager"]; !ok {
+			return empty, errors.New("missing Beta Server Manager package")
 		}
 	}
 	orderPackages(all.Packages)
@@ -185,6 +197,8 @@ func (b *boundedBytes) Write(p []byte) (int, error) { *b = append(*b, p...); ret
 // The adapter retains the exact plan, rejects caller substitutions and hashes
 // staged bytes again immediately before passing a verified descriptor onward.
 type Staging struct {
+	channel  string
+	target   string
 	store    *Store
 	packages map[string]Package
 	client   *http.Client
@@ -199,7 +213,7 @@ func NewStaging(dir string, p Plan) (*Staging, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &Staging{store: s, packages: map[string]Package{}, client: releaseClient()}
+	a := &Staging{channel: p.Channel, target: p.Target, store: s, packages: map[string]Package{}, client: releaseClient()}
 	for _, v := range p.Packages {
 		a.packages[v.Name] = v
 	}
@@ -275,7 +289,7 @@ func (a *Staging) Prepare(ctx context.Context, p Package) error {
 	var last error
 	var progress *downloadWriter
 	var httpMS, eofMS, checkMS int64
-	for _, candidate := range releasetransport.Candidates("routerforge-dev", p.Asset) {
+	for _, candidate := range releasetransport.Candidates("routerforge-"+a.channel, p.Asset) {
 		if err := ctx.Err(); err != nil {
 			return err
 		}

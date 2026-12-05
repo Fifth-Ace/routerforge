@@ -99,14 +99,14 @@ func (c *Coordinator) startSimpleUpdate(p Plan, check func() error, launch func(
 // packaged executable, the authenticated server-side plan and OPKG's normal
 // dependency handling remain the boundary. No client command/path/URL allowed.
 func DeviceUpdateAvailable(version string) bool {
-	if !executionDeviceScope(version) {
+	if !simpleDeviceScope(version) {
 		return false
 	}
 	st, err := os.Lstat(deviceWorkerPath)
 	return err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0111 != 0 && st.Mode().Perm()&0022 == 0 && coreEvidenceOwned(st, 0)
 }
 func (c *Coordinator) StartSimpleDeviceUpdate(ctx context.Context, version string, p Plan, revalidate func() error) (int, error) {
-	if !DeviceUpdateAvailable(version) || revalidate == nil {
+	if !DeviceUpdateAvailable(version) || !simplePlanScope(version, p) || revalidate == nil {
 		return 0, errors.New("update worker unavailable")
 	}
 	return c.startSimpleUpdate(p, func() error {
@@ -141,6 +141,9 @@ func (c *Coordinator) RunSimpleDeviceWorker(ctx context.Context, version string)
 		return Journal{}, errors.New("worker identity mismatch")
 	}
 	return c.RunWorker(ctx, func(dir string, p Plan, lease *os.File) (Hooks, error) {
+		if !simplePlanScope(version, p) {
+			return nil, errors.New("worker channel or target mismatch")
+		}
 		staging, err := NewStaging(dir, p)
 		if err != nil {
 			return nil, err

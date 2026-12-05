@@ -62,6 +62,8 @@ def main():
             # identical because archive metadata can change between builds.
             # Same-version candidates therefore keep the already-published
             # asset/checksum and all byte-derived size metadata.
+            if channel == "beta" and any(old.get(k, "") != current.get(k, "") for k in ("id", "package", "asset", "min_core_version", "architecture", "depends", "conflicts")):
+                raise SystemExit("same-version Beta metadata changed: " + current["id"])
             preserved = dict(old)
             for key in ("url", "canonical_url", "architecture", "depends", "conflicts"):
                 if key in current:

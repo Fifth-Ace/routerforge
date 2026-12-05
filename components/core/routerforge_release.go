@@ -94,10 +94,10 @@ func normalizeReleaseChannelValue(value string) (string, bool) {
 
 func defaultReleaseChannel() string {
 	value := strings.ToLower(strings.TrimSpace(version))
-	if value == "dev" || strings.Contains(value, "-dev") {
+	if value == "dev" || strings.Contains(value, "-dev") || strings.Contains(value, "~dev.") {
 		return "dev"
 	}
-	if strings.Contains(value, "-beta") {
+	if strings.Contains(value, "-beta") || strings.Contains(value, "~beta.") {
 		return "beta"
 	}
 	return "stable"
@@ -646,10 +646,10 @@ func applyRouterForgeReleaseIndex(snapshot *catalogSnapshot) {
 		}
 	}
 
-	// Server Module is Dev-only; do not show an uninstalled package absent from the selected release.
+	// Server Module is optional in Dev and Beta; keep it hidden if not released.
 	filtered := snapshot.Modules[:0]
 	for _, item := range snapshot.Modules {
-		if item.ID == "server-manager" && !item.Installed && (status.Channel != "dev" || item.Release.Version == "") {
+		if item.ID == "server-manager" && !item.Installed && ((status.Channel != "dev" && status.Channel != "beta") || item.Release.Version == "") {
 			continue
 		}
 		filtered = append(filtered, item)

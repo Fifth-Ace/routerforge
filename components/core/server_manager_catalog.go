@@ -11,7 +11,7 @@ func serverManagerLocalCatalogItem() catalogItem {
 		ProcessNames:  []string{"routerforge-server-manager"},
 		Publisher:     catalogPublisher{ID: "routerforge", Name: "RouterForge"},
 		Trust:         catalogTrust{Status: "official", ReviewedBy: "routerforge"},
-		Compatibility: catalogCompatibility{Status: "requirements", Hints: []string{"RouterForge Core", "Entware", "Dev ARM64"}},
+		Compatibility: catalogCompatibility{Status: "requirements", Hints: []string{"RouterForge Core", "Entware", "RouterForge Dev / Beta"}},
 		Install:       catalogInstallPlan{Method: "manual", PreviewOnly: true},
 		Update:        catalogInstallPlan{Method: "manual", PreviewOnly: true},
 		Remove:        catalogInstallPlan{Method: "manual", PreviewOnly: true},

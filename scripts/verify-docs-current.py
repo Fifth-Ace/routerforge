@@ -55,6 +55,10 @@ for channel in ("stable", "beta"):
         raise SystemExit(f"duplicate {channel} component package")
     allowed_packages = required_base + required_security
     allowed_packages.append("routerforge-dns-router")
+    if channel == "beta":
+        allowed_packages.append("routerforge-server-manager")
+        if set(packages) != set(allowed_packages):
+            raise SystemExit("Beta requires the full 12-package topology")
     if not set(required_base).issubset(packages) or not set(packages).issubset(allowed_packages):
         raise SystemExit(f"unexpected {channel} component topology")
     if not set(required_security).issubset(packages):

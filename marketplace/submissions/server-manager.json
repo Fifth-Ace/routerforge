@@ -27,7 +27,7 @@
     "hints": [
       "RouterForge Core",
       "Entware",
-      "Dev ARM64"
+      "RouterForge Dev / Beta"
     ]
   },
   "install": {

@@ -52,7 +52,7 @@ def browser_test(build, chrome, work):
                 assert a=={'op':op},a
                 data={'inventory':{'schemaVersion':1,'mode':'read_only','mutationsSupported':False,'scannedAt':'2026-12-04T00:00:00Z','updateSource':'local_apt_cache','truncated':False,'warnings':[],'rows':[{'name':'3x-ui','kind':'application','services':[{'name':'x-ui.service','state':'active','enablement':'enabled'}],'packages':[],'containers':[],'evidence':['systemd']},{'name':'Nginx','kind':'application','services':[],'packages':[{'name':'nginx','installed':'1.2','candidate':'1.3','update':'available_cache'}],'containers':[],'evidence':['dpkg']}]}}
                 data['inventory']['rows'].append({'name':'fixture-oneshot.service','kind':'service','services':[{'name':'fixture-oneshot.service','state':'active','substate':'exited','enablement':'enabled'}],'packages':[],'containers':[],'evidence':['systemd']})
-                if op=='software-check-updates':data['inventory']['rows'].append({'name':'RouterForge Server','kind':'application','services':[],'packages':[],'containers':[],'evidence':['revision_marker'],'revision':'a'*40,'channel':'dev','releaseCheck':{'state':'available','candidate':'b'*40,'checkedAt':'2026-12-04T00:00:00Z'}})
+                if op=='software-check-updates':data['inventory']['rows'].append({'name':'RouterForge Server','kind':'application','services':[],'packages':[],'containers':[],'evidence':['revision_marker'],'revision':'a'*40,'channel':model.get('rfs_fixture_channel','dev'),'releaseCheck':{'state':'available','candidate':'b'*40,'checkedAt':'2026-12-04T00:00:00Z'}})
                 data['inventory']['updateEngineVersion']=1
                 data['inventory']['updateAvailable']=True
                 job=model.get('software_update_job')
@@ -67,7 +67,7 @@ def browser_test(build, chrome, work):
                 data['inventory']['packageJob']=copy.deepcopy(package_job)
                 if job:
                     data['inventory']['rows']=[r for r in data['inventory']['rows'] if r['name']!='RouterForge Server']
-                    data['inventory']['rows'].append({'name':'RouterForge Server','kind':'application','services':[],'packages':[],'containers':[],'evidence':['revision_marker'],'revision':'b'*40 if job['phase']=='applied' else 'a'*40,'channel':'dev'})
+                    data['inventory']['rows'].append({'name':'RouterForge Server','kind':'application','services':[],'packages':[],'containers':[],'evidence':['revision_marker'],'revision':'b'*40 if job['phase']=='applied' else 'a'*40,'channel':model.get('rfs_fixture_channel','dev')})
                 data['inventory']['managementVersion']=1
                 data['inventory']['lastOperation']=None
                 for item in data['inventory']['rows']:
@@ -584,7 +584,7 @@ def browser_test(build, chrome, work):
                                 terminal.get_by_role('button',name='Закрыть терминал' if locale=='ru' else 'Close terminal',exact=True).click();expect(workspace).to_have_count(0)
                                 print('W47UX_WORKSPACE_PERSISTENCE: PASS / '+locale+' / '+transport,flush=True)
                                 # W4.7S: one read-only inventory RPC, no mutations.
-                                model['software_update_job']=None;model['software_update_reopened']=False;model['software_package_job']=None;model['software_package_reopened']=False
+                                model['software_update_job']=None;model['software_update_reopened']=False;model['software_package_job']=None;model['software_package_reopened']=False;model['rfs_fixture_channel']='main' if transport=='https' else 'dev'
                                 before=len(model['proxy_requests'])
                                 row.get_by_role('button',name='Software Manager',exact=True).click()
                                 software=row.locator('.rf-remote-software');expect(software.get_by_text('3x-ui',exact=True)).to_be_visible(timeout=20000)
@@ -632,7 +632,7 @@ def browser_test(build, chrome, work):
                                 expect(panel.get_by_role('status')).to_have_text('Обновлено' if locale=='ru' else 'Updated',timeout=20000)
                                 expect(software.get_by_text('b'*12,exact=True)).to_be_visible(timeout=20000)
                                 assert [a['op'] for a in model['proxy_requests'][before:]].count('software-update-start')==1
-                                print('W47SU_RFS_UPDATE: PASS / '+locale+' / '+transport,flush=True)
+                                print('W47SU_RFS_UPDATE: PASS / '+locale+' / '+transport+' / '+model['rfs_fixture_channel'],flush=True)
                                 hist=software.locator('[data-rfs-history]');expect(hist).to_be_visible(timeout=20000);hist.locator('summary').click();expect(hist.get_by_text('2.903 s',exact=True)).to_be_visible()
                                 expect(software.get_by_role('button',name='Установить обновление nginx' if locale=='ru' else 'Install update nginx',exact=True)).to_have_count(0)
                                 expect(software.get_by_text('Установка APT отключена до аппаратной приёмки.' if locale=='ru' else 'APT installation disabled pending live acceptance.',exact=True)).to_be_visible()

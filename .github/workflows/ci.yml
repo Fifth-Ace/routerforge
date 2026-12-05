@@ -109,47 +109,7 @@ jobs:
           python3 scripts/verify-stable-train.py --baseline
           python3 -m unittest discover -s tests -p 'test_stable_train_p51.py' -v
       - name: Verify Beta component version matrix
-        run: |
-          python3 - <<'PY_CHECK'
-          import copy
-          import json
-          import re
-          import runpy
-          from pathlib import Path
-          doc = json.loads(Path('release/channels/beta.json').read_text(encoding='utf-8'))
-          version = doc.get('release_version', '')
-          match = re.fullmatch(r'(\d+\.\d+\.\d+)-beta\.(\d+)', version)
-          if not match or doc.get('channel') != 'beta':
-              raise SystemExit('invalid Beta release train')
-          pkg_version = match.group(1) + '~beta.' + match.group(2)
-          required = {'routerforge-core', 'dns', 'admin', 'monitoring',
-                      'network-tools', 'nfqws-manager', 'antiscan-manager',
-                      'port-access-manager', 'crowdsec-manager', 'dns-router', 'profiling'}
-          components = doc.get('components', [])
-          actual = {item['id'] for item in components}
-          if len(components) != len(required) or actual != required:
-              raise SystemExit('Beta component set mismatch')
-          for item in components:
-              if item['version'] != pkg_version:
-                  raise SystemExit('Beta version mismatch: ' + item['id'])
-              if item.get('min_core_version', pkg_version) != pkg_version:
-                  raise SystemExit('Beta minimum core mismatch: ' + item['id'])
-          validate = runpy.run_path('scripts/build_routerforge_channel.py')['validate_release_train']
-          validate(doc, doc['channel'], components)
-          for mutation in ('release', 'package'):
-              bad = copy.deepcopy(doc)
-              if mutation == 'release':
-                  bad['release_version'] = '0.11.0-rc.1'
-              else:
-                  bad['components'][0]['version'] = '0.10.1~beta.bad'
-              try:
-                  validate(bad, bad['channel'], bad['components'])
-              except SystemExit:
-                  pass
-              else:
-                  raise SystemExit('invalid release train accepted: ' + mutation)
-          print('BETA_MATRIX_DYNAMIC=PASS', pkg_version)
-          PY_CHECK
+        run: python3 -m unittest discover -s tests -p test_beta_release.py -v
 
   test:
     needs: [preflight, changes]
@@ -1534,9 +1494,7 @@ jobs:
             *) index="dist/routerforge-beta-candidate-index-${{ matrix.target }}.json" ;;
           esac
           test -s "$index"
-          python3 scripts/verify-beta-dns-router-package.py \
-            "dist/routerforge-dns-router_0.15.0-beta.6_${{ matrix.target }}.ipk" \
-            "${{ matrix.target }}" "0.15.0~beta.6"
+          python3 scripts/verify-beta-candidate.py --target "${{ matrix.target }}" --dist dist
       - name: QEMU smoke for packed DNS Router on MIPS/MIPSEL
         if: matrix.target != 'aarch64-3.10'
         shell: bash
@@ -1544,9 +1502,9 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends qemu-user
-          python3 scripts/verify-beta-dns-router-package.py \
-            "dist/routerforge-dns-router_0.15.0-beta.6_${{ matrix.target }}.ipk" \
-            "${{ matrix.target }}" "0.15.0~beta.6" --qemu
+          python3 scripts/verify-beta-candidate.py --target "${{ matrix.target }}" --dist dist --qemu
+      - name: Verify packed Server Manager and Core worker
+        run: python3 scripts/verify-beta-candidate.py --target "${{ matrix.target }}" --dist dist --runtime
       - name: Upload exact target packages and index
         uses: actions/upload-artifact@v4
         with:
@@ -1557,10 +1515,40 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  beta_acceptance:
+    name: Beta candidate matrix and delivery acceptance
+    needs: [test, beta_build]
+    if: github.event_name == 'workflow_dispatch' && inputs.full_release == true && (inputs.publish_beta == true || inputs.beta_validate_only == true)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@v4
+      - name: Download candidate IPKs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: routerforge-v2-beta-*
+          path: dist
+          merge-multiple: true
+      - name: Verify 36 exact packages and render offline bootstraps
+        run: python3 scripts/verify-beta-candidate.py --all --dist dist --bootstrap
+      - name: Verify Monitoring migration package contract
+        run: sh scripts/verify-monitoring-migration.sh package dist/routerforge-monitoring_*_aarch64-3.10.ipk dist/routerforge-monitoring_*_mips-3.4.ipk dist/routerforge-monitoring_*_mipsel-3.4.ipk
+      - name: Real Entware OPKG version ordering (isolated)
+        run: bash scripts/verify-beta-opkg-order.sh
+      - name: Upload validated release metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: routerforge-beta-validation-metadata
+          path: dist/beta-validation/**
+          if-no-files-found: error
+          retention-days: 7
+
   beta_publish:
     name: Publish verified multiarch Beta
-    needs: [test, beta_build]
-    if: github.event_name == 'workflow_dispatch' && inputs.full_release == true && inputs.publish_beta == true && inputs.beta_validate_only != true
+    needs: [test, beta_build, beta_acceptance]
+    if: github.event_name == 'workflow_dispatch' && inputs.full_release == true && github.ref == 'refs/heads/dev' && inputs.publish_beta == true && inputs.beta_validate_only != true
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -1577,30 +1565,7 @@ jobs:
           path: dist
           merge-multiple: true
       - name: Verify architecture-scoped Beta candidates before publication
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY_CHECK'
-          import json
-          import subprocess
-          from pathlib import Path
-          cfg=json.loads(Path('release/channels/beta.json').read_text())
-          expected={c['package'] for c in cfg['components']}
-          assert len(expected)==len(cfg['components'])==11, 'beta component matrix must contain 11 unique configured packages'
-          for target in ['aarch64-3.10','mips-3.4','mipsel-3.4']:
-              suffix='' if target=='aarch64-3.10' else '-'+target
-              path=Path('dist/routerforge-beta-candidate-index'+suffix+'.json')
-              obj=json.loads(path.read_text())
-              assert obj['target']==target and obj['channel']=='beta', target
-              items=obj['components']
-              assert {i['package'] for i in items}==expected, target
-              for item in items:
-                  asset=Path('dist')/item['asset']
-                  assert asset.is_file() and asset.stat().st_size>0, str(asset)
-                  if item['package']=='routerforge-dns-router':
-                      subprocess.run(['python3', 'scripts/verify-beta-dns-router-package.py', str(asset), target, '0.15.0~beta.6'], check=True)
-          print('MULTIARCH_BETA_CANDIDATE=PASS / 33 IPK / 11 per target')
-          PY_CHECK
+        run: python3 scripts/verify-beta-candidate.py --all --dist dist
       - name: Verify Monitoring migration package contract
         shell: bash
         run: |
@@ -1623,7 +1588,11 @@ jobs:
       - name: Verify public multiarch Beta
         env:
           GH_TOKEN: ${{ github.token }}
-        run: sh scripts/verify-published-beta.sh
+        run: |
+          set -eu
+          sh scripts/verify-published-beta.sh
+          version=$(python3 -c 'import json; print(json.load(open("release/channels/beta.json"))["release_version"])')
+          sh scripts/verify-published-beta.sh "routerforge-v$version"
 
   execution_acceptance:
     name: Execution acceptance (isolated Entware OPKG)

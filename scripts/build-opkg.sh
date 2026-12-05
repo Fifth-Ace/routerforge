@@ -116,9 +116,9 @@ frontend_assets_embed.go
         -o "$WORK/data/opt/bin/routerforge" $CORE_SOURCES
 )
 
-# The independent executor is Dev ARM64 only. A separate process name keeps
+# The independent executor is Dev ARM64 and Beta multiarch. A separate process name keeps
 # Core's existing init stop action from targeting its own package worker.
-if [ "$CHANNEL" = dev ] && [ "$TARGET" = aarch64-3.10 ]; then
+if { [ "$CHANNEL" = beta ] && printf '%s\n' "$PKG_VERSION" | grep -Eq '^[1-9][0-9]*\.[0-9]+\.[0-9]+~beta\.[1-9][0-9]*$'; } || { [ "$CHANNEL" = dev ] && [ "$TARGET" = aarch64-3.10 ]; }; then
     (cd "$ROOT" && routerforge_go build -trimpath \
         -ldflags="-s -w -X main.version=$PKG_VERSION" \
         -o "$WORK/data/opt/bin/rf-app-worker" ./components/app-worker)

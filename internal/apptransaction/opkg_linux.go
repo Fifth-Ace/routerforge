@@ -85,10 +85,14 @@ func (b *opkgOutput) Write(p []byte) (int, error) {
 // killed by HTTP cancellation or a deadline. A stuck opkg must remain visible
 // and keep the lease; recovery is a separate, explicit operator action.
 func (a *VerifiedOPKG) status(ctx context.Context, p Package) (string, error) {
-	return readInstalledDevVersion(ctx, a.executable, p.Name)
+	return readInstalledReleaseVersion(ctx, a.executable, p.Name, a.target)
 }
 
 func readInstalledDevVersion(ctx context.Context, executable, name string) (string, error) {
+	return readInstalledReleaseVersion(ctx, executable, name, "aarch64-3.10")
+}
+
+func readInstalledReleaseVersion(ctx context.Context, executable, name, target string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	for attempt := 0; ; attempt++ {
@@ -105,7 +109,7 @@ func readInstalledDevVersion(ctx context.Context, executable, name string) (stri
 			if out.overflow {
 				return "", errors.New("opkg status output exceeds limit")
 			}
-			return installedDevVersion(string(out.data), name)
+			return installedReleaseVersion(string(out.data), name, target)
 		}
 		// A freshly restarted Core may query OPKG at the same time. Only retry
 		// the read-only status command, never install or a malformed result.
@@ -122,6 +126,13 @@ func readInstalledDevVersion(ctx context.Context, executable, name string) (stri
 }
 
 func installedDevVersion(raw, name string) (string, error) {
+	return installedReleaseVersion(raw, name, "aarch64-3.10")
+}
+
+func installedReleaseVersion(raw, name, target string) (string, error) {
+	if !ReleasePlanTargetSupported("beta", target) {
+		return "", errors.New("invalid installed package target")
+	}
 	var version string
 	matches := 0
 	for _, block := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n\n") {
@@ -144,7 +155,7 @@ func installedDevVersion(raw, name string) (string, error) {
 			continue
 		}
 		matches++
-		if duplicate || fields["Architecture"] != "aarch64-3.10" || fields["Status"] != "install user installed" {
+		if duplicate || fields["Architecture"] != target || fields["Status"] != "install user installed" {
 			return "", errors.New("package is not normally installed for the target architecture")
 		}
 		version = fields["Version"]
@@ -187,7 +198,7 @@ func (a *VerifiedOPKG) Prepare(ctx context.Context, p Package) error {
 	if err != nil {
 		return err
 	}
-	if err = allowUpgrade(current, p.Version); err != nil {
+	if err = ValidateReleaseUpgrade(a.channel, current, p.Version); err != nil {
 		return err
 	}
 	return a.Staging.Prepare(ctx, p)
@@ -218,7 +229,7 @@ func (a *VerifiedOPKG) Install(ctx context.Context, p Package) error {
 	if err != nil {
 		return err
 	}
-	if err = allowUpgrade(current, p.Version); err != nil {
+	if err = ValidateReleaseUpgrade(a.channel, current, p.Version); err != nil {
 		return err
 	}
 	f, err := a.OpenVerified(p)

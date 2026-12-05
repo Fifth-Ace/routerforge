@@ -52,40 +52,51 @@ def release_asset_version(version):
     return value
 
 
-BETA_RELEASE_VERSION = re.compile(r"^(.+)-beta\.([0-9]+)$")
-BETA_COMPONENT_VERSION = re.compile(r"^.+~beta\.[0-9]+$")
+BETA_RELEASE_VERSION = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-beta\.([1-9][0-9]*)$")
+BETA_COMPONENT_VERSION = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:~beta\.([1-9][0-9]*))?$")
+BETA_IDS = ("routerforge-core", "dns", "admin", "monitoring", "network-tools", "nfqws-manager", "antiscan-manager", "port-access-manager", "crowdsec-manager", "dns-router", "profiling", "server-manager")
+
+
+def beta_version_key(value):
+    m = BETA_COMPONENT_VERSION.fullmatch(value) if isinstance(value, str) and len(value) <= 128 else None
+    if not m:
+        raise SystemExit("invalid Beta package/minimum Core version %r" % (value,))
+    major, minor, patch = (int(m.group(i)) for i in (1, 2, 3))
+    n = int(m.group(4) or 0)
+    if max(major, minor, patch, n) > (1 << 64) - 1:
+        raise SystemExit("Beta version component out of range")
+    return major, minor, patch, int(m.group(4) is None), n
 
 
 def validate_release_train(config, channel, components):
     if channel != "beta":
         return
+    release = config.get("release_version")
+    if not isinstance(release, str) or not BETA_RELEASE_VERSION.fullmatch(release):
+        raise SystemExit("invalid Beta release train")
+    if config.get("schema_version") != 1 or config.get("channel") != channel:
+        raise SystemExit("invalid Beta schema/channel")
+    if tuple(c.get("id") for c in components) != BETA_IDS:
+        raise SystemExit("Beta component set/order mismatch")
+    core = beta_version_key(components[0].get("version"))
+    ceiling = beta_version_key(release.replace("-beta.", "~beta."))
+    if core > ceiling or core[0] < 1 or core[3] != 0:
+        raise SystemExit("invalid Beta Core version")
+    for i, row in enumerate(components):
+        cid = row["id"]
+        pkg = cid if cid == "routerforge-core" else "routerforge-" + cid
+        if row.get("package") != pkg:
+            raise SystemExit("Beta package identity mismatch: " + cid)
+        key = beta_version_key(row.get("version"))
+        if key[0] < 1:
+            raise SystemExit("Beta package version predates 1.0: " + cid)
+        # Per-component versions are independent of both Core and the release
+        # train serial. The minimum Core is a separate compatibility field.
+        if i and beta_version_key(row.get("min_core_version")) > core:
+            raise SystemExit("Beta minimum Core newer than configured Core: " + cid)
+        if not i and row.get("min_core_version"):
+            raise SystemExit("Core cannot depend on itself")
 
-    release_version = str(config.get("release_version", "")).strip()
-    if not BETA_RELEASE_VERSION.fullmatch(release_version):
-        raise SystemExit(
-            "beta release_version %r must match <base>-beta.<n>" % release_version
-        )
-
-    seen = set()
-    for component in components:
-        cid = str(component.get("id", "")).strip()
-        version = str(component.get("version", "")).strip()
-        min_core = str(component.get("min_core_version", "")).strip()
-
-        if not cid or cid in seen:
-            raise SystemExit("beta component id is missing or duplicated: %r" % cid)
-        seen.add(cid)
-
-        if not version:
-            raise SystemExit("beta component %s has no version" % cid)
-        if "~beta." in version and not BETA_COMPONENT_VERSION.fullmatch(version):
-            raise SystemExit(
-                "beta component %s has malformed prerelease version %r" % (cid, version)
-            )
-        if min_core and "~beta." in min_core and not BETA_COMPONENT_VERSION.fullmatch(min_core):
-            raise SystemExit(
-                "beta component %s has malformed min_core_version %r" % (cid, min_core)
-            )
 
 def parse_control_fields(raw):
     fields = {}
@@ -204,19 +215,7 @@ def main():
             "server-manager",
         ]
     elif channel == "beta":
-        required = [
-            "routerforge-core",
-            "dns",
-            "admin",
-            "monitoring",
-            "network-tools",
-            "nfqws-manager",
-            "antiscan-manager",
-            "port-access-manager",
-            "crowdsec-manager",
-            "dns-router",
-            "profiling",
-        ]
+        required = list(BETA_IDS)
     elif channel == "stable":
         required = [
             "routerforge-core",
@@ -238,7 +237,7 @@ def main():
 
     validate_release_train(config, channel, components)
 
-    # Full 11-package Beta matrix on all three targets. Hardware validation
+    # Full 12-package Beta matrix on all three targets. Hardware validation
     # remains a separate, explicit gate; no release claims it has passed.
     target_components = components
 

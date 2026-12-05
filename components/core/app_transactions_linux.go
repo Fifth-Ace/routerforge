@@ -19,8 +19,8 @@ import (
 	"github.com/Fifth-Ace/routerforge/internal/apptransaction"
 )
 
-// The new planner and admission guard are scoped to the Dev ARM64 build.
-// Official Dev updates use the independent worker and shared package lease.
+// Dev ARM64 and Beta use the independent worker and shared package lease.
+// A different installed build/channel retains the existing transition path.
 type coreTransactionState struct {
 	enabled     bool
 	coordinator *apptransaction.Coordinator
@@ -30,7 +30,7 @@ type coreTransactionState struct {
 var coreTransactionIntegration coreTransactionState
 
 func initCoreAppTransactions() {
-	if runtime.GOARCH != "arm64" || !strings.HasPrefix(version, "1~dev.r") {
+	if !apptransaction.WorkerBuildSupported(version, runtime.GOARCH) {
 		return
 	}
 	coreTransactionIntegration.enabled = true
@@ -108,14 +108,14 @@ type appTransactionPreview struct {
 // expected release commit; never URLs, hashes, commands or local paths.
 func buildCoreTransactionPreview(id string, req appTransactionPreviewRequest, doc routerForgeReleaseIndex, status routerForgeReleaseStatus, items []catalogItem) (appTransactionPreview, error) {
 	var out appTransactionPreview
-	if !status.Online || status.Source != "remote" || !status.Supported || status.Channel != "dev" || status.Target != "aarch64-3.10" || doc.Commit != req.ExpectedCommit {
-		return out, errors.New("fresh matching Dev ARM64 release required")
+	if !status.Online || status.Source != "remote" || !status.Supported || !apptransaction.ReleasePlanTargetSupported(status.Channel, status.Target) || doc.Channel != status.Channel || doc.Target != status.Target || doc.Commit != req.ExpectedCommit {
+		return out, errors.New("fresh matching official release required")
 	}
 	data, err := json.Marshal(doc)
 	if err != nil {
 		return out, err
 	}
-	plan, err := apptransaction.FreezeDevPlan(data, id, req.ExpectedCommit, req.Packages)
+	plan, err := apptransaction.FreezeReleasePlan(data, id, req.ExpectedCommit, status.Channel, status.Target, req.Packages)
 	if err != nil {
 		return out, err
 	}
@@ -129,8 +129,8 @@ func buildCoreTransactionPreview(id string, req appTransactionPreviewRequest, do
 			if !item.Installed || !item.UpdateAvailable || !catalogActionAllowed(item, "update") || !officialRouterForgePackageAction(item, "update") || !packageManagementAllowsCatalogAction(item, "update") || appSourceActionBlockReason(item, "update", "") != "" {
 				return out, fmt.Errorf("package not eligible: %s", p.Name)
 			}
-			if item.Version == p.Version || apptransaction.ValidateDevUpgrade(item.Version, p.Version) != nil {
-				return out, fmt.Errorf("package is not a forward Dev upgrade: %s", p.Name)
+			if item.Version == p.Version || apptransaction.ValidateReleaseUpgrade(plan.Channel, item.Version, p.Version) != nil {
+				return out, fmt.Errorf("package is not a forward release upgrade: %s", p.Name)
 			}
 			rel := item.Release
 			if rel.Package != p.Name || rel.Version != p.Version || rel.SHA256 != p.SHA256 || rel.Asset != p.Asset || rel.SizeBytes != uint64(p.Size) || rel.Architecture != plan.Target || rel.Channel != plan.Channel {
@@ -285,9 +285,17 @@ func confirmedTransactionPlan(req appTransactionStartRequest, doc routerForgeRel
 	}
 	return preview.Plan, nil
 }
-func coreExecutionPolicyActive() bool { return coreExecutionConfigured() }
+func coreExecutionPolicyActive() bool {
+	// A Beta build must not silently use the old update route if its worker
+	// is missing. Explicit channel transitions retain their previous path.
+	return coreExecutionConfigured() || (normalizedReleaseChannel() == "beta" && coreWorkerMatchesSelectedRelease())
+}
+
+func coreWorkerMatchesSelectedRelease() bool {
+	return apptransaction.WorkerBuildMatches(version, runtime.GOARCH, normalizedReleaseChannel(), normalizedReleaseTarget())
+}
 func coreExecutionConfigured() bool {
-	return apptransaction.DeviceUpdateAvailable(version) && coreTransactionIntegration.enabled && coreTransactionIntegration.coordinator != nil && normalizedReleaseChannel() == "dev" && normalizedReleaseTarget() == "aarch64-3.10"
+	return apptransaction.DeviceUpdateAvailable(version) && coreTransactionIntegration.enabled && coreTransactionIntegration.coordinator != nil && coreWorkerMatchesSelectedRelease()
 }
 func coreLegacyOfficialUpdateBlocked(item catalogItem, action string) bool {
 	if !coreExecutionPolicyActive() || action != "update" {
@@ -371,7 +379,7 @@ func registerCoreAppTransactionHandlers(mux *http.ServeMux, auth *authManager) {
 			return
 		}
 		if !coreTransactionIntegration.enabled {
-			writeCatalogJSON(w, http.StatusNotImplemented, map[string]any{"execution_available": false, "error": "Dev ARM64 transaction integration unavailable"})
+			writeCatalogJSON(w, http.StatusNotImplemented, map[string]any{"execution_available": false, "error": "release transaction integration unavailable"})
 			return
 		}
 		if coreTransactionIntegration.coordinator == nil {
@@ -398,7 +406,7 @@ func registerCoreAppTransactionHandlers(mux *http.ServeMux, auth *authManager) {
 		}
 		doc, releaseStatus := routerForgeReleaseSnapshot()
 		commit, eligible := coreTransactionEligibleSelection(doc, releaseStatus, readCatalog().Modules)
-		if normalizedReleaseChannel() != "dev" || normalizedReleaseTarget() != "aarch64-3.10" {
+		if !coreWorkerMatchesSelectedRelease() {
 			commit = ""
 			eligible = nil
 		}
@@ -415,8 +423,8 @@ func registerCoreAppTransactionHandlers(mux *http.ServeMux, auth *authManager) {
 			writeCatalogJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "POST required"})
 			return
 		}
-		if !coreTransactionIntegration.enabled || normalizedReleaseChannel() != "dev" || normalizedReleaseTarget() != "aarch64-3.10" {
-			writeCatalogJSON(w, http.StatusNotImplemented, map[string]any{"execution_available": false, "error": "Dev ARM64 transaction integration unavailable"})
+		if !coreTransactionIntegration.enabled || !coreWorkerMatchesSelectedRelease() {
+			writeCatalogJSON(w, http.StatusNotImplemented, map[string]any{"execution_available": false, "error": "release transaction integration unavailable"})
 			return
 		}
 		if coreTransactionIntegration.coordinator == nil {

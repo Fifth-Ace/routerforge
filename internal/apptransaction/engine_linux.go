@@ -52,14 +52,14 @@ type Plan struct {
 }
 
 func (p Plan) validate() error {
-	if !token.MatchString(p.ID) || !commit.MatchString(p.Commit) || p.Channel != "dev" || p.Target != "aarch64-3.10" || len(p.Packages) == 0 || len(p.Packages) > 12 {
-		return errors.New("invalid dev plan identity")
+	if !token.MatchString(p.ID) || !commit.MatchString(p.Commit) || !ReleasePlanTargetSupported(p.Channel, p.Target) || len(p.Packages) == 0 || len(p.Packages) > 12 {
+		return errors.New("invalid release plan identity")
 	}
 	seen := map[string]bool{}
 	last := 0
 	version := p.Packages[0].Version
-	// All packages must be from the same exact rolling Dev release.
-	if !regexp.MustCompile(`^1~dev\.r[0-9]+\.[a-f0-9]{12}$`).MatchString(version) || !strings.HasSuffix(version, "."+p.Commit[:12]) {
+	// Dev is a single rolling version. Beta packages are versioned independently.
+	if p.Channel == "dev" && (!regexp.MustCompile(`^1~dev\.r[0-9]+\.[a-f0-9]{12}$`).MatchString(version) || !strings.HasSuffix(version, "."+p.Commit[:12])) {
 		return errors.New("invalid dev release version")
 	}
 	for _, v := range p.Packages {
@@ -70,8 +70,8 @@ func (p Plan) validate() error {
 		if v.Name == "routerforge-core" {
 			priority = 2
 		}
-		expected := v.Name + "_" + strings.ReplaceAll(version, "~", "-") + "_" + p.Target + ".ipk"
-		if !releasePackageAllowed(v.Name) || seen[v.Name] || v.Version != version || v.Asset != expected || !digest.MatchString(v.SHA256) || v.Size <= 0 || v.Size > 64<<20 || priority < last {
+		expected := v.Name + "_" + strings.ReplaceAll(v.Version, "~", "-") + "_" + p.Target + ".ipk"
+		if !releasePackageAllowed(v.Name) || seen[v.Name] || (p.Channel == "dev" && v.Version != version) || (p.Channel == "beta" && !betaPackageVersion(v.Version)) || v.Asset != expected || !digest.MatchString(v.SHA256) || v.Size <= 0 || v.Size > 64<<20 || priority < last {
 			return fmt.Errorf("invalid package plan: %s", v.Name)
 		}
 		seen[v.Name] = true

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "registry_id": "routerforge-community",
   "brand": "RouterForge",
-  "revision": "6cba2fb8f462f96ede446110bb7dc32b3b2107c347c4590559bd4dea58076f84",
+  "revision": "ca781a3fbb1ec68095d468c64b6f07e099b826d0d58f1b57b3e476c735c5d868",
   "entries": [
     {
       "id": "adguardhome-keenetic",
@@ -1742,7 +1742,7 @@
         "hints": [
           "RouterForge Core",
           "Entware",
-          "Dev ARM64"
+          "RouterForge Dev / Beta"
         ]
       },
       "install": {
@@ -1805,13 +1805,13 @@
         }
       },
       "manifest_id": "server-manager",
-      "manifest_sha256": "b9e9945ae5e5b6925acb4889a57efbb60c973065e584065b17f0e3a9aaf22c45",
+      "manifest_sha256": "a4c2d6b2a92eef280396ee8451c5a1af10cf817573b55d24e219135d5fc88556",
       "manifest_source": "marketplace/submissions/server-manager.json",
       "registry_source": "routerforge-community",
       "trust": {
         "status": "official",
         "reviewed_by": "routerforge",
-        "note": "Official optional Dev module."
+        "note": "Official optional Dev and Beta module."
       }
     },
     {

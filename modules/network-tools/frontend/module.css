@@ -416,7 +416,3 @@ summary:focus-visible {
     flex-wrap:wrap;
   }
 }
-
-/* Five native tabs, compact on desktop; scroll only on small screens. */
-.nt-tabs .nt-tab{flex:1 0 124px;min-width:124px;padding-inline:10px;white-space:normal}
-@media(max-width:760px){.nt-tabs .nt-tab{flex:0 0 140px}}

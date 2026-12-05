@@ -27,12 +27,33 @@ PY
 cat > "$WORK/check.sh" <<'LAB'
 #!/bin/sh
 set -eu
-mkdir -p /opt/etc /opt/var/opkg-lists
+# Same disposable layout as the already accepted real OPKG lab.
+umask 077
+mkdir -p /opt/bin /opt/etc/init.d /opt/etc/routerforge /opt/var/lock /opt/var/run /opt/lib/opkg/info /opt/var/opkg-lists /opt/tmp
+for d in /opt/tmp /opt/var/lock /opt/lib/opkg /opt/var/opkg-lists; do
+    test -d "$d" && test -w "$d"
+done
+printf '%s\n' 'OPKG_LAB_LAYOUT: PASS'
 printf 'dest root /\nlists_dir ext /opt/var/opkg-lists\narch all 1\narch aarch64-3.10 100\n' >/opt/etc/opkg.conf
+/lab/opkg --version
+compare_expect() {
+    expected="$1"; shift
+    rc=0
+    /lab/opkg compare-versions "$@" || rc=$?
+    if [ "$rc" -ne "$expected" ]; then
+        printf 'OPKG_COMPARE_FAIL: %s %s %s / expected=%s actual=%s\n' "$1" "$2" "$3" "$expected" "$rc" >&2
+        exit 1
+    fi
+}
+# Prove the comparator's true/false status contract, including equality.
+compare_expect 0 1.0.0 = 1.0.0
+compare_expect 0 1.0.0 '<<' 1.0.1
+compare_expect 1 1.0.1 '<<' 1.0.0
+compare_expect 1 1.0.0 '<<' 1.0.0
 n=0
 while read -r old new; do
-    /lab/opkg compare-versions "$old" '<' "$new"
-    if /lab/opkg compare-versions "$new" '<' "$old"; then echo 'REVERSED_VERSION_ADMITTED'; exit 1; fi
+    compare_expect 0 "$old" '<<' "$new"
+    compare_expect 1 "$new" '<<' "$old"
     n=$((n+1))
     printf 'OPKG_VERSION_ORDER: PASS / %s -> %s\n' "$old" "$new"
 done </lab/order.tsv

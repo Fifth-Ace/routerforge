@@ -110,6 +110,9 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_stable_train_p51.py' -v
       - name: Verify Beta component version matrix
         run: python3 -m unittest discover -s tests -p test_beta_release.py -v
+      - name: Early isolated Beta OPKG version gate
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/dev' && contains(github.event.head_commit.message, '[rf-beta-opkg-gate]')) || (github.event_name == 'workflow_dispatch' && inputs.full_release == true && (inputs.publish_beta == true || inputs.beta_validate_only == true))
+        run: bash scripts/verify-beta-opkg-order.sh
 
   test:
     needs: [preflight, changes]

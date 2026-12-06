@@ -945,10 +945,10 @@ func (a *API) Handler() http.Handler {
 		if name == "" {
 			name = "index.html"
 		}
-		// The independent DEV Lite frontend references two optional CSS assets.
+		// The independent DEV Lite frontend references optional CSS assets.
 		// Permit them only when the installed index actually references them;
 		// experimental Runtime and stale upgrade leftovers remain denied.
-		liteCSS := name == "p22-visual.css" || name == "p25-settings.css"
+		liteCSS := name == "p22-visual.css" || name == "p25-settings.css" || name == "routerforge-dns-router-svelte5.css"
 		if name != "index.html" && name != "svelte-mode.js" && name != "module.css" && !liteCSS {
 			http.NotFound(w, r)
 			return
@@ -977,7 +977,7 @@ func (a *API) Handler() http.Handler {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		case "svelte-mode.js":
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		case "module.css", "p22-visual.css", "p25-settings.css":
+		case "module.css", "p22-visual.css", "p25-settings.css", "routerforge-dns-router-svelte5.css":
 			w.Header().Set("Content-Type", "text/css; charset=utf-8")
 		}
 		_, _ = io.Copy(w, f)

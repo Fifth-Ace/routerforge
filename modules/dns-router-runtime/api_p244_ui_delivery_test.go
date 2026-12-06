@@ -178,3 +178,86 @@ func TestP244DevLiteReferencedStylesOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestF10GeneratedSvelteCSSDelivery(t *testing.T) {
+	const css = "routerforge-dns-router-svelte5.css"
+	const content = ".f10-overview{display:grid;gap:8px}"
+
+	// Use the real shipped DEV entrypoint, not a synthetic HTML fixture.
+	html, err := os.ReadFile(filepath.Join(
+		"..", "dns-router-lite", "frontend", "index.html",
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := `href="` + css + `"`
+	if !strings.Contains(string(html), link) {
+		t.Fatal("DEV HTML does not reference generated Svelte CSS")
+	}
+
+	dir := t.TempDir()
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write("index.html", string(html))
+	write(css, content)
+	write("unknown.css", "FORBIDDEN_CSS")
+
+	h := NewAPI(nil, dir).Handler()
+
+	request := func(method, path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(method, path, nil))
+		return w
+	}
+
+	for _, prefix := range []string{"/v1/ui/", "/ui/"} {
+		t.Run(prefix, func(t *testing.T) {
+			path := prefix + css
+			w := request(http.MethodGet, path)
+
+			if w.Code != http.StatusOK || w.Body.String() != content {
+				t.Fatalf("generated CSS not served: HTTP %d", w.Code)
+			}
+			if w.Header().Get("Content-Type") != "text/css; charset=utf-8" ||
+				w.Header().Get("X-Content-Type-Options") != "nosniff" ||
+				w.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("unsafe CSS delivery headers: %v", w.Header())
+			}
+
+			for _, method := range []string{
+				http.MethodPost, http.MethodPut, http.MethodDelete,
+			} {
+				if got := request(method, path).Code; got != http.StatusMethodNotAllowed {
+					t.Fatalf("%s CSS: HTTP %d", method, got)
+				}
+			}
+
+			// Even a referenced unknown file must not extend the allowlist.
+			write("index.html", strings.ReplaceAll(
+				string(html), link, `href="unknown.css"`,
+			))
+
+			if got := request(http.MethodGet, path).Code; got != http.StatusNotFound {
+				t.Fatalf("unreferenced generated CSS exposed: HTTP %d", got)
+			}
+			if got := request(http.MethodGet, prefix+"unknown.css").Code; got != http.StatusNotFound {
+				t.Fatalf("unknown referenced CSS exposed: HTTP %d", got)
+			}
+
+			write("index.html", string(html))
+
+			if err := os.Remove(filepath.Join(dir, css)); err != nil {
+				t.Fatal(err)
+			}
+			if got := request(http.MethodGet, path).Code; got != http.StatusNotFound {
+				t.Fatalf("missing generated CSS: HTTP %d", got)
+			}
+			write(css, content)
+		})
+	}
+}

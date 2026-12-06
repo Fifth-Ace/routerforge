@@ -109,3 +109,54 @@ body { color: var(--rf-text, var(--text, #f5f7fa)); }
   .events-view .event-details dl > div { grid-template-columns:minmax(0,1fr); gap:2px; }
   .events-view .event-list,.events-view .active-list { padding-left:10px; padding-right:10px; }
 }
+
+/* Events center: existing design tokens, a compact read-first workspace. */
+.events-view.events-center {gap:10px;}
+.events-center .event-settings {display:grid;gap:10px;min-width:0;}
+.events-center .event-settings[hidden],.events-center .event-extra-filters[hidden],.events-center .managed-settings[hidden] {display:none!important;}
+.events-center .event-settings>.panel,.events-center .managed-alerts {margin:0;}
+.events-center .active-problem-main .active-problem-message {font-size:13px;font-weight:500;}
+.events-center .active-problem-main small {color:var(--rf-muted);font-size:11px;}
+.events-center .active-list {padding:8px 12px;}
+.events-center .active-problem {padding:10px 12px;}
+.events-center .managed-alerts {gap:8px;padding:10px 12px;}
+.events-center .managed-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:7px;}
+.events-center .managed-cell {gap:4px;padding:8px;}
+.events-center .managed-normal-row {display:flex;align-items:baseline;justify-content:space-between;gap:6px;flex-wrap:wrap;border-top:1px solid var(--rf-border);padding-top:4px;}
+.events-center .managed-normal-row span {font-size:11px;overflow-wrap:anywhere;}
+.events-center .managed-normal-row strong {font-size:12px;white-space:nowrap;}
+.events-center .managed-settings {display:grid;gap:8px;}
+.events-center .managed-actions a {text-decoration:underline;text-underline-offset:2px;align-self:center;}
+.events-center .event-history .history-head {min-height:44px!important;padding:8px 12px;}
+.events-center .event-filters {padding:7px 12px;}
+.events-center .compact-event-list {display:grid;padding:0 12px;}
+.events-center .event-day {padding:9px 0 5px;color:var(--rf-muted);font-size:11px;font-weight:600;}
+.events-center .compact-event-list .event-row {display:block;padding:0;border-top:1px solid var(--rf-border);}
+.events-center .compact-event-details {margin:0;}
+.events-center .compact-event-details>summary.event-summary {list-style:none;display:grid;grid-template-columns:8px minmax(0,1.35fr) minmax(0,1fr) auto 12px;gap:10px;align-items:center;width:100%;min-height:39px;padding:7px 5px;border:0;border-radius:var(--rf-radius-control);background:transparent;color:var(--rf-text);font-size:12px;}
+.events-center .event-summary::-webkit-details-marker {display:none;}
+.events-center .event-summary:hover {background:var(--rf-hover);}
+.events-center .event-summary .event-marker {margin:0;}
+.events-center .event-summary .event-title {margin:0;font-size:13px;overflow-wrap:anywhere;}
+.events-center .event-summary .event-meta {font-size:11px;gap:5px;overflow-wrap:anywhere;}
+.events-center .event-summary .event-kind {padding:2px 5px;font-size:10px;}
+.events-center .event-summary time {font:11px/1.35 var(--font-mono);color:var(--rf-muted);white-space:nowrap;}
+.events-center .event-chevron {font-size:17px;color:var(--rf-muted);line-height:1;text-align:center;}
+.events-center .compact-event-details[open] .event-chevron {transform:rotate(90deg);}
+.events-center .compact-event-details[open]>summary {background:var(--rf-surface-2);}
+.events-center .event-expanded {padding:8px 12px 10px 23px;}
+.events-center .event-expanded .event-actions:empty {display:none;}
+.events-center .event-expanded>small {color:var(--rf-muted);font-size:11px;}
+.events-center .event-more {display:flex;justify-content:center;padding:10px 12px;border-top:1px solid var(--rf-border);}
+.events-center .event-history-note {padding:7px 12px;margin:0;color:var(--rf-muted);font-size:11px;border-top:1px solid var(--rf-border);}
+.events-center .event-history-note.events-error {color:var(--warn);}
+@media (max-width:760px) {
+  .events-center .compact-event-list {padding:0 8px;}
+  .events-center .compact-event-details>summary.event-summary {grid-template-columns:8px minmax(0,1fr) auto 10px;gap:4px 8px;}
+  .events-center .event-summary .event-marker {grid-column:1;grid-row:1;}
+  .events-center .event-summary .event-title {grid-column:2;grid-row:1;}
+  .events-center .event-summary .event-meta {grid-column:2/4;grid-row:2;}
+  .events-center .event-summary time {grid-column:3;grid-row:1;}
+  .events-center .event-summary .event-chevron {grid-column:4;grid-row:1;}
+  .events-center .event-expanded {padding:7px 5px 9px 16px;}
+}

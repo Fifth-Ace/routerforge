@@ -60,6 +60,7 @@ func registerAdminConfigVaultRoutes(mux *http.ServeMux) {
 	registerAdminRecoveryRoutes(mux)
 	registerRecoveryNativeRoutes(mux)
 	registerRecoveryStorageRoutes(mux)
+	registerUniversalBackupRoutes(mux)
 	mux.HandleFunc("/v1/maintenance/config-vault", getOnly(handleAdminConfigVaultOverview))
 	mux.HandleFunc("/v1/maintenance/config-vault/", getOnly(handleAdminConfigVaultGet))
 	mux.HandleFunc("/v1/maintenance/config-vault-diff", getOnly(handleAdminConfigVaultDiff))

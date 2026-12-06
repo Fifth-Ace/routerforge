@@ -74,6 +74,9 @@ assert p.is_file() and p.stat().st_size > 0
         write(ui / 'index.html', '<html><script defer src="svelte-mode.js"></script></html>')
         write(ui / 'module.css', 'body{display:block}')
         if channel == 'dev':
+            write(ui / 'index.html',
+                  '<html><link rel="stylesheet" href="routerforge-dns-router-svelte5.css">'
+                  '<script defer src="svelte-mode.js"></script></html>')
             write(ui / 'p22-visual.css', 'body{display:block}')
             write(ui / 'p25-settings.css', 'body{display:block}')
         else:
@@ -97,6 +100,11 @@ python3 - <<'PY_MOCK_JS'
 from pathlib import Path
 kind = 'DNS_LITE_SVELTE_MODE_MOUNT_MISSING' if 'dns-router-lite' in str(Path.cwd()) else 'DNS_RUNTIME_APP_MOUNT_MISSING'
 Path('build/svelte-mode.js').write_text('// ' + kind + '\\n' + 'x' * 3500)
+import os
+css = Path('build/routerforge-dns-router-svelte5.css')
+css.unlink(missing_ok=True)
+if kind.startswith('DNS_LITE_') and os.environ.get('RF_TEST_CSS_MISSING') != '1':
+    css.write_text('.fixture-svelte{display:block}', encoding='utf-8')
 PY_MOCK_JS
 ''', True)
     env = dict(os.environ, PATH=str(fake_bin) + os.pathsep + os.environ.get('PATH', ''),
@@ -192,6 +200,17 @@ class DNSPackageStagingIntegrationTests(unittest.TestCase):
             asset = files[ui + 'svelte-mode.js']
             self.assertIn(('DNS_LITE_' if channel == 'dev' else 'DNS_RUNTIME_').encode(), asset)
             modes = package_ui_modes(out)
+            css = ui + 'routerforge-dns-router-svelte5.css'
+            if channel == 'dev':
+                self.assertEqual(b'.fixture-svelte{display:block}', files[css])
+                self.assertTrue(modes[css] & 0o004)
+                self.assertIn(b'href="routerforge-dns-router-svelte5.css"',
+                              files[ui + 'index.html'])
+                self.assertIn('DNS_LITE_SVELTE_CSS_IPK: PASS', out_a)
+            else:
+                self.assertNotIn(css, files)
+                self.assertNotIn(b'routerforge-dns-router-svelte5.css',
+                                 files[ui + 'index.html'])
             for web_file in ('index.html', 'module.css', 'svelte-mode.js'):
                 self.assertTrue(modes[ui + web_file] & 0o004,
                                 f'UI asset lost world-readable mode: {web_file}')
@@ -221,6 +240,39 @@ class DNSPackageStagingIntegrationTests(unittest.TestCase):
         self.assert_no_work()
         retry = self.run_build('dev','0.0.0-p02-atomic')
         self.assertEqual(0,retry.returncode,retry.stdout+retry.stderr)
+
+    def test_missing_svelte_css_preserves_previous_output(self):
+        version = '0.0.0-p02-css-missing'
+        target = self.root / 'dist' / f'routerforge-dns-router_{version}_aarch64-3.10.ipk'
+        ok = self.run_build('dev', version)
+        self.assertEqual(0, ok.returncode, ok.stdout + ok.stderr)
+        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+
+        failed = self.run_build('dev', version, {'RF_TEST_CSS_MISSING': '1'})
+        self.assertNotEqual(0, failed.returncode)
+        self.assertIn('DNS_LITE_SVELTE_CSS_MISSING', failed.stdout + failed.stderr)
+        self.assertEqual(digest, hashlib.sha256(target.read_bytes()).hexdigest())
+        self.assert_no_work()
+
+    def test_missing_svelte_css_reference_preserves_previous_output(self):
+        version = '0.0.0-p02-css-reference'
+        target = self.root / 'dist' / f'routerforge-dns-router_{version}_aarch64-3.10.ipk'
+        ok = self.run_build('dev', version)
+        self.assertEqual(0, ok.returncode, ok.stdout + ok.stderr)
+        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+
+        html = self.root / 'modules/dns-router-lite/frontend/index.html'
+        old = html.read_text(encoding='utf-8')
+        link = '<link rel="stylesheet" href="routerforge-dns-router-svelte5.css">'
+        self.assertIn(link, old)
+        html.write_text(old.replace(link, ''), encoding='utf-8')
+
+        failed = self.run_build('dev', version)
+        self.assertNotEqual(0, failed.returncode)
+        self.assertIn('DNS_LITE_SVELTE_CSS_IPK_MISSING',
+                      failed.stdout + failed.stderr)
+        self.assertEqual(digest, hashlib.sha256(target.read_bytes()).hexdigest())
+        self.assert_no_work()
 
     def test_symlink_output_lock_refused(self):
         dist=self.root/'dist';dist.mkdir(parents=True,exist_ok=True)

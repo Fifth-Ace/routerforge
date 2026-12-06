@@ -48,12 +48,13 @@ type doctorSmartBaseline struct {
 	Health   string            `json:"health"`
 }
 type doctorHistoryDocument struct {
-	Version        int                                 `json:"version"`
-	Events         []doctorHealthEvent                 `json:"events"`
-	Seen           []string                            `json:"seen"`
-	Temperatures   map[string][]doctorTemperaturePoint `json:"temperatures"`
-	Smart          map[string]doctorSmartBaseline      `json:"smart"`
-	DiskIdentities map[string]string                   `json:"disk_identities,omitempty"`
+	SmartHistoryF11 map[string][]f11SmartSample         `json:"smart_history_f11,omitempty"`
+	Version         int                                 `json:"version"`
+	Events          []doctorHealthEvent                 `json:"events"`
+	Seen            []string                            `json:"seen"`
+	Temperatures    map[string][]doctorTemperaturePoint `json:"temperatures"`
+	Smart           map[string]doctorSmartBaseline      `json:"smart"`
+	DiskIdentities  map[string]string                   `json:"disk_identities,omitempty"`
 }
 
 var doctorHistory = struct {
@@ -118,6 +119,7 @@ func doctorHistoryLoadLocked() {
 	if len(loaded.Smart) > 16 {
 		loaded.Smart = map[string]doctorSmartBaseline{}
 	}
+	f11PruneSMART(&loaded)
 	doctorHistory.document = loaded
 }
 
@@ -164,6 +166,8 @@ func doctorKernelKind(line string) (string, string, bool) {
 		return "read_only", "critical", true
 	case strings.Contains(l, "buffer i/o error"), strings.Contains(l, "i/o error"), strings.Contains(l, "blk_update_request") && strings.Contains(l, "error"), strings.Contains(l, "critical medium error"):
 		return "io_error", "critical", true
+	case (strings.Contains(l, "cifs") || strings.Contains(l, "smb3")) && (strings.Contains(l, "server not responding") || strings.Contains(l, "reconnect failed") || strings.Contains(l, "i/o error")):
+		return "smb_error", "warning", true
 	case strings.Contains(l, "usb") && strings.Contains(l, "disconnect"):
 		return "usb_disconnect", "warning", true
 	case strings.Contains(l, "reset") && strings.Contains(l, "usb device"):
@@ -361,6 +365,16 @@ func doctorHistoryAugment(view *doctorView, now time.Time) {
 			}
 		}
 	}
+	idsF11 := make([]string, 0, len(view.Disks))
+	for _, disk := range view.Disks {
+		idsF11 = append(idsF11, disk.ID)
+	}
+	for i := range view.Disks {
+		d := &view.Disks[i]
+		if f11StableID(d.ID, idsF11) {
+			d.SmartHistoryF11 = append([]f11SmartSample{}, doctorHistory.document.SmartHistoryF11[f11SmartKey(d.ID)]...)
+		}
+	}
 	view.History = append([]doctorHealthEvent(nil), doctorHistory.document.Events...)
 	if view.History == nil {
 		view.History = []doctorHealthEvent{}
@@ -407,6 +421,7 @@ func doctorRememberSMART(res doctorSmartResult) {
 	if res.DiskIdentity != "" && identity != res.DiskIdentity {
 		return // The probe completed on a device that has since been replaced.
 	}
+	stableF11 := f11StableID(identity, f11CurrentDiskIDs())
 	baselineID := "smart:" + identity
 	doctorHistory.Lock()
 	defer doctorHistory.Unlock()
@@ -431,6 +446,9 @@ func doctorRememberSMART(res doctorSmartResult) {
 		if doctorHistoryAddLocked(e) {
 			dirty = true
 		}
+	}
+	if stableF11 && !res.Cached {
+		f11SmartAppend(&doctorHistory.document, identity, f11SmartSample{At: res.CheckedAt, Health: res.Health, Counters: counters})
 	}
 	doctorHistory.document.Smart[baselineID] = doctorSmartBaseline{Counters: counters, Health: res.Health}
 	dirty = true

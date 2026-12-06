@@ -93,12 +93,15 @@ type mountHistory struct {
 	points []Point
 }
 type diskState struct {
-	id       string
-	at       time.Time
-	counters *Counters
-	mounts   map[string]mountHistory
+	stable    bool
+	ioHistory []IOPoint
+	id        string
+	at        time.Time
+	counters  *Counters
+	mounts    map[string]mountHistory
 }
 type Observation struct {
+	IOHistory      []IOPoint           `json:"io_history,omitempty"`
 	IO             *IO                 `json:"io"`
 	Capacity       map[string]Capacity `json:"capacity"`
 	IdentityStable bool                `json:"identity_stable"`
@@ -131,10 +134,19 @@ func (t *Tracker) Observe(now time.Time, devices map[string]string, stats map[st
 		stable := strings.HasPrefix(id, "hw:") && len(id) > 3 && ids[id] == 1
 		o := Observation{Capacity: map[string]Capacity{}, IdentityStable: stable}
 		old := t.states[dev]
-		if !stable || old.id != id || now.Before(old.at) {
+		if !stable || !old.stable || old.id != id || now.Before(old.at) {
 			old = diskState{}
+			if stable {
+				for oldDev, prior := range t.states {
+					if oldDev != dev && prior.stable && prior.id == id && devices[oldDev] != id && !now.Before(prior.at) {
+						old = prior
+						old.counters = nil // rename: no delta across device path change
+						break
+					}
+				}
+			}
 		}
-		s := diskState{id: id, at: now, mounts: map[string]mountHistory{}}
+		s := diskState{id: id, at: now, stable: stable, mounts: map[string]mountHistory{}}
 		if c, ok := stats[dev]; ok && stable {
 			s.counters = &c
 			if old.counters != nil {
@@ -154,7 +166,8 @@ func (t *Tracker) Observe(now time.Time, devices map[string]string, stats map[st
 				if m.Total == 0 || m.Available > m.Total {
 					continue
 				}
-				h := old.mounts[m.Key]
+				key := remapMountKeyF11(m.Key, dev)
+				h := old.mounts[key]
 				if h.total != m.Total {
 					h = mountHistory{total: m.Total}
 				}
@@ -171,7 +184,7 @@ func (t *Tracker) Observe(now time.Time, devices map[string]string, stats map[st
 					p = p[len(p)-96:]
 				}
 				h.points = p
-				s.mounts[m.Key] = h
+				s.mounts[key] = h
 				cap := Capacity{Points: append([]Point{}, p...)}
 				if len(p) >= 4 {
 					first, last := p[0], p[len(p)-1]
@@ -187,6 +200,10 @@ func (t *Tracker) Observe(now time.Time, devices map[string]string, stats map[st
 				}
 				o.Capacity[m.Key] = cap
 			}
+		}
+		if stable {
+			s.ioHistory = appendIOF11(old.ioHistory, now, o.IO)
+			o.IOHistory = append([]IOPoint{}, s.ioHistory...)
 		}
 		next[dev] = s
 		out[dev] = o

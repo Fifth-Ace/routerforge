@@ -246,6 +246,23 @@ func (s *moduleServer) Serve() error {
 		defer close(stopDoctor)
 		go doctorBackground(stopDoctor)
 	}
+	if s.id == "network" && s.network != nil {
+		stopNetworkF12 := make(chan struct{})
+		defer close(stopNetworkF12)
+		go func() {
+			ticker := time.NewTicker(15 * time.Second)
+			defer ticker.Stop()
+			s.network.sample()
+			for {
+				select {
+				case <-stopNetworkF12:
+					return
+				case <-ticker.C:
+					s.network.sample()
+				}
+			}
+		}()
+	}
 	httpServer := &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 3 * time.Second,

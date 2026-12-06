@@ -54,18 +54,19 @@ type doctorMount struct {
 	InodesTotal    *uint64 `json:"inodes_total,omitempty"`
 }
 type doctorDisk struct {
-	Observation *storageobserve.Observation `json:"observation,omitempty"`
-	ID          string                      `json:"id"`
-	Device      string                      `json:"device"`
-	Model       string                      `json:"model,omitempty"`
-	Vendor      string                      `json:"vendor,omitempty"`
-	Transport   string                      `json:"transport,omitempty"`
-	SizeBytes   uint64                      `json:"size_bytes"`
-	Removable   bool                        `json:"removable"`
-	ReadOnly    bool                        `json:"read_only"`
-	Entware     bool                        `json:"entware"`
-	Mounts      []doctorMount               `json:"mounts"`
-	Partitions  []string                    `json:"partitions"`
+	SmartHistoryF11 []f11SmartSample            `json:"smart_history_f11,omitempty"`
+	Observation     *storageobserve.Observation `json:"observation,omitempty"`
+	ID              string                      `json:"id"`
+	Device          string                      `json:"device"`
+	Model           string                      `json:"model,omitempty"`
+	Vendor          string                      `json:"vendor,omitempty"`
+	Transport       string                      `json:"transport,omitempty"`
+	SizeBytes       uint64                      `json:"size_bytes"`
+	Removable       bool                        `json:"removable"`
+	ReadOnly        bool                        `json:"read_only"`
+	Entware         bool                        `json:"entware"`
+	Mounts          []doctorMount               `json:"mounts"`
+	Partitions      []string                    `json:"partitions"`
 }
 type doctorEntware struct {
 	Mounted          bool   `json:"mounted"`
@@ -83,6 +84,7 @@ type doctorIncident struct {
 	Detail string    `json:"detail"`
 }
 type doctorView struct {
+	SMBF11                 f11SMBEvidence                      `json:"smb_f11"`
 	Disks                  []doctorDisk                        `json:"disks"`
 	Entware                doctorEntware                       `json:"entware"`
 	Incidents              []doctorIncident                    `json:"incidents"`
@@ -217,6 +219,7 @@ func doctorSnapshot(now time.Time) doctorView {
 	result.Incidents = append(result.Incidents, doctorTracker.events...)
 	doctorTracker.Unlock()
 	_ = entwareMount
+	result.SMBF11 = f11SMB(mounts)
 	doctorHistoryAugment(&result, now)
 	augmentStorageE10(&result, now)
 	return result

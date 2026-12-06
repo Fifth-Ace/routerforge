@@ -10,6 +10,8 @@
   import { bytes, fmtDuration, fmtInt } from '$lib/utils.js';
   import { t } from '$lib/i18n/index.js';
   import EventsPane from './EventsPane.svelte';
+  import F11StorageHistory from './F11StorageHistory.svelte';
+  import F12NetworkHistory from './F12NetworkHistory.svelte';
   import { SMART_DRIVER_CHOICES, smartDriverDiskKey, readSmartDriverPreferences, getSmartDriverPreference, setSmartDriverPreference } from './smart-driver-preferences.js';
 
   const moduleDefs = [
@@ -692,6 +694,7 @@
                       {/each}
                       <small>{doctorTr('Наблюдения в памяти, штатный сбор Storage Doctor. SMART автоматически не запускается.','In-memory observations, existing Storage Doctor sampling. No automatic SMART.')}</small>
                     {/if}
+                    <F11StorageHistory {disk} doctor={data.doctor} tr={doctorTr} {bytes}/>
                     <div class="rf-doctor-mount"><span>{doctorTr('Устройство','Device')}</span><strong>{disk.device}</strong></div>
                     <div class="rf-doctor-mount"><span>{doctorTr('Разделы','Partitions')}</span><strong>{disk.partitions?.join(', ') || '—'}</strong></div>
                     {#each disk.mounts || [] as mount (`detail:${mount.mount}`)}
@@ -760,7 +763,10 @@
         </details>
       </section>
     {/if}
-    <details class="rf-doctor-extras" bind:open={storageTechnicalOpen}>
+     {#if data.doctor?.smb_f11}
+       <section class="panel"><div class="panel-head"><div><strong>SMB / CIFS</strong><span>{doctorTr('Локальные признаки; доступность ресурсов не проверялась.','Local evidence; share reachability has not been tested.')}</span></div></div><div class="info-row"><div><strong>TCP 445</strong></div><div class="info-value">{data.doctor.smb_f11.tcp445_listening===true?doctorTr('Слушатель обнаружен','Listener observed'):data.doctor.smb_f11.tcp445_listening===false?doctorTr('Слушатель не обнаружен','No listener observed'):doctorTr('Неизвестно','Unknown')}</div></div><div class="info-row"><div><strong>{doctorTr('Локальные точки монтирования SMB','Local SMB mountpoints')}</strong></div><div class="info-value">{data.doctor.smb_f11.mounted_clients?.join(' · ')||'—'}</div></div></section>
+     {/if}
+     <details class="rf-doctor-extras" bind:open={storageTechnicalOpen}>
       <summary>{doctorTr('Техническая статистика дисков и файловых систем','Technical disk and filesystem statistics')}</summary>
     <section class="panel table-panel">
       <div class="panel-head"><div><strong>{t(locale, 'monitoring.storage.title')}</strong><span>{t(locale, 'monitoring.storage.subtitle')}</span></div></div>
@@ -814,6 +820,7 @@
     </details>
 
   {:else if tab === 'network' && data.summary}
+    <F12NetworkHistory interfaces={visibleInterfaces} tr={doctorTr} {bytes}/>
     <section class="metric-grid module-metric-grid">
       <div class="metric-card"><span>{t(locale, 'monitoring.network.activeInterfaces')}</span><strong>{fmtInt(data.summary.interface_count || 0)}</strong><small>{advanced ? t(locale, 'monitoring.network.systemCount', { count: fmtInt(data.summary.system_interface_count || 0, locale) }) : ''}</small></div>
       <div class="metric-card"><span>{t(locale, 'monitoring.network.conntrack')}</span><strong>{fmtInt(data.summary.conntrack_count || 0)}</strong><small>{t(locale, 'monitoring.network.max', { value: fmtInt(data.summary.conntrack_max || 0) })}</small></div>

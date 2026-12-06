@@ -1,0 +1,26 @@
+<script>
+ export let disk;
+ export let doctor;
+ export let tr;
+ export let bytes;
+ let period=24;
+ let metric='busy';
+ const timeOK=(at,h)=>{const v=Date.parse(at);return Number.isFinite(v)&&v<=Date.now()&&v>=Date.now()-h*3600000};
+ const fmt=v=>v==null?'—':Number(v).toFixed(1);
+ function path(points,h){const p=points.filter(v=>Number.isFinite(v.y));if(!p.length)return '';const ys=p.map(v=>v.y),min=Math.min(...ys),max=Math.max(...ys);let prev=null;return p.map(v=>{const x=8+304*(v.x-(Date.now()-h*3600000))/(h*3600000),y=68-60*(v.y-min)/(max-min||1);const cmd=prev!==null&&v.x-prev< (v.gap||20*60000)?'L':'M';prev=v.x;return `${cmd}${x.toFixed(2)},${y.toFixed(2)}`}).join(' ')}
+ $: obs=disk?.observation;
+ $: io=(obs?.io_history||[]).filter(v=>timeOK(v.at,period));
+ $: mounts=(disk?.mounts||[]).map(m=>({mount:m.mount,points:(obs?.capacity?.[m.device+'|'+m.mount]?.points||[]).filter(v=>timeOK(v.at,period))}));
+ $: temp=(doctor?.temperature_history?.[disk?.device]||[]).filter(v=>timeOK(v.at,period));
+ $: smart=(disk?.smart_history_f11||[]).slice().reverse();
+ $: ioChart=io.map(v=>({x:Date.parse(v.at),y:metric==='busy'?v.io?.busy_pct:metric==='read'?v.io?.read_await_ms:v.io?.write_await_ms,gap:12*60000}));
+</script>
+<div class="f11-history">
+ <div class="f11-head"><strong>{tr('История накопителя','Drive history')}</strong><select aria-label={tr('Период','Period')} bind:value={period}><option value={1}>1 {tr('ч','h')}</option><option value={6}>6 {tr('ч','h')}</option><option value={24}>24 {tr('ч','h')}</option></select></div>
+ <small>{obs?.identity_stable?tr('Уникальный аппаратный ID. I/O и ёмкость — история в памяти процесса.','Unique hardware ID. I/O and capacity are process-memory history.'):tr('Устойчивый ID не подтверждён: объединение истории запрещено.','Stable identity unconfirmed: history is not merged.')}</small>
+ {#each mounts as m (m.mount)}<div class="f11-chart"><div class="f11-head"><strong>{m.mount} · {tr('Свободное место','Free space')}</strong><small>{m.points.length} {tr('замеров','samples')}</small></div>{#if m.points.length}<div>{bytes(m.points[0].available_bytes)} → {bytes(m.points[m.points.length-1].available_bytes)}</div>{#if m.points.length>1}<svg viewBox="0 0 320 76" role="img" aria-label={tr('Динамика свободного места','Free space trend')}><path d={path(m.points.map(v=>({x:Date.parse(v.at),y:v.available_bytes,gap:35*60000})),period)} stroke="currentColor" stroke-width="2" fill="none"/></svg>{/if}{:else}<small>{tr('Нет измерений за период','No samples in period')}</small>{/if}</div>{/each}
+ <div class="f11-chart"><div class="f11-head"><strong>I/O</strong><select aria-label={tr('Метрика I/O','I/O metric')} bind:value={metric}><option value="busy">{tr('Занятость, %','Busy, %')}</option><option value="read">{tr('Чтение, мс','Read, ms')}</option><option value="write">{tr('Запись, мс','Write, ms')}</option></select></div>{#if ioChart.some(v=>Number.isFinite(v.y))}<svg viewBox="0 0 320 76" role="img" aria-label={tr('История I/O','I/O history')}><path d={path(ioChart,period)} stroke="currentColor" stroke-width="2" fill="none"/></svg><small>{ioChart.filter(v=>Number.isFinite(v.y)).length} {tr('измерений; последнее','samples; latest')}: {fmt(ioChart.filter(v=>Number.isFinite(v.y)).at(-1)?.y)}</small>{:else}<small>{tr('Нет сопоставимых измерений','No comparable measurements')}</small>{/if}</div>
+ <div class="f11-chart"><strong>{tr('Температура','Temperature')}</strong>{#if temp.length}<svg viewBox="0 0 320 76" role="img" aria-label={tr('История температуры','Temperature history')}><path d={path(temp.map(v=>({x:Date.parse(v.at),y:v.celsius,gap:25*60000})),period)} stroke="currentColor" stroke-width="2" fill="none"/></svg><small>{temp.length} {tr('замеров; последнее','samples; latest')}: {fmt(temp.at(-1)?.celsius)} °C</small>{:else}<small>{tr('Нет измерений','No measurements')}</small>{/if}</div>
+ <details><summary>{tr('История ручных SMART-проверок','Manual SMART history')} · {smart.length}/32</summary><small>{tr('Только фактические ручные проверки; фоновых SMART-запросов нет.','Actual manual checks only; no background SMART requests.')}</small>{#if smart.length}<div class="f11-table"><table><thead><tr><th>{tr('Время','Time')}</th><th>{tr('Статус','Health')}</th><th>{tr('Счётчики','Counters')}</th></tr></thead><tbody>{#each smart as s,i (i)}<tr><td>{new Date(s.at).toLocaleString()}</td><td>{s.health}</td><td>{Object.entries(s.counters||{}).map(([k,v])=>`${k}: ${v}`).join(' · ')||'—'}</td></tr>{/each}</tbody></table></div>{:else}<small>{tr('История появится после ручной проверки с уникальным ID.','History appears after a manual check with a unique ID.')}</small>{/if}</details>
+</div>
+<style>.f11-history{display:grid;gap:8px;min-width:0;margin:10px 0}.f11-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.f11-chart,details{border:1px solid var(--rfds-border,var(--border,#29313a));border-radius:8px;padding:10px;display:grid;gap:6px;min-width:0}small{font-size:12px;color:var(--rfds-muted,var(--muted,#8d98a4))}svg{width:100%;height:76px;color:var(--rfds-accent,var(--accent,#38bdf8));display:block}.f11-table{overflow:auto;max-height:250px}td,th{font-size:12px;white-space:normal;overflow-wrap:anywhere}select{max-width:100%}summary{cursor:pointer;font-size:13px;font-weight:600}</style>

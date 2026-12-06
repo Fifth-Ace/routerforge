@@ -11,6 +11,8 @@
   import NetworkFlowViews from './NetworkFlowViews.svelte';
   import NetworkProbeViews from './NetworkProbeViews.svelte';
   import DoctorWorkspace from './DoctorWorkspace.svelte';
+  import F12FlowIntelligence from './F12FlowIntelligence.svelte';
+  import F12ProbeIntelligence from './F12ProbeIntelligence.svelte';
 
   // Svelte owns DOM, theme mounting, resize and network adapter lifecycle.
   // runtime.js exports a pure adapter; no global RFNet and no document listeners.
@@ -30,6 +32,7 @@
   let state = $state({health:null,summary:null,doctor:null,interfaces:null,traceroute:null,route:null,flows:[],
     flowSource:'',flowEnrichment:{},flowGeneratedAt:'—',activeProbe:null,probeHistory:[],histories:{availability:[],rtt:[],loss:[],sessions:[]}});
   let flowLimit = $state(80);
+  let flowSamplesF12 = $state([]);
   let flowBusy = $state(false);
   let doctorBusy = $state(false);
   let probeBusy = $state(false);
@@ -93,12 +96,12 @@
     const checks=data.checks||[],probes=data.probes||{};
     let ok=0,rtts=[],loss=null;
     for(const kind of checks){const r=probes[kind]||{};if(r.ok)ok++;
-      if(kind==='ping'){const measured=r.rtt_measured_ms??r.rtt_avg_ms;if(typeof measured==='number'&&Number.isFinite(measured))rtts.push(measured);const measuredLoss=r.loss_measured_pct??r.loss_pct;if(typeof measuredLoss==='number'&&Number.isFinite(measuredLoss))loss=measuredLoss;}
+      if(kind==='ping'){const measured=r.rtt_measured_ms;if(typeof measured==='number'&&Number.isFinite(measured))rtts.push(measured);const measuredLoss=r.loss_measured_pct;if(typeof measuredLoss==='number'&&Number.isFinite(measuredLoss))loss=measuredLoss;}
     }
     const availability=checks.length?ok/checks.length*100:0;
     const rtt=rtts.length?rtts.reduce((a,b)=>a+b,0)/rtts.length:0;
-    putText('kpi-availability',availability.toFixed(1)+'%');
-    putText('kpi-rtt',rtt>0?rtt.toFixed(0)+' ms':'—');
+    putText('kpi-availability',checks.length?availability.toFixed(1)+'%':'—');
+    putText('kpi-rtt',rtts.length?rtt.toFixed(0)+' ms':'—');
     putText('kpi-loss',loss===null?'—':loss.toFixed(1)+'%');
     historyPoint('availability',checks.length?availability:null);historyPoint('rtt',rtts.length?rtt:null);historyPoint('loss',loss);
   }
@@ -149,7 +152,7 @@
   }
   function normalizeFlow(raw){const original=raw.original||{},reply=raw.reply||{},socket=raw.socket||{},policy=raw.policy||{},decision=policy.kernel_decision||{},route=raw.route||{};
     return {protocol:raw.protocol||'',state:raw.state||'ACTIVE',source:original.source||'',source_port:original.source_port||'',destination:original.destination||'',destination_port:original.destination_port||'',
-      packets:Number(original.packets||0)+Number(reply.packets||0),bytes:Number(original.bytes||0)+Number(reply.bytes||0),timeout_seconds:raw.timeout_seconds||0,
+      packets:Number(original.packets||0)+Number(reply.packets||0),bytes:(original.bytes==null&&reply.bytes==null)?null:Number(original.bytes||0)+Number(reply.bytes||0),timeout_seconds:raw.timeout_seconds||0,
       seen_at:state.flowGeneratedAt||'—',mark:raw.mark||'',process:socket.available?socket.process||'':'',pid:socket.available?Number(socket.pid||0):0,
       route_interface:decision.available?decision.interface||'':route.available?route.interface||'':'',_raw:raw};
   }
@@ -170,13 +173,14 @@
       if(input.sourceFilter.trim())params.source=input.sourceFilter.trim();if(input.destinationFilter.trim())params.destination=input.destinationFilter.trim();
       const data=await read('/flow-explorer',params);
       state.flowGeneratedAt=data.generated_at?new Date(data.generated_at).toLocaleTimeString(locale==='ru'?'ru-RU':'en-US'):'—';
+      flowSamplesF12=Array.isArray(data.history_f12)?data.history_f12.slice(-64):[];
       state.flows=(data.flows||[]).map(normalizeFlow);state.flowSource=data.source||'';state.flowEnrichment=data.enrichment||{};
       flowProtocols=unique(state.flows.map(f=>String(f.protocol||'').toUpperCase()));
       flowStates=unique(state.flows.map(f=>String(f.state||'ACTIVE').toUpperCase()));
       if(input.flowProtocol&&!flowProtocols.includes(input.flowProtocol))input.flowProtocol='';
       if(input.flowState&&!flowStates.includes(input.flowState))input.flowState='';
-      output['flow-results']='';putText('kpi-sessions',state.flows.length.toLocaleString(locale==='ru'?'ru-RU':'en-US'));
-      historyPoint('sessions',state.flows.length);
+      output['flow-results']='';putText('kpi-sessions',Number.isFinite(data.conntrack_count)?data.conntrack_count.toLocaleString(locale==='ru'?'ru-RU':'en-US'):'—');
+      historyPoint('sessions',data.conntrack_count);
     }catch(e){failIfMounted('flow-results',e);}finally{flowBusy=false;stamp('flow-updated');}
   }
   function clearFlowFilters(){Object.assign(input,{flowProtocol:'',flowState:'',flowSort:'recent',flowSearch:'',sourceFilter:'',destinationFilter:''});selectedFlow=null;flowLimit=80;void refreshFlows();}
@@ -209,8 +213,8 @@
     if(!views.includes(params.get('view')))try{const s=sessionStorage.getItem('rf-network-tools-view');if(views.includes(s))view=s;}catch(_){}
     probeKindChanged();
     void (async()=>{try{state.health=await read('/health');state.summary=await read('/summary');
-      putText('kpi-sessions',Number(state.summary?.active_sessions||0).toLocaleString(locale==='ru'?'ru-RU':'en-US'));
-      historyPoint('sessions',Number(state.summary?.active_sessions||0));
+      putText('kpi-sessions',Number.isFinite(state.summary?.conntrack_count)?state.summary.conntrack_count.toLocaleString(locale==='ru'?'ru-RU':'en-US'):'—');
+      historyPoint('sessions',state.summary?.conntrack_count);
       await refreshAll();}catch(e){if(mounted && e?.name !== 'AbortError') lastError=String(e.message||e);}})();
     const resized=()=>void height();window.addEventListener('resize',resized);
     if(typeof ResizeObserver!=='undefined'){resizeObserver=new ResizeObserver(resized);resizeObserver.observe(document.querySelector('.nt-page')||document.body);}
@@ -323,6 +327,7 @@
         <button class="nt-button primary" id="flow-refresh" data-i18n="refresh" onclick={refreshFlows} disabled={flowBusy}>{tr("refresh")}</button>
       </div>
       <div class="flow-summary" id="flow-summary"><NetworkFlowViews section="summary" list={flowList()} source={state.flowSource} enrichment={state.flowEnrichment} {lx} {tr} {fmtBytes} {flowKey}/></div>
+      <F12FlowIntelligence list={flowList()} samples={flowSamplesF12} {lx} {fmtBytes} onDoctor={target=>{input.doctorTarget=target;chooseView('doctor');}} onFilter={(dimension,value)=>{if(dimension==='source')input.sourceFilter=value;else if(dimension==='destination')input.destinationFilter=value;void refreshFlows();}}/>
       <div class="flow-detail" id="flow-detail"><NetworkFlowViews section="detail" selected={selectedFlow} {lx} {tr} {fmtBytes} {flowKey}/></div>
       <div class="nt-table-wrap" id="flow-results" role="grid"><NetworkFlowViews section="table" list={flowList()} selected={selectedFlow} limit={flowLimit} message={output["flow-results"]} {lx} {tr} {fmtBytes} {flowKey} onSelect={(flow) => { selectedFlow=flow; }}/></div>
       <div class="flow-footer"><button id="flow-more" data-i18n="moreFlows" onclick={moreFlows}>{tr("moreFlows")}</button><span id="flow-count">{`${lx('Показано: ','Showing: ')}${Math.min(flowLimit,flowList().length)} / ${flowList().length}`}</span></div>
@@ -341,7 +346,7 @@
         <button class="nt-button" id="probe-copy" type="button" onclick={copyProbe}>{lx("Копировать","Copy")}</button>
       </div>
       <PolicyPicker consumer="network" disabled={probeBusy} onChoose={values=>{if(probeBusy)return false;input.probeTarget=values[0];return true;}} />
-      <div class="probe-summary" id="probe-summary"><NetworkProbeViews section="summary" data={state.activeProbe} busy={probeBusy} message={output["probe-summary"]} {lx} {tr}/></div><div class="probe-history-title">{lx('Проверки текущего окна','Current window probes')}</div><details><summary>{lx('История Network Tools (до 64)','Network Tools history (up to 64)')}</summary><small>{lx('Ручные проверки всех окон, в памяти процесса. Содержит адреса целей; не входит в Support Bundle.','Manual probes from all windows, in process memory. Contains targets; not included in Support Bundle.')}</small><button type="button" class="nt-button compact" onclick={refreshServerProbes} disabled={serverProbeBusy}>{lx('Загрузить историю','Load history')}</button>{#if serverProbeError}<div role="alert">{serverProbeError}</div>{/if}<NetworkProbeViews section="history" history={serverProbeHistory.map(item=>({...item,at:new Date(item.at).toLocaleString()}))} {lx} {tr}/></details><div class="probe-history" id="probe-history"><NetworkProbeViews section="history" history={state.probeHistory} {lx} {tr}/></div><details class="probe-raw" id="probe-raw"><summary id="probe-raw-summary">{lx("Технические данны JSON","Raw JSON details")}</summary><pre class="nt-console" id="probe-output" data-i18n="probeReady">{output["probe-output"] || tr("probeReady")}</pre></details>
+      <div class="probe-summary" id="probe-summary"><NetworkProbeViews section="summary" data={state.activeProbe} busy={probeBusy} message={output["probe-summary"]} {lx} {tr}/></div><div class="probe-history-title">{lx('Проверки текущего окна','Current window probes')}</div><details><summary>{lx('История Network Tools (до 64)','Network Tools history (up to 64)')}</summary><small>{lx('Ручные проверки всех окон, в памяти процесса. Содержит адреса целей; не входит в Support Bundle.','Manual probes from all windows, in process memory. Contains targets; not included in Support Bundle.')}</small><button type="button" class="nt-button compact" onclick={refreshServerProbes} disabled={serverProbeBusy}>{lx('Загрузить историю','Load history')}</button>{#if serverProbeError}<div role="alert">{serverProbeError}</div>{/if}<F12ProbeIntelligence history={serverProbeHistory} {lx}/><NetworkProbeViews section="history" history={serverProbeHistory.map(item=>({...item,at:new Date(item.at).toLocaleString()}))} {lx} {tr}/></details><div class="probe-history" id="probe-history"><NetworkProbeViews section="history" history={state.probeHistory} {lx} {tr}/></div><details class="probe-raw" id="probe-raw"><summary id="probe-raw-summary">{lx("Технические данны JSON","Raw JSON details")}</summary><pre class="nt-console" id="probe-output" data-i18n="probeReady">{output["probe-output"] || tr("probeReady")}</pre></details>
     </article>
   </section>
   <section class="nt-view" id="panel-distributed" role="tabpanel" aria-labelledby="tab-distributed" data-panel="distributed" class:active={view==="distributed"} aria-hidden={view!=="distributed"}>

@@ -43,6 +43,8 @@ type wirelessStat struct {
 }
 
 type interfaceInfo struct {
+	KindF12             string        `json:"interface_kind_f12"`
+	DefaultRouteF12     *bool         `json:"default_route_f12"`
 	Name                string        `json:"name"`
 	DisplayName         string        `json:"display_name,omitempty"`
 	PrimaryAddress      string        `json:"primary_address,omitempty"`
@@ -93,12 +95,14 @@ type keeneticInterface struct {
 }
 
 type networkCollector struct {
-	mu       sync.RWMutex
-	interval time.Duration
-	previous map[string]netCounters
-	rates    map[string]netRate
-	sampled  time.Time
-	ready    bool
+	historyF12 f12NetworkHistory
+	lastF12    time.Time
+	mu         sync.RWMutex
+	interval   time.Duration
+	previous   map[string]netCounters
+	rates      map[string]netRate
+	sampled    time.Time
+	ready      bool
 
 	keenetic        *keeneticSnapshotCache[keeneticInterface]
 	keeneticNamesMu sync.Mutex
@@ -152,6 +156,7 @@ func (n *networkCollector) sample() {
 	n.rates = rates
 	n.sampled = now
 	n.ready = true
+	n.collectF12(now, current)
 }
 
 func (n *networkCollector) snapshot() (map[string]netRate, time.Time) {
@@ -204,6 +209,7 @@ func (n *networkCollector) cachedKeeneticSystemName(id string) string {
 }
 
 func (s *moduleServer) registerNetwork(mux *http.ServeMux) {
+	mux.HandleFunc("/v1/history-f12", getOnly(s.network.historyHandlerF12))
 	mux.HandleFunc("/v1/summary", getOnly(func(w http.ResponseWriter, _ *http.Request) {
 		rates, sampled := s.network.snapshot()
 		systemInterfaces := readInterfaces(rates)
@@ -267,6 +273,16 @@ func readNetCounters() map[string]netCounters {
 		if len(fields) < 16 {
 			continue
 		}
+		valid := true
+		for _, i := range []int{0, 1, 2, 3, 8, 9, 10, 11} {
+			if _, err := strconv.ParseUint(fields[i], 10, 64); err != nil {
+				valid = false
+				break
+			}
+		}
+		if !valid {
+			continue
+		}
 		u := func(i int) uint64 {
 			v, _ := strconv.ParseUint(fields[i], 10, 64)
 			return v
@@ -287,6 +303,7 @@ func readInterfaces(rates map[string]netRate) []interfaceInfo {
 		return nil
 	}
 
+	defaultRoutesF12, routesKnownF12 := f12DefaultRoutes()
 	out := make([]interfaceInfo, 0, len(ifaces))
 	for _, iface := range ifaces {
 		addresses, _ := iface.Addrs()
@@ -307,6 +324,17 @@ func readInterfaces(rates map[string]netRate) []interfaceInfo {
 			RXBytes:   counter.RXBytes, RXPackets: counter.RXPackets, RXErrors: counter.RXErrors, RXDrops: counter.RXDrops,
 			TXBytes: counter.TXBytes, TXPackets: counter.TXPackets, TXErrors: counter.TXErrors, TXDrops: counter.TXDrops,
 			Rate: rates[iface.Name],
+		}
+		item.KindF12 = f12InterfaceKind(iface.Name)
+		if routesKnownF12 {
+			present := false
+			for _, r := range defaultRoutesF12 {
+				if strings.HasPrefix(r, iface.Name+" via ") {
+					present = true
+					break
+				}
+			}
+			item.DefaultRouteF12 = &present
 		}
 		if stat, ok := wireless[iface.Name]; ok {
 			copyStat := stat

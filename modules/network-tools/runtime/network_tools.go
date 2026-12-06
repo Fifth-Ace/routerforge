@@ -91,12 +91,14 @@ func registerNetworkToolsRoutes(mux *http.ServeMux) {
 		flows, source := readFlows(512)
 		ifaces, _ := net.Interfaces()
 		writeJSON(w, http.StatusOK, map[string]any{
-			"interfaces":      len(ifaces),
-			"routes":          len(routes),
-			"active_sessions": len(flows),
-			"flow_source":     source,
-			"probe_engine":    true,
-			"mutation_api":    false,
+			"interfaces":        len(ifaces),
+			"routes":            len(routes),
+			"active_sessions":   len(flows), // legacy bounded sample count
+			"conntrack_count":   conntrackCountF12(),
+			"flow_sample_count": len(flows),
+			"flow_source":       source,
+			"probe_engine":      true,
+			"mutation_api":      false,
 		})
 	}))
 	mux.HandleFunc("/v1/interfaces", getOnly(func(w http.ResponseWriter, _ *http.Request) {

@@ -104,16 +104,18 @@ func handleFlowExplorer(w http.ResponseWriter, r *http.Request) {
 	entries, source := readFlowExplorer(limit, filter)
 	enrichment := enrichFlowExplorer(r.Context(), entries)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"generated_at": time.Now().UTC(),
-		"flows":        entries,
-		"count":        len(entries),
-		"limit":        limit,
-		"bounded":      true,
-		"sampling":     "first-matching-conntrack-entries",
-		"source":       source,
-		"enrichment":   enrichment,
-		"mutation_api": false,
-		"dpi":          false,
+		"generated_at":    time.Now().UTC(),
+		"flows":           entries,
+		"count":           len(entries),
+		"conntrack_count": conntrackCountF12(),
+		"history_f12":     flowHistoryF12.record(time.Now().UTC(), entries, source, filter, limit),
+		"limit":           limit,
+		"bounded":         true,
+		"sampling":        "first-matching-conntrack-entries",
+		"source":          source,
+		"enrichment":      enrichment,
+		"mutation_api":    false,
+		"dpi":             false,
 	})
 }
 

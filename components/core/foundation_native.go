@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/Fifth-Ace/routerforge/internal/platform/contract"
@@ -71,6 +74,7 @@ func foundationNativeResolver(ctx context.Context, read foundationNativeRead) co
 // A bounded user-initiated check. It returns a candidate pin, never edits the
 // catalogue. Stale pins are deliberately not updated by the server.
 func registerFoundationNative(mux *http.ServeMux, s *contract.Store, read foundationNativeRead) {
+	registerFoundationNativeInventory(mux, read)
 	mux.HandleFunc(foundationPath+"/native-reference", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			methodNotAllowedJSON(w, http.MethodGet)
@@ -122,5 +126,99 @@ func registerFoundationNative(mux *http.ServeMux, s *contract.Store, read founda
 			return
 		}
 		writeAuthJSON(w, 200, map[string]any{"schemaVersion": 1, "etag": st.Current.ETag, "references": refs})
+	})
+}
+
+// The inventory exposes only list identifiers and display names. Selecting a
+// list still uses the existing native resolver to validate its exact contents.
+type foundationNativeChoice struct {
+	Ref    string `json:"ref"`
+	Name   string `json:"name"`
+	Module string `json:"module"`
+}
+
+func foundationNativeChoices(module string, raw []byte) ([]foundationNativeChoice, error) {
+	if len(raw) > contract.NativePayloadLimit {
+		return nil, contract.ErrNativeList
+	}
+	type row struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	var rows []row
+	switch module {
+	case "dns":
+		var p struct {
+			Revision string `json:"revision"`
+			Config   struct {
+				SchemaVersion int   `json:"schema_version"`
+				Lists         []row `json:"lists"`
+			} `json:"config"`
+		}
+		if json.Unmarshal(raw, &p) != nil || p.Revision == "" || p.Config.SchemaVersion != 1 {
+			return nil, contract.ErrNativeList
+		}
+		rows = p.Config.Lists
+	case "nfqws":
+		var p struct {
+			Lists []row `json:"lists"`
+		}
+		if json.Unmarshal(raw, &p) != nil || p.Lists == nil {
+			return nil, contract.ErrNativeList
+		}
+		rows = p.Lists
+	default:
+		return nil, contract.ErrNativeList
+	}
+	out := []foundationNativeChoice{}
+	seen := map[string]bool{}
+	for _, r := range rows {
+		id := r.ID
+		if module == "nfqws" {
+			id = r.Name
+		}
+		ref, ok := policy.ParseNativeListReference(module + "." + id)
+		if !ok || ref.SHA256 != "" || seen[ref.Key()] {
+			continue
+		}
+		seen[ref.Key()] = true
+		name := strings.TrimSpace(r.Name)
+		if name == "" || len(name) > 160 {
+			name = id
+		}
+		out = append(out, foundationNativeChoice{Ref: ref.Key(), Name: name, Module: module})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Ref < out[j].Ref })
+	return out, nil
+}
+
+func registerFoundationNativeInventory(mux *http.ServeMux, read foundationNativeRead) {
+	mux.HandleFunc(foundationPath+"/native-lists", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			methodNotAllowedJSON(w, http.MethodGet)
+			return
+		}
+		if r.URL.RawQuery != "" {
+			writeAuthJSON(w, 400, map[string]string{"error": "INVALID_QUERY"})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+		defer cancel()
+		out := []foundationNativeChoice{}
+		sources := map[string]string{}
+		for _, source := range []struct{ module, native, path string }{{"dns", "dns-router", "/v1/config"}, {"nfqws", "nfqws-manager", "/v1/status"}} {
+			sources[source.module] = "unavailable"
+			b, err := read(ctx, source.native, source.path)
+			if err != nil {
+				continue
+			}
+			choices, err := foundationNativeChoices(source.module, b)
+			if err != nil {
+				continue
+			}
+			out = append(out, choices...)
+			sources[source.module] = "ready"
+		}
+		writeAuthJSON(w, 200, map[string]any{"schemaVersion": 1, "lists": out, "sources": sources})
 	})
 }

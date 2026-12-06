@@ -157,3 +157,68 @@ func TestFoundationNativeEventProjection(t *testing.T) {
 		t.Fatal(wire, ok)
 	}
 }
+func TestFoundationNativeInventoryHTTP(t *testing.T) {
+	s := contract.NewStore(filepath.Join(t.TempDir(), "catalog.json"))
+	before, err := s.Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	calls := 0
+	failNF := false
+	read := func(_ context.Context, module, target string) ([]byte, error) {
+		calls++
+		switch module {
+		case "dns-router":
+			if target != "/v1/config" {
+				t.Fatal(target)
+			}
+			return []byte(`{"revision":"test","config":{"schema_version":1,"lists":[{"id":"work","name":"Work sites","url":"https://private.example/secret"},{"id":"bad/../../x"},{"id":"work"},{"id":"other"}],"upstreams":[{"target":"private-secret"}]}}`), nil
+		case "nfqws-manager":
+			if target != "/v1/status" {
+				t.Fatal(target)
+			}
+			if failNF {
+				return nil, contract.ErrNativeList
+			}
+			return []byte(`{"lists":[{"name":"user.list","path":"/secret","preview":"private-domain.example"},{"name":"ipset.list-old"},{"name":"user.list"},{"name":"evil.list@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],"config":"hidden-config"}`), nil
+		default:
+			t.Fatalf("unexpected module %s", module)
+			return nil, contract.ErrNativeList
+		}
+	}
+	registerFoundationNative(mux, s, read)
+	get := func(method, path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest(method, foundationPath+path, nil))
+		return w
+	}
+	if w := get("POST", "/native-lists"); w.Code != 405 || calls != 0 {
+		t.Fatal(w.Code, calls)
+	}
+	if w := get("GET", "/native-lists?url=evil"); w.Code != 400 || calls != 0 {
+		t.Fatal(w.Code, calls)
+	}
+	var got struct {
+		Lists   []foundationNativeChoice `json:"lists"`
+		Sources map[string]string        `json:"sources"`
+	}
+	w := get("GET", "/native-lists")
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || len(got.Lists) != 3 || got.Lists[0].Ref != "dns.other" || got.Lists[1].Name != "Work sites" || got.Lists[2].Ref != "nfqws.user.list" || got.Sources["dns"] != "ready" || got.Sources["nfqws"] != "ready" || calls != 2 {
+		t.Fatal(w.Code, w.Body.String(), calls)
+	}
+	for _, secret := range []string{"private.example", "private-secret", "/secret", "private-domain.example", "hidden-config"} {
+		if strings.Contains(w.Body.String(), secret) {
+			t.Fatal("unexpected disclosure", secret)
+		}
+	}
+	failNF = true
+	w = get("GET", "/native-lists")
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || len(got.Lists) != 2 || got.Sources["nfqws"] != "unavailable" {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	after, err := s.Get()
+	if err != nil || after.Current.ETag != before.Current.ETag {
+		t.Fatal("inventory mutated catalogue", err)
+	}
+}

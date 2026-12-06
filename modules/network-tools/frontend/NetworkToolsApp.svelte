@@ -29,9 +29,11 @@
   });
   let check = $state({ping:true,dns:true,http:false,tcp:true,tls:false});
   let serverProbeHistory = $state([]), serverProbeBusy = $state(false), serverProbeError = $state('');
+  let probeHistoryScope = $state('window');
   let state = $state({health:null,summary:null,doctor:null,interfaces:null,traceroute:null,route:null,flows:[],
     flowSource:'',flowEnrichment:{},flowGeneratedAt:'—',activeProbe:null,probeHistory:[],histories:{availability:[],rtt:[],loss:[],sessions:[]}});
   let flowLimit = $state(80);
+  let flowGroup = $state('');
   let flowSamplesF12 = $state([]);
   let flowBusy = $state(false);
   let doctorBusy = $state(false);
@@ -152,7 +154,7 @@
   }
   function normalizeFlow(raw){const original=raw.original||{},reply=raw.reply||{},socket=raw.socket||{},policy=raw.policy||{},decision=policy.kernel_decision||{},route=raw.route||{};
     return {protocol:raw.protocol||'',state:raw.state||'ACTIVE',source:original.source||'',source_port:original.source_port||'',destination:original.destination||'',destination_port:original.destination_port||'',
-      packets:Number(original.packets||0)+Number(reply.packets||0),bytes:(original.bytes==null&&reply.bytes==null)?null:Number(original.bytes||0)+Number(reply.bytes||0),timeout_seconds:raw.timeout_seconds||0,
+      packets:Number(original.packets||0)+Number(reply.packets||0),bytes:(original.bytes==null||reply.bytes==null)?null:Number(original.bytes)+Number(reply.bytes),timeout_seconds:raw.timeout_seconds||0,
       seen_at:state.flowGeneratedAt||'—',mark:raw.mark||'',process:socket.available?socket.process||'':'',pid:socket.available?Number(socket.pid||0):0,
       route_interface:decision.available?decision.interface||'':route.available?route.interface||'':'',_raw:raw};
   }
@@ -196,8 +198,8 @@
       putText('probe-output',JSON.stringify(data,null,2));
     }catch(e){if (mounted && e?.name !== 'AbortError') {stampError('probe-summary',e);putText('probe-output','FAIL: '+e.message);}}finally{probeBusy=false;stamp('probe-updated');}
   }
-  function clearProbeHistory(){state.probeHistory=[];}
-  async function refreshServerProbes(){if(serverProbeBusy)return;serverProbeBusy=true;serverProbeError='';try{const data=await read('/probe-history',{});serverProbeHistory=Array.isArray(data.rows)?data.rows.slice(-64):[];}catch(e){if(mounted&&e?.name!=='AbortError')serverProbeError=String(e.message||e);}finally{serverProbeBusy=false;void height();}}
+  function clearProbeHistory(){state.probeHistory=[];probeHistoryScope='window';}
+  async function refreshServerProbes(){if(serverProbeBusy)return;serverProbeBusy=true;serverProbeError='';try{const data=await read('/probe-history',{});serverProbeHistory=Array.isArray(data.rows)?data.rows.slice(-64):[];probeHistoryScope='process';}catch(e){if(mounted&&e?.name!=='AbortError')serverProbeError=String(e.message||e);}finally{serverProbeBusy=false;void height();}}
   function saveReport(){const report={generated_at:new Date().toISOString(),module:'network-tools',health:state.health,summary:state.summary,doctor:state.doctor,interfaces:state.interfaces,traceroute:state.traceroute,route:state.route,flow_source:state.flowSource,flow_enrichment:state.flowEnrichment,flows:state.flows,selected_flow:selectedFlow,active_probe:state.activeProbe,probe_history:state.probeHistory};
     const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)+'\n'],{type:'application/json'}));
     const a=document.createElement('a');a.href=url;a.download='network-tools-report-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -326,11 +328,13 @@
         <input id="flow-search" data-i18n-placeholder="flowSearch" placeholder={lx("Поиск: IP, порт, состояние…","Search: IP, port, state…")} bind:value={input.flowSearch}>
         <button class="nt-button primary" id="flow-refresh" data-i18n="refresh" onclick={refreshFlows} disabled={flowBusy}>{tr("refresh")}</button>
       </div>
+      <div class="nt-toolbar"><label>{lx('Представление','View')} <select bind:value={flowGroup} onchange={()=>selectedFlow=null}><option value="">{lx('Все соединения','All connections')}</option><option value="source">{lx('По клиентам','By client')}</option><option value="destination">{lx('По назначению','By destination')}</option><option value="route_interface">{lx('По маршруту','By route')}</option><option value="process">{lx('По процессу','By process')}</option><option value="mark">Mark</option></select></label></div>
       <div class="flow-summary" id="flow-summary"><NetworkFlowViews section="summary" list={flowList()} source={state.flowSource} enrichment={state.flowEnrichment} {lx} {tr} {fmtBytes} {flowKey}/></div>
-      <F12FlowIntelligence list={flowList()} samples={flowSamplesF12} {lx} {fmtBytes} onDoctor={target=>{input.doctorTarget=target;chooseView('doctor');}} onFilter={(dimension,value)=>{if(dimension==='source')input.sourceFilter=value;else if(dimension==='destination')input.destinationFilter=value;void refreshFlows();}}/>
-      <div class="flow-detail" id="flow-detail"><NetworkFlowViews section="detail" selected={selectedFlow} {lx} {tr} {fmtBytes} {flowKey}/></div>
-      <div class="nt-table-wrap" id="flow-results" role="grid"><NetworkFlowViews section="table" list={flowList()} selected={selectedFlow} limit={flowLimit} message={output["flow-results"]} {lx} {tr} {fmtBytes} {flowKey} onSelect={(flow) => { selectedFlow=flow; }}/></div>
-      <div class="flow-footer"><button id="flow-more" data-i18n="moreFlows" onclick={moreFlows}>{tr("moreFlows")}</button><span id="flow-count">{`${lx('Показано: ','Showing: ')}${Math.min(flowLimit,flowList().length)} / ${flowList().length}`}</span></div>
+
+      <div class="flow-detail" id="flow-detail" hidden={!!flowGroup}>{#if !flowGroup}<NetworkFlowViews section="detail" selected={selectedFlow} {lx} {tr} {fmtBytes} {flowKey}/>{#if selectedFlow?.destination}<button class="nt-button compact" type="button" onclick={()=>{input.doctorTarget=selectedFlow.destination;chooseView('doctor')}}>{lx('Проверить назначение','Check destination')}</button>{/if}{/if}</div>
+      <div class="nt-table-wrap" id="flow-results" role="grid">{#if flowGroup}<F12FlowIntelligence list={flowList()} dimension={flowGroup} {lx} {fmtBytes} onDoctor={target=>{input.doctorTarget=target;chooseView('doctor')}} onFilter={(dimension,value)=>{if(dimension==='source')input.sourceFilter=value;else if(dimension==='destination')input.destinationFilter=value;flowGroup='';selectedFlow=null;void refreshFlows();}}/>{:else}<NetworkFlowViews section="table" list={flowList()} selected={selectedFlow} limit={flowLimit} message={output["flow-results"]} {lx} {tr} {fmtBytes} {flowKey} onSelect={(flow) => { selectedFlow=flow; }}/>{/if}</div>
+      <div class="flow-footer" hidden={!!flowGroup}><button id="flow-more" data-i18n="moreFlows" onclick={moreFlows}>{tr("moreFlows")}</button><span id="flow-count">{`${lx('Показано: ','Showing: ')}${Math.min(flowLimit,flowList().length)} / ${flowList().length}`}</span></div>
+      {#if flowSamplesF12.length}<details><summary>{lx('История выборок','Sample history')} · {flowSamplesF12.length}</summary><small>{lx('До 64 снимков за час, не общий объём трафика.','Up to 64 samples over an hour, not total traffic.')}</small><div class="nt-table-wrap"><table><thead><tr><th>{lx('Время','Time')}</th><th>{lx('Соединения','Connections')}</th><th>TCP</th><th>UDP</th><th>NAT</th><th>PID</th></tr></thead><tbody>{#each flowSamplesF12.slice(-12).reverse() as row}<tr><td>{new Date(row.at).toLocaleTimeString()}</td><td>{row.sample_count}</td><td>{row.tcp}</td><td>{row.udp}</td><td>{row.nat}</td><td>{row.attributed}</td></tr>{/each}</tbody></table></div></details>{/if}
     </article>
   </section>
 
@@ -346,7 +350,7 @@
         <button class="nt-button" id="probe-copy" type="button" onclick={copyProbe}>{lx("Копировать","Copy")}</button>
       </div>
       <PolicyPicker consumer="network" disabled={probeBusy} onChoose={values=>{if(probeBusy)return false;input.probeTarget=values[0];return true;}} />
-      <div class="probe-summary" id="probe-summary"><NetworkProbeViews section="summary" data={state.activeProbe} busy={probeBusy} message={output["probe-summary"]} {lx} {tr}/></div><div class="probe-history-title">{lx('Проверки текущего окна','Current window probes')}</div><details><summary>{lx('История Network Tools (до 64)','Network Tools history (up to 64)')}</summary><small>{lx('Ручные проверки всех окон, в памяти процесса. Содержит адреса целей; не входит в Support Bundle.','Manual probes from all windows, in process memory. Contains targets; not included in Support Bundle.')}</small><button type="button" class="nt-button compact" onclick={refreshServerProbes} disabled={serverProbeBusy}>{lx('Загрузить историю','Load history')}</button>{#if serverProbeError}<div role="alert">{serverProbeError}</div>{/if}<F12ProbeIntelligence history={serverProbeHistory} {lx}/><NetworkProbeViews section="history" history={serverProbeHistory.map(item=>({...item,at:new Date(item.at).toLocaleString()}))} {lx} {tr}/></details><div class="probe-history" id="probe-history"><NetworkProbeViews section="history" history={state.probeHistory} {lx} {tr}/></div><details class="probe-raw" id="probe-raw"><summary id="probe-raw-summary">{lx("Технические данны JSON","Raw JSON details")}</summary><pre class="nt-console" id="probe-output" data-i18n="probeReady">{output["probe-output"] || tr("probeReady")}</pre></details>
+      <div class="probe-summary" id="probe-summary"><NetworkProbeViews section="summary" data={state.activeProbe} busy={probeBusy} message={output["probe-summary"]} {lx} {tr}/></div><div class="probe-history-title">{lx('История проверок','Probe history')}</div><details><summary>{lx('История Network Tools (до 64)','Network Tools history (up to 64)')}</summary><small>{lx('Ручные проверки всех окон, в памяти процесса. Содержит адреса целей; не входит в Support Bundle.','Manual probes from all windows, in process memory. Contains targets; not included in Support Bundle.')}</small><button type="button" class="nt-button compact" onclick={refreshServerProbes} disabled={serverProbeBusy}>{lx('Загрузить историю','Load history')}</button>{#if serverProbeError}<div role="alert">{serverProbeError}</div>{/if}<details><summary>{lx('Сводка по целям','Summary by target')}</summary><F12ProbeIntelligence history={serverProbeHistory} {lx}/></details><button type="button" class="nt-button compact" onclick={()=>probeHistoryScope='window'}>{lx('Текущее окно','Current window')}</button></details><div class="probe-history" id="probe-history"><small>{probeHistoryScope==='process'?lx('Все окна · последние 64 проверки','All windows · last 64 probes'):lx('Текущее окно','Current window')}</small><NetworkProbeViews section="history" history={probeHistoryScope==='process'?serverProbeHistory.map(item=>({...item,at:new Date(item.at).toLocaleString()})):state.probeHistory} {lx} {tr}/></div><details class="probe-raw" id="probe-raw"><summary id="probe-raw-summary">{lx("Технические данны JSON","Raw JSON details")}</summary><pre class="nt-console" id="probe-output" data-i18n="probeReady">{output["probe-output"] || tr("probeReady")}</pre></details>
     </article>
   </section>
   <section class="nt-view" id="panel-distributed" role="tabpanel" aria-labelledby="tab-distributed" data-panel="distributed" class:active={view==="distributed"} aria-hidden={view!=="distributed"}>

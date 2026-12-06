@@ -4,13 +4,16 @@
  export let locale='ru';export let req;
  $: tr=locale==='en'?(ru,en)=>en:(ru,en)=>ru;
  let text='',rows=[],history={},running=false,issue='',controller,signature='',targets=[],selected='';
+ let quickAddress='',quickKind='https';
+ function runSingle(){const v=quickAddress.trim();if(v)void run([{group:'Quick',spec:v.includes('://')?v:quickKind+'://'+v}]);}
  function parse(input){return input.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map(line=>{const i=line.indexOf('|');return {group:i<0?'General':line.slice(0,i).trim(),spec:(i<0?line:line.slice(i+1)).trim()};});}
  $: specs=parse(text);
  function stop(){controller?.abort();}
  onDestroy(stop);
- async function run(){
-   if(running||!specs.length||specs.length>16)return;
-   const plan=specs.map(s=>({...s})),sig=JSON.stringify(plan);
+ async function run(override=null){
+   const input=Array.isArray(override)?override:specs;
+   if(running||!input.length||input.length>16)return;
+   const plan=input.map(s=>({...s})),sig=JSON.stringify(plan);
    if(sig!==signature){history={};targets=[];selected='';signature=sig;}
    issue='';rows=plan.map(s=>({spec:s.spec,group:s.group,status:'queued'}));
    const c=new AbortController();controller=c;running=true;
@@ -30,8 +33,9 @@
  function detail(r){return [r.httpStatus?'HTTP '+r.httpStatus:'',r.latencyMs!=null?r.latencyMs+' ms':'',r.errorCode,...(r.dnsAnswers||[])].filter(Boolean).join(' · ')||'—';}
 </script>
 <section class="nt-panel local-doctor">
- <div class="local-head"><div><strong>{tr('Проверки с роутера','Router checks')}</strong><small>{tr('Ручной режим, без фонового опроса. История сохраняется в открытой вкладке.','Manual mode, no background polling. History stays in the open tab.')}</small></div><div class="actions"><button class="nt-button primary" disabled={running||!specs.length||specs.length>16} onclick={run}>{tr('Запустить','Run')} ({specs.length}/16)</button>{#if running}<button class="nt-button" onclick={stop}>{tr('Остановить','Stop')}</button>{/if}</div></div>
- <label>{tr('Одна цель на строку · группа | URI','One target per line · group | URI')}<textarea rows="5" bind:value={text} disabled={running} placeholder={'Web | https://example.org/health\nDNS | dns://example.org\nTCP | tcp://example.org:443\nTLS | tls://example.org:443\nICMP | icmp://example.org'}></textarea></label>
+ <div class="local-head"><div><strong>{tr('Проверки с роутера','Router checks')}</strong><small>{tr('Ручной режим, без фонового опроса. История сохраняется в открытой вкладке.','Manual mode, no background polling. History stays in the open tab.')}</small></div><div class="actions"><button class="nt-button primary" disabled={running||!specs.length||specs.length>16} onclick={()=>run()}>{tr('Запустить','Run')} ({specs.length}/16)</button>{#if running}<button class="nt-button" onclick={stop}>{tr('Остановить','Stop')}</button>{/if}</div></div>
+ <div class="actions"><label>{tr('Тип','Type')}<select bind:value={quickKind} disabled={running}>{#each ['https','http','dns','tcp','tls','icmp'] as k}<option value={k}>{k.toUpperCase()}</option>{/each}</select></label><label>{tr('Адрес','Address')}<input type="text" bind:value={quickAddress} disabled={running} placeholder={quickKind==='tcp'?'example.org:443':'example.org'}/></label><button class="nt-button primary" disabled={running||!quickAddress.trim()} onclick={runSingle}>{tr('Проверить сейчас','Check now')}</button></div>
+ <details><summary>{tr('Несколько целей','Multiple targets')}</summary><label>{tr('Одна цель на строку · группа | URI','One target per line · group | URI')}<textarea rows="5" bind:value={text} disabled={running} placeholder={'Web | https://example.org/health\nDNS | dns://example.org\nTCP | tcp://example.org:443\nTLS | tls://example.org:443\nICMP | icmp://example.org'}></textarea></label></details>
  {#if issue}<p role="alert">{issue}</p>{/if}
  {#if rows.length}<div class="table-scroll"><table><thead><tr><th>{tr('Цель','Target')}</th><th>{tr('Роутер','Router')}</th><th>{tr('Результат','Result')}</th></tr></thead><tbody>{#each rows as row}<tr><td>{row.spec}<small>{row.group}</small></td><td class:good={row.status==='up'} class:bad={['down','http-error'].includes(row.status)}>{label(row)}</td><td>{detail(row)}{#if row.id}<button class="nt-button compact" onclick={()=>selected=selected===row.id?'':row.id}>{tr('История','History')}</button>{/if}</td></tr>{/each}</tbody></table></div>{/if}
  {#if selected}<div><strong>{tr('Последние наблюдения','Recent observations')}</strong>{#each [...(history[selected]||[])].reverse() as row}<div class="history-row"><span>{new Date(row.finishedAt).toLocaleString()}</span><span>{label(row)} · {detail(row)}</span></div>{/each}</div>{/if}

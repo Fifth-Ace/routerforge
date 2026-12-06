@@ -215,6 +215,10 @@ func (s *moduleServer) registerNetwork(mux *http.ServeMux) {
 		systemInterfaces := readInterfaces(rates)
 		interfaces := userFacingInterfaces(systemInterfaces, s.network.keeneticSnapshot())
 
+		var ctCount, ctMax *int
+		if count, max, ok := f12ReadConntrack(); ok {
+			ctCount, ctMax = &count, &max
+		}
 		var rxBPS, txBPS float64
 		var errors, drops uint64
 		for _, item := range interfaces {
@@ -230,8 +234,8 @@ func (s *moduleServer) registerNetwork(mux *http.ServeMux) {
 			"tx_bps":                 txBPS,
 			"errors":                 errors,
 			"drops":                  drops,
-			"conntrack_count":        readIntFile("/proc/sys/net/netfilter/nf_conntrack_count"),
-			"conntrack_max":          readIntFile("/proc/sys/net/netfilter/nf_conntrack_max"),
+			"conntrack_count":        ctCount,
+			"conntrack_max":          ctMax,
 			"sampled_at":             sampled,
 			"sample_seconds":         int(s.network.interval.Seconds()),
 		})

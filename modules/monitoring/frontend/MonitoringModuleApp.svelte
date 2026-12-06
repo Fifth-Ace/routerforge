@@ -36,6 +36,8 @@
   let processSort = { key: 'cpu', dir: 'desc' };
   let processQuery = '';
   let doctorExpanded = '';
+  let networkHistory = '';
+  let networkHistoryOpen = false;
   let doctorDrivers = {};
   let doctorDriverSaveError = {};
   let doctorBusy = {};
@@ -684,15 +686,7 @@
                         <div class="rf-doctor-mount"><span>{doctorTr('Средняя задержка R/W','Mean I/O latency R/W')}</span><strong>{io.read_await_ms == null ? '—' : io.read_await_ms.toFixed(1)+' ms'} / {io.write_await_ms == null ? '—' : io.write_await_ms.toFixed(1)+' ms'}</strong></div>
                         <small>{doctorTr('Окно измерения','Sample window')}: {io.window_seconds.toFixed(1)} s</small>
                       {:else}<small>{doctorTr('I/O: ждём сопоставимые наблюдения (1–300 с).','I/O: waiting for comparable samples (1–300 s).')}</small>{/if}
-                      {#each disk.mounts || [] as mount (`capacity:${mount.mount}`)}
-                        {@const cap = disk.observation.capacity?.[mount.device+'|'+mount.mount]}
-                        {#if cap}
-                          <div class="rf-doctor-mount"><span>{mount.mount} · {doctorTr('Динамика свободного места','Free-space trend')}</span><strong>{cap.points.length} {doctorTr('замеров','samples')}</strong></div>
-                          {#if cap.points.length > 1}<small>{bytes(cap.points[0].available_bytes)} → {bytes(cap.points[cap.points.length-1].available_bytes)}</small>{/if}
-                          {#if cap.estimated_days != null}<small>{doctorTr('Линейная оценка до заполнения (не прогноз гарантии)','Linear time-to-full estimate (not a guarantee)')}: {cap.estimated_days.toFixed(1)} d</small>{/if}
-                        {/if}
-                      {/each}
-                      <small>{doctorTr('Наблюдения в памяти, штатный сбор Storage Doctor. SMART автоматически не запускается.','In-memory observations, existing Storage Doctor sampling. No automatic SMART.')}</small>
+
                     {/if}
                     <F11StorageHistory {disk} doctor={data.doctor} tr={doctorTr} {bytes}/>
                     <div class="rf-doctor-mount"><span>{doctorTr('Устройство','Device')}</span><strong>{disk.device}</strong></div>
@@ -763,7 +757,7 @@
         </details>
       </section>
     {/if}
-     {#if data.doctor?.smb_f11}
+     {#if data.doctor?.smb_f11 && (data.doctor.smb_f11.tcp445_listening===true || data.doctor.smb_f11.mounted_clients?.length)}
        <section class="panel"><div class="panel-head"><div><strong>SMB / CIFS</strong><span>{doctorTr('Локальные признаки; доступность ресурсов не проверялась.','Local evidence; share reachability has not been tested.')}</span></div></div><div class="info-row"><div><strong>TCP 445</strong></div><div class="info-value">{data.doctor.smb_f11.tcp445_listening===true?doctorTr('Слушатель обнаружен','Listener observed'):data.doctor.smb_f11.tcp445_listening===false?doctorTr('Слушатель не обнаружен','No listener observed'):doctorTr('Неизвестно','Unknown')}</div></div><div class="info-row"><div><strong>{doctorTr('Локальные точки монтирования SMB','Local SMB mountpoints')}</strong></div><div class="info-value">{data.doctor.smb_f11.mounted_clients?.join(' · ')||'—'}</div></div></section>
      {/if}
      <details class="rf-doctor-extras" bind:open={storageTechnicalOpen}>
@@ -820,10 +814,9 @@
     </details>
 
   {:else if tab === 'network' && data.summary}
-    <F12NetworkHistory interfaces={visibleInterfaces} tr={doctorTr} {bytes}/>
     <section class="metric-grid module-metric-grid">
       <div class="metric-card"><span>{t(locale, 'monitoring.network.activeInterfaces')}</span><strong>{fmtInt(data.summary.interface_count || 0)}</strong><small>{advanced ? t(locale, 'monitoring.network.systemCount', { count: fmtInt(data.summary.system_interface_count || 0, locale) }) : ''}</small></div>
-      <div class="metric-card"><span>{t(locale, 'monitoring.network.conntrack')}</span><strong>{fmtInt(data.summary.conntrack_count || 0)}</strong><small>{t(locale, 'monitoring.network.max', { value: fmtInt(data.summary.conntrack_max || 0) })}</small></div>
+      <div class="metric-card"><span>{t(locale, 'monitoring.network.conntrack')}</span><strong>{data.summary.conntrack_count==null?'—':fmtInt(data.summary.conntrack_count)}</strong><small>{t(locale, 'monitoring.network.max', { value: data.summary.conntrack_max==null?'—':fmtInt(data.summary.conntrack_max) })}</small></div>
       <div class="metric-card"><span>{t(locale, 'monitoring.network.errors')}</span><strong>{fmtInt(data.summary.errors || 0)}</strong><small>RX + TX</small></div>
       <div class="metric-card"><span>{t(locale, 'monitoring.network.drops')}</span><strong>{fmtInt(data.summary.drops || 0)}</strong><small>RX + TX</small></div>
     </section>
@@ -845,7 +838,7 @@
           {#each visibleInterfaces as iface (iface.name)}
             <tr>
               <td><strong>{iface.display_name || iface.name}</strong>{#if advanced && iface.keenetic_id}<div class="cell-sub mono">{iface.keenetic_id}</div>{/if}</td>
-              <td><strong class="mono">{iface.name}</strong>{#if advanced && iface.mac}<div class="cell-sub mono">{iface.mac}</div>{/if}</td>
+              <td><strong class="mono">{iface.name}</strong>{#if advanced && iface.mac}<div class="cell-sub mono">{iface.mac}</div>{/if}<div class="cell-sub">{iface.interface_kind_f12||''}{iface.default_route_f12===true?' · default IPv4':''}</div><button type="button" class="button" onclick={()=>{networkHistoryOpen=networkHistory!==iface.name||!networkHistoryOpen;networkHistory=iface.name}}>{doctorTr('История','History')}</button></td>
               <td><span class="state-chip {interfaceStateClass(iface)}">{interfaceState(iface)}</span></td>
               <td class="mono">{iface.primary_address || '—'}</td>
               <td>{iface.speed_mbps > 0 ? `${iface.speed_mbps} Mbps` : '—'}{#if iface.duplex}<div class="cell-sub">{iface.duplex}</div>{/if}</td>
@@ -861,6 +854,10 @@
       {/if}
     </section>
 
+    <button class="button" type="button" onclick={()=>{networkHistoryOpen=networkHistory!==''||!networkHistoryOpen;networkHistory=''}}>{doctorTr('История conntrack и маршрутов','Conntrack and route history')}</button>
+    {#if networkHistoryOpen}
+      {#key networkHistory}<F12NetworkHistory name={networkHistory} tr={doctorTr} {bytes} onClose={()=>networkHistoryOpen=false}/>{/key}
+    {/if}
     <section class="panel table-panel">
       <div class="panel-head"><div><strong>{t(locale, 'monitoring.network.routes')}</strong><span>/proc/net/route</span></div></div>
       <div class="table-scroll"><table class="sortable-table"><thead><tr>

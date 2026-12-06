@@ -22,11 +22,11 @@ from playwright.sync_api import sync_playwright, expect
 BASE = '280040812dcd97940bfe89de2ba8f6fae3afbd53'
 
 NETWORK_API = {
-'/health': {}, '/summary': {'active_sessions':5},
+'/health': {}, '/summary': {'active_sessions':5,'conntrack_count':17},
 '/interfaces': {'interfaces':[{'name':'br0','operstate':'up','flags':'UP','speed_mbps':1000,'duplex':'full','mtu':1500,'addresses':['192.168.10.1/24'],'rx_bytes':123000,'tx_bytes':452000,'default_route':True,'default_gateway':'192.168.10.254','default_metric':10}]},
 '/routes': {'target':'8.8.8.8','family':'ipv4','capabilities':{'ip_command':True,'ipv4_all_tables':True,'ipv6_all_tables':True,'ipv4_rules':True,'ipv6_rules':False,'route_get':True},'kernel_decision':{'available':True,'destination':'8.8.8.8','family':'ipv4','gateway':'192.168.10.254','interface':'br0','source':'192.168.10.1','table':'main','metric':0,'type':'unicast'},'routes_v4':[{'family':'ipv4','destination':'0.0.0.0/0','table':'main','gateway':'192.168.10.254','interface':'br0','source':'192.168.10.1','metric':10,'protocol':'static','scope':'global','type':'unicast'}], 'routes_v6':[], 'rules_v4':[], 'rules_v6':[], 'source':'ip-route','decision_scope':'router-originated','policy_state':'active','resolution':{'addresses':['8.8.8.8']}},
-'/flow-explorer': {'source':'conntrack','generated_at':'2026-11-06T09:19:01Z','enrichment':{'socket_records':7,'owner_fds_scanned':40,'route_lookups':1,'route_lookup_budget':32},'flows':[{'protocol':'TCP','state':'ESTABLISHED','original':{'source':'192.168.10.120','source_port':'49800','destination':'8.8.8.8','destination_port':'443','packets':8,'bytes':2048},'reply':{'source':'8.8.8.8','source_port':'443','destination':'192.168.10.120','destination_port':'49800','packets':10,'bytes':4050},'timeout_seconds':55,'mark':'0x1','nat':{'detected':False,'types':[]},'policy':{'source':'routing','kernel_decision':{'available':True,'interface':'br0','table':'main'},'candidates':[]},'socket':{'available':True,'process':'curl','pid':1234}}]},
-'/doctor': {'target':'example.com','checks':['ping','dns','tcp'],'probes':{'ping':{'ok':True,'rtt_avg_ms':10,'loss_pct':0},'dns':{'ok':True,'addresses':['1.1.1.1']},'tcp':{'ok':True,'duration_ms':20}},'diagnosis':{'verdict':{'code':'healthy','severity':'ok'},'stages':[{'id':'dns','status':'ok','detail':'resolution is working','duration_ms':12}], 'actions':[]}},
+'/flow-explorer': {'source':'conntrack','conntrack_count':17,'generated_at':'2026-11-06T09:19:01Z','enrichment':{'socket_records':7,'owner_fds_scanned':40,'route_lookups':1,'route_lookup_budget':32},'flows':[{'protocol':'TCP','state':'ESTABLISHED','original':{'source':'192.168.10.120','source_port':'49800','destination':'8.8.8.8','destination_port':'443','packets':8,'bytes':2048},'reply':{'source':'8.8.8.8','source_port':'443','destination':'192.168.10.120','destination_port':'49800','packets':10,'bytes':4050},'timeout_seconds':55,'mark':'0x1','nat':{'detected':False,'types':[]},'policy':{'source':'routing','kernel_decision':{'available':True,'interface':'br0','table':'main'},'candidates':[]},'socket':{'available':True,'process':'curl','pid':1234}}]},
+'/doctor': {'target':'example.com','checks':['ping','dns','tcp'],'probes':{'ping':{'ok':True,'rtt_avg_ms':10,'loss_pct':0,'rtt_measured_ms':10,'loss_measured_pct':0},'dns':{'ok':True,'addresses':['1.1.1.1']},'tcp':{'ok':True,'duration_ms':20}},'diagnosis':{'verdict':{'code':'healthy','severity':'ok'},'stages':[{'id':'dns','status':'ok','detail':'resolution is working','duration_ms':12}], 'actions':[]}},
 '/traceroute': {'hops':[{'hop':1,'address':'192.168.10.254','rtt_ms':[0.4,0.5,0.7],'loss_pct':0,'label':'gateway'}]},
 '/probe': {'ok':True,'kind':'tcp','target':'8.8.8.8','duration_ms':15},
 }
@@ -202,15 +202,22 @@ def check_network_chart(page, scenario, viewport):
     # Initial session history has at least one real observation. The explicit
     # doctor run in E10 has exactly one measurement and must not invent a line.
     session=page.locator('#spark-sessions svg')
-    assert session.locator('linearGradient').count()==1, 'W4G_SESSION_GRADIENT'
+    assert page.locator('#kpi-sessions').inner_text().strip()=='17', 'F12_REAL_CONNTRACK_COUNT'
     assert session.locator('path.line').count() or session.locator('circle').count(), 'W4G_SESSION_DATA'
     for id in ('availability','rtt','loss'):
         plot=page.locator('#spark-'+id+' svg')
         assert plot.locator('circle').count()==1, 'W4G_SINGLE_SAMPLE '+id
         assert plot.locator('path.line').count()==0, 'W4G_INVENTED_SAMPLE '+id
-    assert page.locator('svg linearGradient[id^="rf-mini-"]').count()==4, 'W4G_GRADIENT_COUNT'
     assert page.evaluate("() => {const a=[...document.querySelectorAll('svg linearGradient[id^=rf-mini-]')].map(e=>e.id);return new Set(a).size===a.length;}"), 'W4G_GRADIENT_COLLISION'
-    print(f'W4G_NETWORK_CHARTS: PASS / {viewport}',flush=True)
+    page.evaluate("""() => {window.__api['/flow-explorer'].conntrack_count=null;window.__api['/summary'].conntrack_count=null;}""")
+    page.locator('#tab-flows').click()
+    page.locator('#flow-refresh').click()
+    expect(page.locator('#kpi-sessions')).to_have_text('—')
+    page.evaluate("""() => {window.__api['/flow-explorer'].conntrack_count=0;window.__api['/summary'].conntrack_count=0;}""")
+    page.locator('#flow-refresh').click()
+    expect(page.locator('#kpi-sessions')).to_have_text('0')
+    page.locator('#tab-doctor').click()
+    print(f'F12_NETWORK_CHARTS: PASS / {viewport} / known, unknown, zero',flush=True)
 
 
 def check_network_e10(page, scenario, viewport):
@@ -335,7 +342,7 @@ def check_f14_tabs(page, scenario, viewport):
       window.__f14Mode='local';
       const config={schemaVersion:1,localLabel:'Router',targets:[{group:'Fixture',spec:'dns://example.org'}],observers:[],automatic:false,intervalSec:3600,notify:false};
       const target={id:'fixture-dns',group:'Fixture',spec:'dns://example.org',protocol:'dns',host:'example.org',port:0,path:''};
-      const view={config,targets:[target],revision:1,running:false,queued:false,roundId:'fixture-round',progress:0,total:0,cells:[],pollingEnabled:true,historyLimit:20,configError:''};
+      const view={config,targets:[target],revision:1,running:false,queued:false,roundId:'fixture-round',progress:0,total:0,cells:[],pollingEnabled:true,historyLimit:20,configError:'',quick:null};
       const reply=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json'}});
       window.fetch=async (url,opt={})=>{
         const path=new URL(String(url),location.href).pathname;
@@ -343,6 +350,9 @@ def check_f14_tabs(page, scenario, viewport):
         window.__f14Calls.push({path,method,body});
         if(path==='/api/modules/server-manager/health'&&method==='GET') return window.__f14Mode==='local'?reply({},503):reply({id:'server-manager',distributed_doctor:true,doctor_notifications:true});
         if(path==='/api/modules/server-manager/network-doctor'&&method==='POST'&&body?.action==='view') return window.__f14Mode==='denied'?reply({error:'DENIED'},403):reply(view);
+        if(path==='/api/modules/server-manager/network-doctor'&&method==='POST'&&body?.action==='quick') {
+          view.quick={state:'completed',target,rows:[{observerId:'local',locationLabel:'Router',status:'up',latencyMs:12,dnsAnswers:['192.0.2.1']}],total:1};return reply({ok:true,revision:1});
+        }
         if(path==='/api/modules/server-manager/devices'&&method==='GET') return reply({devices:[]});
         if(path==='/api/platform/tls-monitor'&&method==='GET') return reply({available:true,config:{targets:[]},observations:{},max_targets:16});
         if(path==='/api/platform/network-doctor-local'&&method==='POST') return reply({target,result:{targetId:target.id,status:'up',latencyMs:12,finishedAt:'2026-11-06T09:19:01Z',dnsAnswers:['192.0.2.1']}});
@@ -355,6 +365,7 @@ def check_f14_tabs(page, scenario, viewport):
     expect(local).to_be_visible()
     expect(page.locator('#panel-distributed .certificates')).to_be_visible()
     assert not page.evaluate("window.__f14Calls.some(c=>c.method==='POST')"), 'F14_IMPLICIT_LOCAL_PROBE'
+    local.get_by_text('Несколько целей',exact=True).click()
     local.locator('textarea').fill('Fixture | dns://example.org')
     local.get_by_role('button',name=re.compile(r'^Запустить')).click()
     expect(local.get_by_text('192.0.2.1',exact=False)).to_be_visible()
@@ -366,6 +377,17 @@ def check_f14_tabs(page, scenario, viewport):
     fifth.click()
     distributed=page.locator('#panel-distributed [data-distributed-doctor]')
     expect(distributed.get_by_role('button',name='Цели и точки',exact=True)).to_be_visible()
+    quick=distributed.locator('[data-quick-doctor]')
+    expect(quick).to_be_visible()
+    quick.locator('select').select_option('dns')
+    quick.locator('input[type="text"]').fill('example.org')
+    quick.get_by_role('button',name='Проверить сейчас',exact=True).click()
+    expect(quick.get_by_text('192.0.2.1',exact=False)).to_be_visible()
+    calls=page.evaluate("window.__f14Calls.filter(c=>c.method==='POST'&&c.body?.action!=='view')")
+    assert len(calls)==1 and calls[0]['body']['action']=='quick', 'CONSOLIDATION_QUICK_CALL'
+    assert calls[0]['body']['config']['targets']==[{'group':'Quick','spec':'dns://example.org'}], 'CONSOLIDATION_QUICK_TARGET'
+    assert not calls[0]['body']['config']['automatic'] and not calls[0]['body']['config']['notify'], 'CONSOLIDATION_QUICK_NO_SCHEDULING'
+    page.evaluate("window.__f14Calls=[]")
     distributed.get_by_role('button',name='Цели и точки',exact=True).click()
     expect(distributed.get_by_text('Уведомлять о расхождениях доступности и восстановлении',exact=True)).to_be_visible()
     assert not page.evaluate("window.__f14Calls.some(c=>c.method==='POST'&&c.body?.action!=='view')"), 'F14_IMPLICIT_DISTRIBUTED_MUTATION'

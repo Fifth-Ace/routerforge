@@ -66,6 +66,8 @@ type doctorCell struct {
 	History    []doctorResult `json:"history"`
 }
 type doctorState struct {
+	quick *doctorQuick
+
 	mu              sync.Mutex
 	path            string
 	trust           *hostTrust
@@ -153,7 +155,7 @@ func (d *doctorState) view(store catalogueReader) map[string]any {
 		c.History = append([]doctorResult{}, c.History...)
 		cells = append(cells, c)
 	}
-	return map[string]any{"config": d.cfg, "targets": d.targets, "revision": d.revision, "running": d.running, "queued": d.queued, "roundId": d.roundID, "completedAt": d.completedAt, "catalogueETag": d.catalogueETag, "progress": d.progress, "total": d.total, "nextAt": d.next, "cells": cells, "configError": d.configError, "pollingEnabled": pollingEnabled(), "historyLimit": doctorHistoryLimit}
+	return map[string]any{"config": d.cfg, "targets": d.targets, "revision": d.revision, "running": d.running, "queued": d.queued, "roundId": d.roundID, "completedAt": d.completedAt, "catalogueETag": d.catalogueETag, "progress": d.progress, "total": d.total, "nextAt": d.next, "cells": cells, "configError": d.configError, "pollingEnabled": pollingEnabled(), "historyLimit": doctorHistoryLimit, "quick": d.quickViewLocked(current.Current.ETag, err == nil)}
 }
 func (d *doctorState) action(store catalogueReader, w http.ResponseWriter, r *http.Request) {
 	fail := func(code int, msg string) { reply(w, r, code, map[string]string{"error": msg}) }
@@ -181,6 +183,33 @@ func (d *doctorState) action(store catalogueReader, w http.ResponseWriter, r *ht
 		return
 	}
 	switch a.Action {
+	case "quick":
+		if a.Config == nil {
+			fail(400, "CONFIG_REQUIRED")
+			return
+		}
+		if d.running || d.queued || d.quickBusyLocked() {
+			fail(409, "DOCTOR_BUSY")
+			return
+		}
+		q, e := newDoctorQuick(store, *a.Config)
+		if e != nil {
+			fail(400, e.Error())
+			return
+		}
+		d.quick = q
+	case "quick-stop":
+		if a.Config != nil {
+			fail(400, "INVALID_DOCTOR_REQUEST")
+			return
+		}
+		if d.quick != nil && d.quickBusyLocked() {
+			if d.quick.cancel != nil {
+				d.quick.cancel()
+			} else {
+				d.quick.State = "stopped"
+			}
+		}
 	case "save":
 		if a.Config == nil {
 			fail(400, "CONFIG_REQUIRED")
@@ -259,7 +288,7 @@ func (d *doctorState) action(store catalogueReader, w http.ResponseWriter, r *ht
 			fail(400, "DOCTOR_TARGETS_REQUIRED")
 			return
 		}
-		if d.running || d.queued {
+		if d.running || d.queued || d.quickBusyLocked() {
 			fail(409, "DOCTOR_BUSY")
 			return
 		}
@@ -283,6 +312,16 @@ func (d *doctorState) action(store catalogueReader, w http.ResponseWriter, r *ht
 func (d *doctorState) tick(ctx context.Context, m *monitor, store catalogueReader, now time.Time) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.quickBusyLocked() {
+		if !d.running && d.quick.State == "queued" {
+			q := d.quick
+			child, cancel := context.WithCancel(ctx)
+			q.cancel = cancel
+			q.State = "running"
+			go d.runQuick(child, m, store, q)
+		}
+		return
+	}
 	if d.running || len(d.targets) == 0 || d.configError != "" || (!d.queued && !(d.cfg.Automatic && pollingEnabled() && !now.Before(d.next))) {
 		return
 	}

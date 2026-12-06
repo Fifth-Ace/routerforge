@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import DoctorCertificates from './DoctorCertificates.svelte';
+  import QuickDoctor from './QuickDoctor.svelte';
   export let locale = 'ru';
   export let allowed = false;
   export let req;
@@ -11,6 +12,8 @@
   $: tr = locale === 'en' ? (ru,en)=>en : (ru,en)=>ru;
   let view=null, draft=null, text='', issue='', busy=false, loading=false, mounted=false, controller;
   let selected=null, groupFilter='', editVersion=0;
+  let entryKind='https',entryAddress='';
+  function appendTarget(){const value=entryAddress.trim();if(!value||parseTargets(text).length>=16)return;const spec=value.includes('://')?value:entryKind+'://'+value;text=[text.trim(),spec].filter(Boolean).join('\n');entryAddress='';}
   $: candidates=(devices||[]).flatMap(d=>(d.connections||[]).filter(c=>c.protocol==='ssh'&&c.adapterId==='ssh-linux').map(c=>({...c,deviceName:d.name,deviceEnabled:d.enabled})));
   $: observers=view?[{connectionId:'local',locationLabel:view.config.localLabel},...view.config.observers]:[];
   $: index=Object.fromEntries((view?.cells||[]).map(c=>[c.targetId+'/'+c.observerId,c.history]));
@@ -21,6 +24,7 @@
   $: problems=current.filter(r=>r.status==='down'||r.status==='http-error').length;
   $: unavailable=current.filter(r=>r.status==='observer-error'||r.status==='unsupported').length;
   $: differences=(view?.targets||[]).filter(t=>difference(t,view,index));
+  $: quickBusy=Boolean(view?.quick&&['queued','running'].includes(view.quick.state));
   $: history=selected?(index[selected.targetId+'/'+selected.observerId]||[]):[];
   $: if(!allowed){view=null;draft=null;selected=null;controller?.abort();}
   async function send(action, extra={},signal){return req(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...extra}),signal});}
@@ -69,16 +73,19 @@
 <section class="doctor" data-distributed-doctor>
   <div class="head">
     <div><small class="eyebrow">NETWORK DOCTOR</small><h2>{tr('Распределённая диагностика','Distributed diagnostics')}</h2><p>{tr('Сравнение доступности из роутера и твоих серверов.','Compare reachability from the router and your servers.')}</p></div>
-    <div class="actions">{#if allowed&&view}<button class="nt-button" disabled={busy} onclick={edit}>{tr('Цели и точки','Targets & observers')}</button><button class="nt-button primary" disabled={busy||!!draft||view.running||view.queued||!view.targets.length} onclick={()=>action('run')}>{tr('Запустить','Run checks')}</button>{#if view.running||view.queued}<button class="nt-button" disabled={busy} onclick={()=>action('stop')}>{tr('Остановить','Stop')}</button>{/if}{/if}</div>
+    <div class="actions">{#if allowed&&view}<button class="nt-button" disabled={busy} onclick={edit}>{tr('Цели и точки','Targets & observers')}</button><button class="nt-button primary" disabled={busy||!!draft||view.running||view.queued||quickBusy||!view.targets.length} onclick={()=>action('run')}>{tr('Запустить','Run checks')}</button>{#if view.running||view.queued}<button class="nt-button" disabled={busy} onclick={()=>action('stop')}>{tr('Остановить','Stop')}</button>{/if}{/if}</div>
   </div>
   {#if !allowed}<p class="panel muted">{tr('Нужен доверенный локальный доступ или защищённая сессия администратора.','A trusted LAN connection or secure administrator session is required.')}</p>
   {:else if !view}<div class="panel muted">{issue||tr('Загрузка…','Loading…')}</div>
   {:else}
+    {#if Object.prototype.hasOwnProperty.call(view,'quick')}<QuickDoctor {view} {candidates} {busy} {tr} onRun={config=>action('quick',config)} onStop={()=>action('quick-stop')}/>{/if}
     {#if issue||view.configError}<p class="notice" role="alert">{issue||view.configError}</p>{/if}
     {#if draft}
       <div class="panel editor">
         <div class="sectionhead"><h3>{tr('Каталог проверок','Target catalogue')}</h3><span class="muted">{parseTargets(text).length}/16</span></div>
-        <label>{tr('Цели: одна на строку, необязательная группа через |','Targets: one per line, optional group followed by |')}
+        <div class="formgrid"><label>{tr('Тип','Type')}<select class="rfu-control" bind:value={entryKind}>{#each ['https','http','dns','tcp','tls','icmp'] as kind}<option value={kind}>{kind.toUpperCase()}</option>{/each}</select></label><label>{tr('Адрес','Address')}<input class="rfu-control" bind:value={entryAddress} placeholder="example.org"/></label></div>
+        <button class="nt-button" type="button" disabled={!entryAddress.trim()||parseTargets(text).length>=16} onclick={appendTarget}>{tr('Добавить цель','Add target')}</button>
+        <label>{tr('Сохранённые цели (одна на строку)','Saved targets (one per line)')}
           <textarea class="rfu-control" rows="7" bind:value={text} placeholder={'Web | https://example.org/health\nDNS | dns://example.org\nTCP | tcp://example.org:443\nTLS | tls://example.org:443\nICMP | icmp://example.org'}></textarea>
         </label>
         <small>{tr('Только свои или разрешённые цели. Поддерживаются DNS, TCP, TLS, HTTP, HTTPS и ICMP. URL без логина, query и fragment. HTTP использует HEAD.','Only your own or authorized targets. DNS, TCP, TLS, HTTP, HTTPS and ICMP. URLs without credentials, query or fragment. HTTP uses HEAD.')}</small>

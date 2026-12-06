@@ -160,3 +160,10 @@ test('downgrade disclosure uses only exact preview versions',()=>{
   assert.deepEqual(officialDowngradeRows({packages:[{name:'a',version:'1'}]}),[]);
   assert.deepEqual(officialDowngradeRows({packages:[{name:'a',version:'1'},{name:'b',version:'2'}],downgrade_from:{a:'3'}}),[{name:'a',from:'3',to:'1'}]);
 });
+
+test('pending OPKG preflight does not blame a download or a package that was not attempted', () => {
+  const plan={packages:[{name:'routerforge-network-tools'},{name:'routerforge-core'}]};
+  const slot={state:'failed',plan,journal:{phase:'failed',next:0,downloaded:0,error_code:'package_precheck_failed'}};
+  assert.deepEqual(updateRows(slot).map(p=>p.state),['queued','queued']);
+  assert.deepEqual(updateRows({...slot,journal:{...slot.journal,next:1,downloaded:2}}).map(p=>p.state),['completed','downloaded']);
+});

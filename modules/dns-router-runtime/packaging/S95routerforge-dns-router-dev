@@ -34,6 +34,8 @@ owned() {
 monotonic_seconds() { awk '{print int($1)}' /proc/uptime; }
 # 120s monotonic waiting budget plus one final bounded startup-status probe.
 # A READY response must still prove the exact process identity and live service.
+# Package configuration may finish with an explicitly degraded but reachable
+# management API. Manual start/restart still requires strict service readiness.
 probe_readiness() {
   if ! kill -0 "$expected_pid" 2>/dev/null; then
     fail EARLY_EXIT; return 2
@@ -54,11 +56,23 @@ probe_readiness() {
       now=$(monotonic_seconds) || return 2
       echo "RF_DNS_ROUTER_DEV: READY:$p elapsed_s=$((now-begin))"
       return 0 ;;
-    DEGRADED) fail STARTUP_DEGRADED; return 2 ;;
+    DEGRADED)
+      if [ "$readiness_mode" != package ]; then fail STARTUP_DEGRADED; return 2; fi
+      # The startup CLI has already checked the component and exact build.
+      # Independently require the actual management API and re-prove ownership.
+      if ! "$BIN" --socket "$SOCK" --service-status >/dev/null; then
+        fail PACKAGE_MANAGEMENT_UNAVAILABLE; return 2
+      fi
+      if ! owned || [ "$p" != "$expected_pid" ] || [ "$started" != "$expected_start" ] || [ ! -S "$SOCK" ]; then
+        fail STARTUP_OWNERSHIP_CHANGED; return 2
+      fi
+      echo "RF_DNS_ROUTER_DEV: PACKAGE_MANAGEMENT_READY:$p service=DEGRADED" >&2
+      return 0 ;;
   esac
   return 1
 }
 wait_ready() {
+  readiness_mode=${1:-strict}
   begin=$(monotonic_seconds) || return 1
   expected_pid=$p
   expected_start=$started
@@ -80,10 +94,11 @@ wait_ready() {
   done
 }
 start_service() {
+  start_mode=${1:-strict}
   [ -x "$BIN" ] || { fail MISSING_BINARY; return 1; }
   [ -f "$CFG" ] && [ ! -L "$CFG" ] || { fail CONFIG_MISSING; return 1; }
   "$BIN" --version >/dev/null || { fail BINARY_INVALID; return 1; }
-  if owned; then wait_ready; return $?; fi
+  if owned; then wait_ready "$start_mode"; return $?; fi
   if [ -e "$PIDFILE" ] || [ -L "$PIDFILE" ]; then
     read_pid || { fail FOREIGN_PIDFILE; return 1; }
     if kill -0 "$p" 2>/dev/null; then fail PID_CONFLICT; return 1; fi
@@ -99,7 +114,7 @@ start_service() {
   started=$(proc_start "$p") || { fail DAEMON_EXITED; return 1; }
   printf '%s %s\n' "$p" "$started" >"$PIDFILE.tmp.$$" || return 1
   mv "$PIDFILE.tmp.$$" "$PIDFILE" || return 1
-  wait_ready
+  wait_ready "$start_mode"
 }
 stop_service() {
   operation="${1:-maintenance}"
@@ -137,10 +152,11 @@ stop_service() {
 }
 case "${1:-}" in
 start) start_service ;;
+configure) start_service package ;;
 stop) stop_service maintenance ;;
 disable) stop_service stop ;;
 maintenance) stop_service maintenance ;;
 restart) stop_service maintenance && start_service ;;
 status) if owned; then echo "RF_DNS_ROUTER_DEV: RUNNING:$p"; else echo 'RF_DNS_ROUTER_DEV: STOPPED'; exit 1; fi ;;
-*) echo 'Usage: S95routerforge-dns-router {start|stop|disable|maintenance|restart|status}' >&2; exit 2 ;;
+*) echo 'Usage: S95routerforge-dns-router {start|configure|stop|disable|maintenance|restart|status}' >&2; exit 2 ;;
 esac

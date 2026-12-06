@@ -42,6 +42,7 @@ export function executionRequest(snapshot, preview, selected) {
 export function updateRows(slot) {
   const packages=slot?.plan?.packages || []; const j=slot?.journal; const done=j?.next || 0; const downloaded=j?.downloaded || 0;
   const failed=['recovery_required','failed','cancelled'].includes(slot?.state);
+  if(failed && j?.error_code==='package_precheck_failed') return packages.map((p,i)=>({...p,state:i<done?'completed':i<downloaded?'downloaded':'queued'}));
   const downloadFailure=j?.error_code==='prepare_failed'||(failed&&j?.phase==='preparing');
   return packages.map((p,i)=>({ ...p, state:i<done?'completed':failed?(downloadFailure?(i<downloaded?'downloaded':i===downloaded?'failed':'queued'):(i===done?'failed':'queued')):slot.state==='preparing'?(i<downloaded?'downloaded':i===downloaded?'downloading':'queued'):i===done&&slot.state==='applying'?'applying':i===done&&slot.state==='verifying'?'verifying':'queued' }));
 }

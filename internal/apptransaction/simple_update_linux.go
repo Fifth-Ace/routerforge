@@ -159,8 +159,9 @@ func (c *Coordinator) RunSimpleDeviceWorker(ctx context.Context, version string)
 
 type simpleUpdateHooks struct {
 	*VerifiedOPKG
-	dir  string
-	plan Plan
+	dir             string
+	plan            Plan
+	packageDatabase string // test fixture override; production uses Entware status path
 }
 
 func (h *simpleUpdateHooks) Prepare(ctx context.Context, p Package) error {
@@ -180,15 +181,30 @@ func (h *simpleUpdateHooks) Prepare(ctx context.Context, p Package) error {
 	return err
 }
 func (h *simpleUpdateHooks) PrepareBatch(ctx context.Context, packages []Package) (int, error) {
+	if err := h.requireNoPending(ctx); err != nil {
+		return 0, err
+	}
 	return prepareParallel(ctx, packages, h.Prepare)
 }
 
-// Install already checks the exact staged SHA256 before calling OPKG.
-func (h *simpleUpdateHooks) Check(ctx context.Context, p Package) error { return ctx.Err() }
+// Check again at the install boundary; this is not an external OPKG lock.
+// Install still checks the exact staged SHA256 and holds the cooperative lease.
+func (h *simpleUpdateHooks) Check(ctx context.Context, p Package) error {
+	return h.requireNoPending(ctx)
+}
 func (h *simpleUpdateHooks) Install(ctx context.Context, p Package) error {
 	fmt.Println("INSTALL", p.Name)
 	started := time.Now()
 	err := h.VerifiedOPKG.Install(ctx, p)
+	if err != nil {
+		// OPKG may fail while configuring a different package. Keep its original
+		// error, and explicitly report pending records as evidence, not attribution.
+		if pending, readErr := h.pendingPackages(ctx); readErr != nil {
+			fmt.Printf("OPKG_PENDING_DIAGNOSTIC_UNAVAILABLE: %v\n", readErr)
+		} else {
+			fmt.Printf("OPKG_PENDING_AFTER_FAILURE: %q\n", pending)
+		}
+	}
 	fmt.Printf("INSTALL_DONE %s elapsed_ms=%d error=%v\n", p.Name, time.Since(started).Milliseconds(), err)
 	return err
 }

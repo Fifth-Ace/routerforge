@@ -299,6 +299,9 @@ func (s *Store) Execute(ctx context.Context, p Plan, h Hooks) (Journal, error) {
 	}); ok {
 		j.Downloaded, e = batch.PrepareBatch(ctx, p.Packages)
 		if e != nil {
+			if errors.Is(e, ErrPackagePrecheck) {
+				return stop(Failed, "package_precheck_failed", e)
+			}
 			return stop(Failed, "prepare_failed", e)
 		}
 	} else {
@@ -324,6 +327,9 @@ func (s *Store) Execute(ctx context.Context, p Plan, h Hooks) (Journal, error) {
 			return stop(Cancelled, "cancelled_at_boundary", e)
 		}
 		if e = h.Check(ctx, v); e != nil {
+			if errors.Is(e, ErrPackagePrecheck) {
+				return stop(Failed, "package_precheck_failed", e)
+			}
 			return stop(Failed, "asset_check_failed", e)
 		}
 		if e = ctx.Err(); e != nil {

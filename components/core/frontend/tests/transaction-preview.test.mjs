@@ -124,3 +124,39 @@ test('OPKG lock wait belongs to the current package and stops on retry or failur
   assert.equal(opkgLockWaiting({...slot,journal:{next:0}},log),'');
   assert.equal(opkgLockWaiting(slot,'prefix OPKG_LOCK_WAIT routerforge-core retry=1/6'),'');
 });
+
+import { reviewCatalogAction, officialDowngradeRows } from '../src/lib/app-center-ux.js';
+const intentItem={id:'sample',name:'Sample',registry_source:'src-123',trust:{status:'unverified'}};
+function intentFixture(overrides={}) {
+  const log=[];
+  return {log, args:{item:intentItem,action:'install',riskText:'SOURCE RISK',describe:p=>'PLAN '+p.packages.join(','),
+    preflight:async r=>{log.push(['preview',r]);return {allowed:true,packages:['test'],method:'opkg',warnings:['warning']};},
+    ask:message=>{log.push(['review',message]);return true;},...overrides}};
+}
+test('unverified install combines source and plan review once after preflight',async()=>{
+  const {args,log}=intentFixture();const result=await reviewCatalogAction(args);
+  assert.deepEqual(log,[['preview',{kind:'catalog',target:'sample',action:'install',confirm:'UNVERIFIED'}],['review','SOURCE RISK\n\nPLAN test']]);
+  assert.equal(result.state,'approved');assert.equal(result.request.confirm,'UNVERIFIED');
+});
+test('cancelled and rejected previews cannot return an executable request',async()=>{
+  const {args,log}=intentFixture({ask:()=>false});assert.deepEqual(await reviewCatalogAction(args),{state:'cancelled'});assert.equal(log.length,1);
+  const b=intentFixture({preflight:async()=>({allowed:false,reason:'denied'}),ask:()=>assert.fail('rejected preview prompted')});
+  assert.deepEqual(await reviewCatalogAction(b.args),{state:'rejected',reason:'denied'});
+});
+test('only an admitted ordinary official installation skips redundant review',async()=>{
+  const plain={id:'monitoring',registry_source:'routerforge-official'};
+  const ok={allowed:true,method:'routerforge-release',packages:['routerforge-monitoring']};
+  const f=intentFixture({item:plain,officialInstall:true,preflight:async()=>ok,ask:()=>assert.fail('ordinary install prompted')});
+  assert.equal((await reviewCatalogAction(f.args)).state,'approved');
+  for(const delta of [{action:'update'},{action:'remove',typed:'Sample'},{officialInstall:false},{item:intentItem},{preflight:async()=>({...ok,warnings:['low space']})},{preflight:async()=>({...ok,method:'script'})}]){
+    let count=0;const r=await reviewCatalogAction({...f.args,...delta,ask:()=>{count++;return false;}});assert.equal(count,1);assert.equal(r.state,'cancelled');
+  }
+});
+test('typed removal remains exact; no unverified token is substituted',async()=>{
+  const {args,log}=intentFixture({action:'remove',typed:'Sample'});const r=await reviewCatalogAction(args);
+  assert.equal(log[0][1].confirm,'Sample');assert.equal(r.request.confirm,'Sample');assert.equal(log[1][1],'PLAN test');
+});
+test('downgrade disclosure uses only exact preview versions',()=>{
+  assert.deepEqual(officialDowngradeRows({packages:[{name:'a',version:'1'}]}),[]);
+  assert.deepEqual(officialDowngradeRows({packages:[{name:'a',version:'1'},{name:'b',version:'2'}],downgrade_from:{a:'3'}}),[{name:'a',from:'3',to:'1'}]);
+});

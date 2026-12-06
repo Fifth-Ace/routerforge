@@ -1,6 +1,7 @@
 import { writable, get } from 'svelte/store';
 import { getAppTransactionStatus, previewAppTransaction, startAppTransaction } from '$lib/api.js';
 import { previewSelection, executionRequest, updateRunning } from '$lib/transaction-preview.js';
+import { officialDowngradeRows } from '$lib/app-center-ux.js';
 import { refreshCatalog } from '$lib/stores/catalog.js';
 
 // snapshot is the actual server state (including history). attemptId is the
@@ -37,7 +38,7 @@ export async function refreshUpdateProgress(signal){
   return legacy?{legacy:true}:null;
  }
 }
-export async function startOfficialUpdates(names){
+export async function startOfficialUpdates(names, reviewDowngrades){
  const current=get(appUpdates);
  if(current.launching || current.running) throw new Error('UPDATE_IN_PROGRESS');
  if(!names.length || names.some(n=>typeof n!=='string') || new Set(names).size!==names.length)throw new Error('INVALID_SELECTION');
@@ -51,11 +52,17 @@ export async function startOfficialUpdates(names){
   const preview=await previewAppTransaction(snap.release_commit,names);
   const body=executionRequest(snap,preview,names);
   if(!body)throw new Error('RELEASE_CHANGED');
+  const downgrades=officialDowngradeRows(preview.plan);
+  if(downgrades.length && (typeof reviewDowngrades!=='function' || !(await reviewDowngrades(downgrades)))) {
+   appUpdates.update(s=>({...s,open:false,attemptId:null,error:''}));
+   return false;
+  }
   appUpdates.update(s=>({...s,attemptId:body.id}));
   submitted=true;
   const result=await startAppTransaction(body);
   if(result?.id!==body.id)throw new Error('START_UNCONFIRMED');
   appUpdates.update(s=>({...s,snapshot:{...snap,slot:{state:'queued',plan:preview.plan}},running:true,stale:false}));
+  return true;
  }catch(error){
   appUpdates.update(s=>({...s,error:submitted && !error?.status?'START_UNCONFIRMED':String(error?.payload?.error || error?.message || 'UPDATE_UNAVAILABLE')}));
   throw error;

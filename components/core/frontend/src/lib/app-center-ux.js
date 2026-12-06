@@ -95,3 +95,30 @@ export function integrationDescription(item,locale) {
   if (Object.hasOwn(exactTranslations,original)) return exactTranslations[original];
   return Object.hasOwn(ruDescriptions,item.id) ? ruDescriptions[item.id] : original;
 }
+
+// Preflight describes the operation; only the subsequent start endpoint mutates.
+// A source acknowledgement on preflight permits reading the plan, never starting it.
+export async function reviewCatalogAction({item, action, typed = '', officialInstall = false, preflight, ask, describe, riskText}) {
+  const unverified = String(item?.registry_source || '').startsWith('src-')
+    && String(item?.trust?.status || '').toLowerCase() === 'unverified'
+    && action !== 'remove';
+  const request = {kind:'catalog', target:item.id, action, confirm:unverified?'UNVERIFIED':typed};
+  const plan = await preflight({...request});
+  if (plan?.allowed !== true) return {state:'rejected', reason:plan?.reason};
+  const ordinaryInstall = action === 'install' && officialInstall === true
+    && !String(item?.registry_source || '').startsWith('src-')
+    && plan.method === 'routerforge-release'
+    && (plan.warnings == null || (Array.isArray(plan.warnings) && plan.warnings.length === 0));
+  if (!ordinaryInstall) {
+    const message = describe(plan);
+    if (!ask(unverified ? riskText + '\n\n' + message : message)) return {state:'cancelled'};
+  }
+  return {state:'approved', request};
+}
+
+// Only the authoritative, admitted transaction preview supplies downgrade facts.
+export function officialDowngradeRows(plan) {
+  return Object.entries(plan?.downgrade_from || {}).map(([name, from]) => ({
+    name, from, to:plan.packages.find(p => p.name === name)?.version
+  }));
+}

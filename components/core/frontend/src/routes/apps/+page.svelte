@@ -14,7 +14,7 @@
   import { t } from '$lib/i18n/index.js';
   import InstallPlanner from '$lib/components/InstallPlanner.svelte';
   import CatalogIcon from '$lib/components/CatalogIcon.svelte';
-  import { displayVersion, integrationDescription } from '$lib/app-center-ux.js';
+  import { displayVersion, integrationDescription, reviewCatalogAction } from '$lib/app-center-ux.js';
   import { mergeOperationHistory, transactionHistoryDetail } from '$lib/unified-history.js';
   import { appUpdates, startOfficialUpdates, openUpdateProgress, refreshUpdateProgress } from '$lib/stores/app-updates.js';
   import { officialUpdateMode, transactionErrorText } from '$lib/transaction-preview.js';
@@ -732,35 +732,36 @@
     return lines.join('\n');
   }
 
-  async function runAsyncCatalogAction(item, action, confirm = '', skipConfirm = false) {
-    if (busyId) return;
+  async function runAsyncCatalogAction(item, action, confirm = '') {
+    if (busyId || updateBusy || bulkUpdating || channelBusy) return;
+    busyId = item.id;
+    busyAction = action;
+    actionNotice = null;
+    let handedOff = false;
     try {
-      if (
-        String(item?.registry_source || '').startsWith('src-')
-        && String(item?.trust?.status || '').toLowerCase() === 'unverified'
-        && action !== 'remove'
-      ) {
-        const risk = a(locale,'msgUnverifiedRisk',{name:item.name,source:item.registry_source,publisher:item.publisher?.name || '—'});
-        if (!window.confirm(risk)) return;
-        confirm = 'UNVERIFIED';
-      }
-      const request = { kind:'catalog', target:item.id, action, confirm };
-      const preflight = await preflightAppAction(request);
-      if (!preflight.allowed) {
-        actionNotice = { cls:'error', text:preflight.reason || a(locale,'msgPreflightRejected') };
+      const title = `${action === 'install' ? a(locale,'install') : action === 'remove' ? a(locale,'remove') : a(locale,'update')} ${item.name}?`;
+      const result = await reviewCatalogAction({
+        item, action, typed:confirm,
+        officialInstall:officialRouterForgeLifecycleAction(item, action),
+        preflight:preflightAppAction,
+        ask:message=>window.confirm(message),
+        describe:plan=>preflightMessage(plan,title),
+        riskText:a(locale,'msgUnverifiedRisk',{name:item.name,source:item.registry_source,publisher:item.publisher?.name || '—'})
+      });
+      if (result.state === 'rejected') {
+        actionNotice = {cls:'error',text:result.reason || a(locale,'msgPreflightRejected')};
         return;
       }
-      const title = `${action === 'install' ? a(locale,'install') : action === 'remove' ? a(locale,'remove') : a(locale,'update')} ${item.name}?`;
-      if (!skipConfirm && !window.confirm(preflightMessage(preflight, title))) return;
-      const job = await startAppAction(request);
+      if (result.state !== 'approved') return;
+      const job = await startAppAction(result.request);
       if (action === 'remove') removeItem = null;
       watchActionJob(job, item.id);
+      handedOff = true;
     } catch (error) {
-      busyId = '';
-      busyAction = '';
-      if (!adoptActiveConflict(error)) {
-        actionNotice = { cls:'error', text:error?.payload?.detail || error?.payload?.error || error?.message || 'error' };
-      }
+      handedOff = adoptActiveConflict(error);
+      if (!handedOff) actionNotice = {cls:'error',text:error?.payload?.detail || error?.payload?.error || error?.message || 'error'};
+    } finally {
+      if (!handedOff) { busyId = ''; busyAction = ''; }
     }
   }
 
@@ -781,17 +782,18 @@
     }
   }
   async function runCatalogAction(item, action, confirm = '', skipConfirm = false) {
-    if (!canAction(item, action) || busyId || updateBusy) return;
+    if (!canAction(item, action) || busyId || updateBusy || bulkUpdating || channelBusy) return;
     if (action === 'update' && isOfficialRouterForgeUpdate(item)) {
       const mode=await selectedOfficialUpdateMode();
+      if (busyId || updateBusy || bulkUpdating || channelBusy) return;
       if(mode==='unknown'){actionNotice={cls:'error',text:transactionErrorText('UPDATE_UNAVAILABLE',locale)};return;}
       if(mode==='worker'){
-        if (skipConfirm || window.confirm(`${a(locale,'update')} ${item.name}?`)) await launchOfficial([item]);
+        await launchOfficial([item]);
         return;
       }
     }
     if (item.id !== 'routerforge-core') {
-      await runAsyncCatalogAction(item, action, confirm, skipConfirm);
+      await runAsyncCatalogAction(item, action, confirm);
       return;
     }
     if (!skipConfirm && !window.confirm(`${action === 'install' ? a(locale,'install') : a(locale,'update')} ${item.name}?`)) return;
@@ -1033,16 +1035,17 @@
   }
 
   async function updateAllRouterForge() {
-    if (bulkUpdating || busyId || updateBusy) return;
+    if (bulkUpdating || busyId || updateBusy || channelBusy) return;
     const initial = [...officialRouterForgeUpdates];
     if (!initial.length) return;
 
     const names = initial.map((item) => item.name || item.id).join('\n• ');
     const question = a(locale,'msgBulkConfirm',{count:initial.length,names});
-    if (!window.confirm(question)) return;
     const mode=await selectedOfficialUpdateMode();
+    if (bulkUpdating || busyId || updateBusy || channelBusy) return;
     if(mode==='unknown'){actionNotice={cls:'error',text:transactionErrorText('UPDATE_UNAVAILABLE',locale)};return;}
     if (mode==='worker') { await launchOfficial(initial); return; }
+    if (!window.confirm(question)) return;
 
     const priority = (item) => item.id === 'profiling' ? 20 : item.id === 'routerforge-core' ? 30 : 10;
     const queue = [...initial].sort((a, b) => priority(a) - priority(b) || String(a.id).localeCompare(String(b.id)));
@@ -1098,12 +1101,18 @@
   function setViewMode(mode) { viewMode=mode; try { localStorage.setItem('routerforge:app-center-view',mode); } catch {} }
   function toggleSelected(id) { selectedUpdates=selectedUpdates.includes(id)?selectedUpdates.filter(x=>x!==id):[...selectedUpdates,id]; }
   async function launchOfficial(items) {
-    if (updateBusy || !items.length) return;
+    if (updateBusy || busyId || bulkUpdating || channelBusy || !items.length) return;
     actionNotice=null;
-    try { await startOfficialUpdates(items.map(item=>item.release?.package)); selectedUpdates=[]; }
+    try {
+      const started = await startOfficialUpdates(items.map(item=>item.release?.package), rows => {
+        const title=locale==='ru'?'Будут установлены более ранние версии пакетов. Продолжить?':'Earlier package versions will be installed. Continue?';
+        return window.confirm(title+'\n\n'+rows.map(row=>`${row.name}: ${row.from} → ${row.to}`).join('\n'));
+      });
+      if (started) selectedUpdates=[];
+    }
     catch(error) { actionNotice={cls:'error',text:transactionErrorText(error?.payload?.error || error?.message || 'UPDATE_UNAVAILABLE',locale)}; }
   }
-  async function updateSelected() { if (selectedOfficialUpdates.length && window.confirm(locale==='ru'?'Обновить выбранные пакеты?':'Update selected packages?')) await launchOfficial(selectedOfficialUpdates); }
+  async function updateSelected() { if (selectedOfficialUpdates.length) await launchOfficial(selectedOfficialUpdates); }
   function reviewRouterForgeUpdates() {
     setTab('updates');
   }
@@ -1141,7 +1150,11 @@
   }
 
   async function runEntwareAction(pkg, action) {
-    if (!packageMode || busyId) return;
+    if (!packageMode || busyId || updateBusy || bulkUpdating || channelBusy) return;
+    busyId = `entware:${pkg.name}`;
+    busyAction = action;
+    actionNotice = null;
+    let handedOff = false;
     const confirm = action === 'remove' ? pkg.name : '';
     const request = { kind:'entware', target:pkg.name, action, confirm };
     try {
@@ -1156,12 +1169,14 @@
       if (!window.confirm(preflightMessage(preflight, question))) return;
       const job = await startAppAction(request);
       watchActionJob(job, `entware:${pkg.name}`);
+      handedOff = true;
     } catch (error) {
-      busyId = '';
-      busyAction = '';
-      if (!adoptActiveConflict(error)) {
+      handedOff = adoptActiveConflict(error);
+      if (!handedOff) {
         actionNotice = { cls:'error', text:a(locale,'actionFailed',{name:pkg.name,error:error?.payload?.detail || error?.payload?.error || error?.message || 'error'}) };
       }
+    } finally {
+      if (!handedOff) { busyId = ''; busyAction = ''; }
     }
   }
 
@@ -1464,7 +1479,7 @@
         <button class="button compact" aria-pressed={viewMode==='list'} onclick={()=>setViewMode('list')}>{locale==='ru'?'Список':'List'}</button>
         {#if workerMode && tab==='routerforge' && officialRouterForgeUpdates.length}
           <button class="button compact" disabled={updateBusy} onclick={()=>selectedUpdates=selectedOfficialUpdates.length===officialRouterForgeUpdates.length?[]:officialRouterForgeUpdates.map(item=>item.id)}>{locale==='ru'?'Выбрать / снять все':'Select / clear all'}</button>
-          <button class="button primary compact" disabled={updateBusy || !selectedOfficialUpdates.length} onclick={updateSelected}>{locale==='ru'?'Обновить выбранные':'Update selected'} ({selectedOfficialUpdates.length})</button>
+          <button class="button primary compact" disabled={updateBusy || Boolean(busyId) || bulkUpdating || channelBusy || !selectedOfficialUpdates.length} onclick={updateSelected}>{locale==='ru'?'Обновить выбранные':'Update selected'} ({selectedOfficialUpdates.length})</button>
         {/if}
       </div>
       <div class="catalog-grid catalog-grid-v2 rf-compact-grid" class:rf-list-view={viewMode==='list'}>

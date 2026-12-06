@@ -35,38 +35,65 @@ type f10BenchSample struct {
 	Answers uint16   `json:"answers"`
 	RTTMS   *float64 `json:"rtt_ms,omitempty"`
 }
+
+// f10BenchRouteObservation describes discovery metadata, not packet routing proof.
+// A false IPv4 default flag means discovery did not report one.
+type f10BenchRouteObservation struct {
+	PolicyMark           uint32     `json:"policy_mark"`
+	PolicyTable          int        `json:"policy_table"`
+	LinuxInterface       string     `json:"linux_interface,omitempty"`
+	IPv4DefaultObserved  bool       `json:"ipv4_default_observed"`
+	DiscoveryAt          time.Time  `json:"discovery_at"`
+	DiagnosticStatus     string     `json:"diagnostic_status,omitempty"`
+	DiagnosticStage      string     `json:"diagnostic_stage,omitempty"`
+	DiagnosticAssessment string     `json:"diagnostic_assessment,omitempty"`
+	DiagnosticAt         *time.Time `json:"diagnostic_at,omitempty"`
+}
 type f10BenchResult struct {
-	Path           string           `json:"path"`
-	Endpoint       string           `json:"endpoint"`
-	Profile        string           `json:"profile,omitempty"`
-	Started        time.Time        `json:"started_at"`
-	Domain         string           `json:"domain"`
-	Samples        []f10BenchSample `json:"samples"`
-	ValidReplies   int              `json:"valid_replies"`
-	Min            *float64         `json:"min_ms,omitempty"`
-	Avg            *float64         `json:"avg_ms,omitempty"`
-	P95            *float64         `json:"p95_ms,omitempty"`
-	Max            *float64         `json:"max_ms,omitempty"`
-	ChangesApplied bool             `json:"changes_applied"`
+	RouteObservation *f10BenchRouteObservation `json:"route_observation,omitempty"`
+	Path             string                    `json:"path"`
+	Endpoint         string                    `json:"endpoint"`
+	Profile          string                    `json:"profile,omitempty"`
+	Started          time.Time                 `json:"started_at"`
+	Domain           string                    `json:"domain"`
+	Samples          []f10BenchSample          `json:"samples"`
+	ValidReplies     int                       `json:"valid_replies"`
+	Min              *float64                  `json:"min_ms,omitempty"`
+	Avg              *float64                  `json:"avg_ms,omitempty"`
+	P95              *float64                  `json:"p95_ms,omitempty"`
+	Max              *float64                  `json:"max_ms,omitempty"`
+	ChangesApplied   bool                      `json:"changes_applied"`
 }
 
 // Only the currently discovered exact native resolver identity is eligible.
 // This is the same local proxy address used by the existing health check.
 func (s *Store) f10NativeEndpoint(req f10BenchRequest, now time.Time) (string, bool) {
+	endpoint, _, ok := s.f10NativeEndpointEvidence(req, now)
+	return endpoint, ok
+}
+func (s *Store) f10NativeEndpointEvidence(req f10BenchRequest, now time.Time) (string, *f10BenchRouteObservation, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.lastDiscovery.IsZero() || now.Sub(s.lastDiscovery) > 5*time.Minute || s.lastDiscovery.After(now.Add(time.Second)) || s.discoveryError != "" {
-		return "", false
+		return "", nil, false
 	}
 	st := s.upstreams[req.Port]
 	if st == nil || req.Port < 1025 || req.Address != "" {
-		return "", false
+		return "", nil, false
 	}
 	m := st.meta
 	if m.Profile == "Unknown" || m.Target == "unknown" || (m.Protocol != "DoT" && m.Protocol != "DoH") || m.Profile != req.Profile || m.Target != req.Target || m.Protocol != req.Protocol || m.SNI != req.SNI {
-		return "", false
+		return "", nil, false
 	}
-	return net.JoinHostPort("127.0.0.1", strconv.Itoa(int(m.Port))), true
+	evidence := &f10BenchRouteObservation{PolicyMark: m.PolicyMark, PolicyTable: m.PolicyTable, LinuxInterface: m.LinuxInterface, IPv4DefaultObserved: m.PolicyHasDefault, DiscoveryAt: s.lastDiscovery.UTC()}
+	if d := st.diagnostic; d.LastRun != nil {
+		at := d.LastRun.UTC()
+		evidence.DiagnosticAt = &at
+		evidence.DiagnosticStatus = d.Status
+		evidence.DiagnosticStage = d.Stage
+		evidence.DiagnosticAssessment = d.Assessment
+	}
+	return net.JoinHostPort("127.0.0.1", strconv.Itoa(int(m.Port))), evidence, true
 }
 func f10PlainEndpoint(req f10BenchRequest) (string, bool) {
 	// The tracker holds discovered name servers, not arbitrary request targets.
@@ -214,11 +241,12 @@ func (s *dnsModuleServer) handleF10Benchmark(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var endpoint string
+	var routeEvidence *f10BenchRouteObservation
 	var ok bool
 	path := ""
 	switch req.Kind {
 	case "native":
-		endpoint, ok = s.store.f10NativeEndpoint(req, time.Now())
+		endpoint, routeEvidence, ok = s.store.f10NativeEndpointEvidence(req, time.Now())
 		path = "native_loopback_proxy"
 	case "plain":
 		endpoint, ok = f10PlainEndpoint(req)
@@ -230,14 +258,14 @@ func (s *dnsModuleServer) handleF10Benchmark(w http.ResponseWriter, r *http.Requ
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	out := f10BenchResult{Path: path, Endpoint: endpoint, Profile: req.Profile, Started: time.Now().UTC(), Domain: f10BenchDomain, Samples: []f10BenchSample{}}
+	out := f10BenchResult{RouteObservation: routeEvidence, Path: path, Endpoint: endpoint, Profile: req.Profile, Started: time.Now().UTC(), Domain: f10BenchDomain, Samples: []f10BenchSample{}}
 	for i := 0; i < 3; i++ {
 		for _, qtype := range []uint16{1, 28} {
 			if ctx.Err() != nil {
 				break
 			}
 			if req.Kind == "native" {
-				if current, ok := s.store.f10NativeEndpoint(req, time.Now()); !ok || current != endpoint {
+				if current, ev, ok := s.store.f10NativeEndpointEvidence(req, time.Now()); !ok || current != endpoint || !f10SameObservedRoute(routeEvidence, ev) {
 					s.writeJSON(w, 409, map[string]string{"error": "RESOLVER_CHANGED"})
 					return
 				}
@@ -254,4 +282,8 @@ func (s *dnsModuleServer) handleF10Benchmark(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	s.writeJSON(w, 200, out)
+}
+
+func f10SameObservedRoute(a, b *f10BenchRouteObservation) bool {
+	return a != nil && b != nil && a.PolicyMark == b.PolicyMark && a.PolicyTable == b.PolicyTable && a.LinuxInterface == b.LinuxInterface && a.IPv4DefaultObserved == b.IPv4DefaultObserved
 }

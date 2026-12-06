@@ -104,6 +104,10 @@ test -s "$WORK/data/opt/share/routerforge/modules/dns-router/ui/svelte-mode.js"
 # The visual enhancer is referenced by the DEV HTML and MUST ship
 # in the same IPK. Experimental/Beta legacy UI remains unchanged.
 if [ "$ROUTERFORGE_CHANNEL" = dev ]; then
+  # Vite library mode emits scoped Svelte styles separately from the IIFE.
+  # Ship exactly the asset referenced by the DEV HTML; never change legacy UI.
+  test -s "$UI_SOURCE/build/routerforge-dns-router-svelte5.css" || { echo 'DNS_LITE_SVELTE_CSS_MISSING' >&2; exit 1; }
+  cp "$UI_SOURCE/build/routerforge-dns-router-svelte5.css" "$WORK/data/opt/share/routerforge/modules/dns-router/ui/routerforge-dns-router-svelte5.css"
   for file in p22-visual.css p25-settings.css; do
     test -s "$UI_SOURCE/$file" || { echo "DNS_UI_SOURCE_MISSING: $file" >&2; exit 1; }
     cp "$UI_SOURCE/$file" "$WORK/data/opt/share/routerforge/modules/dns-router/ui/$file"
@@ -155,7 +159,7 @@ printf '2.0\n' > "$WORK/debian-binary"
 (cd "$WORK" && tar --owner=0 --group=0 --numeric-owner -czf "$OUT_TMP" ./debian-binary ./control.tar.gz ./data.tar.gz)
 test -s "$OUT_TMP"
 # Fail closed on actual packaged Svelte bundle (DEV Lite and experimental Runtime).
-python3 - "$OUT_TMP" <<'PY_DNS_SVELTE_IPK'
+python3 - "$OUT_TMP" "$ROUTERFORGE_CHANNEL" <<'PY_DNS_SVELTE_IPK'
 import io, pathlib, sys, tarfile
 path=pathlib.Path(sys.argv[1]); prefix='opt/share/routerforge/modules/dns-router/ui/'
 with tarfile.open(path,'r:gz') as archive:
@@ -171,6 +175,11 @@ if b'src="app.js"' in html or prefix+'app.js' in scripts:
     raise SystemExit('DNS_NATIVE_SVELTE_IPK: FAIL: legacy runtime controller shipped')
 if b'DNS_LITE_SVELTE_MODE_MOUNT_MISSING' not in asset and b'DNS_RUNTIME_APP_MOUNT_MISSING' not in asset:
     raise SystemExit('DNS_NATIVE_SVELTE_IPK: FAIL: bundle mount marker missing')
+if sys.argv[2] == 'dev':
+    css='routerforge-dns-router-svelte5.css'
+    if ('href="'+css+'"').encode() not in html or not scripts.get(prefix+css):
+        raise SystemExit('DNS_LITE_SVELTE_CSS_IPK_MISSING')
+    print('DNS_LITE_SVELTE_CSS_IPK: PASS')
 print('DNS_NATIVE_SVELTE_IPK: PASS')
 PY_DNS_SVELTE_IPK
 # Verify the ACTUAL DEV IPK, not just source files. Every local script/style

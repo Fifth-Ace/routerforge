@@ -99,6 +99,28 @@ test('Svelte bundled DNS Lite: read-only boot, cards, draft list, mode, no unreq
     await until(()=>d.getElementById('p25Settings_privacy').hidden===false);
     assert.ok(d.getElementById('f10ECSPrefix') && d.getElementById('f10FilterRules') && d.getElementById('f10ReverseScope'));
     assert.equal(d.getElementById('f10FilterEnabled').checked,false);
+    const filterNav=d.querySelector('[data-settings-section="security"]');
+    filterNav.click();
+    await until(()=>d.getElementById('p25Settings_security').hidden===false);
+    const filterToggle=d.getElementById('f10FilterEnabled');
+    filterToggle.checked=true;
+    filterToggle.dispatchEvent(new w.Event('change',{bubbles:true}));
+    await until(()=>!d.querySelector('.f10-editor-head button').disabled);
+    d.querySelector('.f10-editor-head button').click();
+    await until(()=>d.querySelector('.f10-rule-form input[type="text"]'));
+    const domainInput=d.querySelector('.f10-rule-form input[type="text"]');
+    domainInput.value='example.org';domainInput.dispatchEvent(new w.Event('input',{bubbles:true}));
+    d.querySelector('.f10-rule-form .f10-rule-actions button').click();
+    await until(()=>d.getElementById('f10FilterRules').value.includes('block suffix example.org'));
+    assert.ok(d.querySelector('.f10-rule-scroll').textContent.includes('example.org'));
+    d.querySelector('.f10-rule-scroll .f10-rule-actions button:last-child').click();
+    await until(()=>d.getElementById('f10FilterRules').value==='');
+    filterToggle.checked=false;
+    filterToggle.dispatchEvent(new w.Event('change',{bubbles:true}));
+    d.querySelector('[data-settings-section="privacy"]').click();
+    await until(()=>d.getElementById('p25Settings_privacy').hidden===false);
+    assert.ok(calls.every(x=>x.method==='GET'),'F10 rule editor stays in the draft');
+
     d.getElementById('cacheSize').value='2';
     d.getElementById('p30ECSMode').value='strip';
     d.getElementById('p30ECSMode').dispatchEvent(new w.Event('change',{bubbles:true}));

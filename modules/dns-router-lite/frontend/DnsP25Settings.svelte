@@ -2,6 +2,7 @@
   import { rfUi } from './rf-localization.js';
   import {onMount, getContext} from 'svelte';
   import DnsP34Diagnostics from './DnsP34Diagnostics.svelte';
+  import F10FilterEditor from './F10FilterEditor.svelte';
 
   // Svelte owns Settings navigation, section selection, read-only telemetry,
   // and every setting input. Existing Lite draft/CAS/apply remains authoritative.
@@ -269,31 +270,29 @@
         <label class="check"><input type="checkbox" id="p27RefuseAny" onchange={settingsInputChange} bind:checked={fields.p27RefuseAny}> {rfUi("Отказывать на DNS ANY (NOTIMP)","Reject DNS ANY (NOTIMP)")}</label>
       </div>
       <label class="field"><span>{rfUi("Bogus NXDOMAIN — IP-адреса или CIDR (по одному в строке)","Bogus NXDOMAIN — IP addresses or CIDR ranges (one per line)")}</span><textarea id="p27BogusIPs" onchange={settingsInputChange} rows="4" spellcheck="false" placeholder="0.0.0.0" bind:value={fields.p27BogusIPs}></textarea></label>
-      <label class="check"><input type="checkbox" id="f10FilterEnabled" onchange={inputChange} bind:checked={fields.f10FilterEnabled}/> {t('Фильтрация доменов (REFUSED)','Domain filtering (REFUSED)')}</label>
-      <label class="field"><span>{t('Правила и повторное использование списков','Rules and list reuse')}</span><textarea id="f10FilterRules" rows="5" maxlength="65536" spellcheck="false" disabled={!fields.f10FilterEnabled} onchange={inputChange} bind:value={fields.f10FilterRules} placeholder="block suffix example.org
-allow exact ok.example.org
-block list my-list"></textarea></label>
-      <p class="p25-settings-info">{t('Строка: allow/block exact/suffix/subdomains домен [время RFC3339] либо allow/block list ID [время]. Самый точный домен, exact > suffix > subdomains; при равенстве allow. По истечении времени правило перестаёт действовать без записи конфигурации. Не меняет выбор DNS.','Line: allow/block exact/suffix/subdomains domain [RFC3339 expiry] or allow/block list ID [expiry]. Most specific domain, exact > suffix > subdomains; allow wins ties. Expiry is evaluated without writing config. Does not change resolver selection.')}</p>
-      <p class="p25-settings-info">{t('Доступные ID списков: ','Available list IDs: ')}{fields.ipListOptions.map(x=>x.id).join(', ')||'—'}</p>
       <p class="p25-settings-info">{rfUi("Если DNS вернул такой IP, RouterForge отправит NXDOMAIN. Не включает блокировку доменов и не проверяет криптографически DNSSEC. CIDR: IPv4 от /24, IPv6 от /64.","When a DNS answer contains a matching IP, RouterForge returns NXDOMAIN. This does not enable domain blocking or cryptographically verify DNSSEC. CIDR: IPv4 /24 or larger, IPv6 /64 or larger.")}</p>
+      <div class="f10-settings-card"><label class="check f10-toggle"><input type="checkbox" id="f10FilterEnabled" onchange={inputChange} bind:checked={fields.f10FilterEnabled}/><span>{t('Фильтрация доменов (REFUSED)','Domain filtering (REFUSED)')}</span></label>
+        <F10FilterEditor value={fields.f10FilterRules} lists={fields.ipListOptions} enabled={fields.f10FilterEnabled} onchange={value=>{fields.f10FilterRules=value;settingsHooks.change('f10FilterRules');}}/>
+      </div>
+
     </div>
 </section>
       <section id="p25Settings_privacy" class="p25-settings-section" hidden={section!=='privacy'} aria-label="EDNS / ECS / DNSSEC"><h3>EDNS / ECS / DNSSEC</h3><p class="p25-settings-info">{t('Require AD доверяет только шифрованным DNS; локальная проверка DNSSEC не выполняется.','Require AD trusts only encrypted upstreams; there is no local DNSSEC validation.')}</p>
-        <label class="check"><span>{t('Включить настройки EDNS/ECS/DNSSEC','Enable EDNS/ECS/DNSSEC controls')}</span><input id="p30Enabled" type="checkbox" onchange={inputChange} bind:checked={fields.p30Enabled}/></label>
+        <label class="check f10-toggle"><input id="p30Enabled" type="checkbox" onchange={inputChange} bind:checked={fields.p30Enabled}/><span>{t('Включить настройки EDNS/ECS/DNSSEC','Enable EDNS/ECS/DNSSEC controls')}</span></label><div class="f10-settings-fields" hidden={!fields.p30Enabled}>
         <label class="field"><span>EDNS Client Subnet</span><select id="p30ECSMode" onchange={inputChange} bind:value={fields.p30ECSMode}><option value="inherit">{t('Сохранять запрос клиента','Preserve client option')}</option><option value="strip">{t('Удалять ECS','Strip ECS')}</option><option value="fixed">{t('Фиксированный публичный адрес','Fixed public IP')}</option></select></label>
-        <label class="field"><span>{t('Публичный IP ECS','Public ECS address')}</span><input id="p30ECSAddress" type="text" onchange={inputChange} bind:value={fields.p30ECSAddress}/></label>
-        <label class="field"><span>{t('Длина фиксированного ECS (пусто: /24 или /56)','Fixed ECS prefix (empty: /24 or /56)')}</span><input id="f10ECSPrefix" type="text" inputmode="numeric" maxlength="2" disabled={!fields.p30Enabled||fields.p30ECSMode!=='fixed'} onchange={inputChange} bind:value={fields.f10ECSPrefix}/></label>
-        <label class="field"><span>DNSSEC</span><select id="p30DNSSECMode" onchange={inputChange} bind:value={fields.p30DNSSECMode}><option value="off">Off</option><option value="request_do">Request DO</option><option value="require_ad">Require AD (encrypted DNS only)</option></select></label>
+        <div class="f10-settings-fields" hidden={fields.p30ECSMode!=='fixed'}><label class="field"><span>{t('Публичный IP ECS','Public ECS address')}</span><input id="p30ECSAddress" type="text" onchange={inputChange} bind:value={fields.p30ECSAddress}/></label>
+        <label class="field"><span>{t('Длина фиксированного ECS (пусто: /24 или /56)','Fixed ECS prefix (empty: /24 or /56)')}</span><input id="f10ECSPrefix" type="text" inputmode="numeric" maxlength="2" disabled={!fields.p30Enabled||fields.p30ECSMode!=='fixed'} onchange={inputChange} bind:value={fields.f10ECSPrefix}/></label></div>
+        <label class="field"><span>DNSSEC</span><select id="p30DNSSECMode" onchange={inputChange} bind:value={fields.p30DNSSECMode}><option value="off">{t('Выключено','Off')}</option><option value="request_do">Request DO</option><option value="require_ad">Require AD ({t('защищённые DNS','encrypted DNS')})</option></select></label></div>
       </section>
       <section id="p25Settings_dns64" class="p25-settings-section" hidden={section!=='dns64'} aria-label="DNS64 / rDNS"><h3>DNS64 / rDNS</h3><p class="p25-settings-info">{t('DNS64 требует заранее настроенного NAT64; RouterForge не меняет маршруты.','DNS64 requires preconfigured NAT64; RouterForge does not change routing.')}</p>
-        <label class="check"><span>{t('Включить DNS64','Enable DNS64')}</span><input id="p31DNS64Enabled" type="checkbox" onchange={inputChange} bind:checked={fields.p31DNS64Enabled}/></label>
+        <div class="f10-settings-card"><label class="check f10-toggle"><input id="p31DNS64Enabled" type="checkbox" onchange={inputChange} bind:checked={fields.p31DNS64Enabled}/><span>{t('Включить DNS64','Enable DNS64')}</span></label><div class="f10-settings-fields" hidden={!fields.p31DNS64Enabled}>
         <label class="field"><span>{t('Префикс NAT64 /96','NAT64 /96 prefix')}</span><input id="p31DNS64Prefix" type="text" onchange={inputChange} bind:value={fields.p31DNS64Prefix}/></label>
-        <label class="check"><span>{t('Подтверждаю, что NAT64 уже настроен','I confirm NAT64 already works')}</span><input id="p31NAT64Confirmed" type="checkbox" onchange={inputChange} bind:checked={fields.p31NAT64Confirmed}/></label>
-        <label class="check"><span>{t('Отдельный DNS для приватных PTR','Custom private PTR resolver')}</span><input id="p31ReverseEnabled" type="checkbox" onchange={inputChange} bind:checked={fields.p31ReverseEnabled}/></label>
+        <label class="check f10-toggle"><input id="p31NAT64Confirmed" type="checkbox" onchange={inputChange} bind:checked={fields.p31NAT64Confirmed}/><span>{t('NAT64 уже настроен','NAT64 already configured')}</span></label></div></div>
+        <div class="f10-settings-card"><label class="check f10-toggle"><input id="p31ReverseEnabled" type="checkbox" onchange={inputChange} bind:checked={fields.p31ReverseEnabled}/><span>{t('Отдельный DNS для приватных PTR','Custom private PTR resolver')}</span></label><div class="f10-settings-fields" hidden={!fields.p31ReverseEnabled}>
         <label class="field"><span>{t('DNS для rDNS','rDNS upstream')}</span><select id="p31ReverseUpstream" onchange={inputChange} bind:value={fields.p31ReverseUpstream}><option value="">{rfUi("Выбери прямой DNS…","Select a direct DNS…")}</option>{#each fields.reverseOptions as option (option.id)}<option value={option.id}>{option.label}</option>{/each}</select></label>
         <label class="field"><span>{t('Область приватного PTR (CIDR, пусто: все приватные/loopback)','Private PTR scope (CIDR, empty: all private/loopback)')}</span><textarea id="f10ReverseScope" rows="3" maxlength="1024" disabled={!fields.p31ReverseEnabled} spellcheck="false" onchange={inputChange} bind:value={fields.f10ReverseScope} placeholder="192.168.1.0/24
 fd12::/64"></textarea></label>
-        <p class="p25-settings-info">{t('До 16 частных сетей. Остальные PTR остаются штатному DNS. Link-local не расширяется.','Up to 16 private ranges. Other PTR queries remain with stock DNS. Link-local scope is not expanded.')}</p>
+        <p class="p25-settings-info">{t('До 16 частных сетей. Остальные PTR остаются штатному DNS. Link-local не расширяется.','Up to 16 private ranges. Other PTR queries remain with stock DNS. Link-local scope is not expanded.')}</p></div></div>
       </section>
       <section id="p25Settings_diagnostics" class="p25-settings-section" hidden={section!=='diagnostics'} aria-label={t('Диагностика DNS','DNS diagnostics')}>
         <h3>{t('Диагностика DNS','DNS diagnostics')}</h3>
@@ -338,3 +337,7 @@ fd12::/64"></textarea></label>
     </div>
   </div>
 </section>
+
+<style>
+.f10-settings-card{display:grid;gap:10px;border:1px solid var(--rfds-border);border-radius:var(--rfds-radius-panel);background:var(--rfds-surface);padding:12px;margin:10px 0;min-width:0}.f10-settings-fields{display:grid;gap:12px;min-width:0}.f10-settings-fields[hidden]{display:none!important}.f10-toggle{display:flex!important;justify-content:flex-start!important;align-items:center;gap:8px;margin:0!important;min-height:32px;font-size:13px;font-weight:600}.f10-toggle input[type=checkbox]{width:16px!important;height:16px!important;flex:0 0 16px;accent-color:var(--rfds-accent)}.f10-settings-card .p25-settings-info{margin:0}.f10-settings-card .field{max-width:none}
+</style>

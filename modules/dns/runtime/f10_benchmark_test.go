@@ -54,3 +54,27 @@ func TestF10BenchmarkValidatesQuestion(t *testing.T) {
 		}
 	}
 }
+
+func TestF10BenchmarkRouteObservation(t *testing.T) {
+	now := time.Now().UTC()
+	m := UpstreamMeta{Port: 40516, Profile: "Policy0", Protocol: "DoT", Target: "9.9.9.9", SNI: "dns.quad9.net", PolicyMark: 0x100, PolicyTable: 12, LinuxInterface: "eth0"}
+	st := &Store{lastDiscovery: now, upstreams: map[uint16]*upstreamState{40516: {meta: m}}}
+	req := f10BenchRequest{Kind: "native", Port: m.Port, Profile: m.Profile, Protocol: m.Protocol, Target: m.Target, SNI: m.SNI}
+	endpoint, ev, ok := st.f10NativeEndpointEvidence(req, now)
+	if !ok || endpoint != "127.0.0.1:40516" || ev == nil || ev.PolicyMark != m.PolicyMark || ev.IPv4DefaultObserved {
+		t.Fatalf("%q %+v %v", endpoint, ev, ok)
+	}
+	changed := *ev
+	changed.PolicyTable++
+	if f10SameObservedRoute(ev, &changed) || !f10SameObservedRoute(ev, ev) {
+		t.Fatal("route drift")
+	}
+	req.Profile = "System"
+	if _, _, ok := st.f10NativeEndpointEvidence(req, now); ok {
+		t.Fatal("wrong identity accepted")
+	}
+	req.Profile = m.Profile
+	if _, _, ok := st.f10NativeEndpointEvidence(req, now.Add(6*time.Minute)); ok {
+		t.Fatal("stale discovery accepted")
+	}
+}

@@ -72,6 +72,11 @@ def main():
       step='DNS alert and source link';print('BROWSER STEP / '+step,flush=True)
       expect(page.locator('.active-problem')).to_have_count(1,timeout=15000)
       card=page.locator('.active-problem').first;link=card.locator('a[href="/dns"]');expect(link).to_have_attribute('target','_top',timeout=15000)
+      step='Events presentation';print('BROWSER STEP / '+step,flush=True)
+      expect(card.locator('.event-severity')).to_have_count(1)
+      assert card.evaluate("e => {const s=getComputedStyle(e), p=getComputedStyle(e.closest('.current-state'));return s.borderTopStyle==='solid' && parseFloat(s.borderTopWidth)>0 && s.borderTopColor===p.borderTopColor && parseFloat(s.paddingTop)>=8;}"), 'Active problem must use the neutral panel border and padding'
+      expect(page.locator('.event-row .event-actions')).to_have_count(1)
+      assert page.locator('.events-dns-sources').evaluate("e => getComputedStyle(e).display==='flex'"), 'DNS source status layout'
       step='source rules save';print('BROWSER STEP / '+step,flush=True)
       pane=page.locator('.source-rules');pane.locator('summary').click();pane.get_by_role('button',name='Настроить' if lang=='ru' else 'Configure',exact=True).click();expect(pane.locator('input[type=checkbox]')).to_have_count(9);pane.locator('input[type=checkbox]').nth(3).uncheck();pane.get_by_role('button',name='Сохранить' if lang=='ru' else 'Save',exact=True).click();expect(pane).to_contain_text('8/9',timeout=15000);assert not cfg['notify']['dns'],'DNS source rule was not saved'
       step='acknowledge incident';print('BROWSER STEP / '+step,flush=True)

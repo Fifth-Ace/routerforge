@@ -445,14 +445,7 @@
 
   {:else}
 
-    <AlertSourcesPane {locale}/>
-    <TLSMonitorPane {locale}/>
-    <AlertDeliveryPane {locale}/>
     {#if ackError}<p role="alert">{ackError}</p>{/if}
-    <section class="panel"><strong>{locale==='ru'?'Источники DNS':'DNS sources'}</strong>
-      {#each ['dns','dns-router'] as source}<div class="events-live">{componentName(source)}: {({observed:locale==='ru'?'Снимок получен':'Snapshot received',inactive:locale==='ru'?'Не активен':'Inactive',unavailable:locale==='ru'?'Недоступен':'Unavailable',capacity:locale==='ru'?'Лимит':'Capacity'})[dnsSources[source]] || (locale==='ru'?'Неизвестно':'Unknown')}</div>{/each}
-    </section>
-    <ManagedAlertsPane snapshot={managed} unavailable={managedUnavailable} {locale} refresh={()=>load({quiet:true})} showIncident={selectIncident}/>
     {#if !managed || legacyAlerts.length > 0}
     <section class:healthy={legacyAlerts.length === 0} class="panel current-state">
 
@@ -480,20 +473,22 @@
 
             <article class="active-problem" data-severity={alert.severity || 'warning'}>
 
-              <div>
+              <div class="active-problem-main">
 
-                <strong>{componentName(alert.component)}</strong>
+                <div class="active-problem-title"><strong>{componentName(alert.component)}</strong><span class="event-severity">{alert.severity==='critical'?(locale==='ru'?'Критично':'Critical'):alert.severity==='warning'||!alert.severity?(locale==='ru'?'Предупреждение':'Warning'):alert.severity}</span></div>
 
                 <span>{humanAlert(alert)}</span>
 
               </div>
 
+              <div class="active-problem-actions">
                 {#if alert.context?.incident_id}
                   {#if !alert.context?.acknowledged_at}<button class="events-refresh" disabled={ackBusy} onclick={()=>acknowledgeLegacy(alert.context.incident_id)}>{locale==='ru'?'Подтвердить':'Acknowledge'}</button>{:else}<small>{locale==='ru'?'Подтверждено':'Acknowledged'}</small>{/if}
                   <button class="events-refresh" onclick={()=>selectIncident(alert.context.incident_id)}>{locale==='ru'?'Хронология':'Timeline'}</button>
                 {/if}
                 {#if alert.context?.notification_muted}<small>{locale==='ru'?'Доставка отключена':'Notifications muted'}</small>{/if}
                 {#if alert.context?.source==='network-doctor'}<a class="events-refresh" href="/network-tools?view=distributed" target="_top">{locale==='ru'?'Открыть диагностику':'Open diagnostics'}</a>{:else if alert.component === 'tls'}<a class="events-refresh" href="#tls-certificates">{locale==='ru'?'Открыть источник':'Open source'}</a>{:else if alertSourcePath(alert.component)}<a class="events-refresh" href={alertSourcePath(alert.component)} target="_top">{locale==='ru'?'Открыть источник':'Open source'}</a>{/if}
+              </div>
                 <small>{copy.since} {formatTime(alert.since)}{#if alert.context?.freshness === 'stale'} · {locale==='ru'?'Данные устарели':'Stale data'}{:else if alert.context?.freshness === 'unknown'} · {locale==='ru'?'Свежесть неизвестна':'Freshness unknown'}{/if}</small>
 
             </article>
@@ -509,6 +504,14 @@
 
 
     {/if}
+    <ManagedAlertsPane snapshot={managed} unavailable={managedUnavailable} {locale} refresh={()=>load({quiet:true})} showIncident={selectIncident}/>
+
+    <AlertSourcesPane {locale}/>
+    <TLSMonitorPane {locale}/>
+    <AlertDeliveryPane {locale}/>
+    <section class="panel events-dns-sources"><strong>{locale==='ru'?'Источники DNS':'DNS sources'}</strong>
+      {#each ['dns','dns-router'] as source}<div class="events-live">{componentName(source)}: {({observed:locale==='ru'?'Снимок получен':'Snapshot received',inactive:locale==='ru'?'Не активен':'Inactive',unavailable:locale==='ru'?'Недоступен':'Unavailable',capacity:locale==='ru'?'Лимит':'Capacity'})[dnsSources[source]] || (locale==='ru'?'Неизвестно':'Unknown')}</div>{/each}
+    </section>
     <section class="panel event-history">
       <p class="events-live">{historyStatus==='ready' ? (locale==='ru'?'Ограниченная история на накопителе · запись до 60 с · прошлые события не подтверждают текущее состояние':'Bounded disk history · writes within 60 s · past events do not establish current health') : (locale==='ru'?'Долговременная история недоступна или не подтверждена':'Durable history unavailable or unconfirmed')}</p>
       {#if historyOverflow}<p class="events-error">{locale==='ru'?'Лимит корреляции достигнут':'Incident correlation capacity reached'}</p>{/if}
@@ -573,7 +576,7 @@
 
             {@const human = humanEvent(event)}
 
-            <article class="event-row" data-kind={kind}>
+            <article class="event-row" data-kind={kind} data-severity={event.severity || 'info'}>
 
               <span class="event-marker"></span>
 
@@ -586,6 +589,7 @@
                     <span class="event-kind">{categoryLabel(kind)}</span>
 
                     <span>{componentName(event.component)}</span>
+                    {#if event.context?.archived_metadata}<span class="event-archive">{locale==='ru'?'Архив':'Archived'}</span>{/if}
 
                   </div>
 
@@ -594,14 +598,16 @@
                 </div>
 
                 <strong class="event-title">{human.title}</strong>
-                {#if event.context?.archived_metadata}<small>{locale==='ru'?'Архивные метаданные · без исходных подробностей':'Archived metadata · original details excluded'}</small>{/if}
+
 
                 <p>{human.text}</p>
+                <div class="event-actions">
                 {#if String(event.type||'').startsWith('network-doctor.')}<a class="events-refresh" href="/network-tools?view=distributed" target="_top">{locale==='ru'?'Открыть диагностику':'Open diagnostics'}</a>{:else if event.component === 'tls'}<a class="events-refresh" href="#tls-certificates">{locale==='ru'?'Открыть источник':'Open source'}</a>{:else if alertSourcePath(event.component)}<a class="events-refresh" href={alertSourcePath(event.component)} target="_top">{locale==='ru'?'Открыть источник':'Open source'}</a>{/if}
 
                 <details class="event-details">
 
                   <summary>{copy.details}</summary>
+                {#if event.context?.archived_metadata}<small>{locale==='ru'?'Архивные метаданные · без исходных подробностей':'Archived metadata · original details excluded'}</small>{/if}
 
                   <dl>
 
@@ -621,6 +627,7 @@
                   </dl>
 
                 </details>
+                </div>
 
               </div>
 
@@ -637,113 +644,3 @@
   {/if}
 
 </div>
-
-
-
-<style>
-
-  .events-view{display:grid;gap:12px;min-width:0}
-
-  .events-intro .panel-head{align-items:center}
-
-  .events-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-
-  .events-live{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
-
-  .events-live i{width:7px;height:7px;border-radius:50%;background:var(--good,#22c55e)}
-
-  .events-refresh{border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:7px;padding:7px 10px;cursor:pointer}
-
-  .events-refresh:hover:not(:disabled){border-color:var(--accent)}
-
-  .events-refresh:disabled{opacity:.55;cursor:default}
-
-  .current-state{border-color:rgba(245,158,11,.35)}
-
-  .current-state.healthy{border-color:rgba(34,197,94,.28)}
-
-  .events-healthy{display:flex;align-items:center;gap:9px;padding:8px 0;color:var(--text)}
-
-  .active-list{display:grid;gap:8px}
-
-  .active-problem{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:10px 12px;border:1px solid rgba(245,158,11,.35);border-radius:8px}
-
-  .active-problem[data-severity="critical"]{border-color:rgba(239,68,68,.5)}
-
-  .active-problem>div{display:grid;gap:3px}
-
-  .active-problem span,.active-problem small{color:var(--muted)}
-
-  .history-head{align-items:end}
-
-  .history-head>div:first-child{display:flex;gap:8px;align-items:baseline}
-
-  .event-component-filter{display:flex;align-items:center;gap:8px}
-
-  .event-component-filter label{font-size:12px;color:var(--muted)}
-
-  .event-component-filter select{min-width:180px;border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:7px;padding:6px 8px}
-
-  .event-filters{display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 12px}
-
-  .event-filters button{border:1px solid var(--line);background:transparent;color:var(--muted);border-radius:999px;padding:5px 10px;cursor:pointer}
-
-  .event-filters button.active{color:var(--text);border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
-
-  .event-list{display:grid}
-
-  .event-row{display:grid;grid-template-columns:8px minmax(0,1fr);gap:12px;padding:13px 0;border-top:1px solid var(--line)}
-
-  .event-row:first-child{border-top:0}
-
-  .event-marker{width:7px;height:7px;margin-top:7px;border-radius:50%;background:var(--muted)}
-
-  .event-row[data-kind="problem"] .event-marker{background:var(--warn,#f59e0b)}
-
-  .event-row[data-kind="recovery"] .event-marker{background:var(--good,#22c55e)}
-
-  .event-row[data-kind="action"] .event-marker{background:var(--accent,#3b82f6)}
-
-  .event-main{min-width:0}
-
-  .event-topline{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
-
-  .event-meta{display:flex;gap:7px;align-items:center;flex-wrap:wrap;font-size:11px;color:var(--muted)}
-
-  .event-kind{font-weight:700;color:var(--text)}
-
-  .event-topline time{font-size:11px;color:var(--muted);white-space:nowrap}
-
-  .event-title{display:block;margin-top:4px;font-size:14px}
-
-  .event-main p{margin:3px 0 0;color:var(--muted);font-size:12px;line-height:1.45}
-
-  .event-details{margin-top:7px}
-
-  .event-details summary{cursor:pointer;color:var(--muted);font-size:11px}
-
-  .event-details dl{display:grid;gap:4px;margin:8px 0 0;padding:9px 10px;border:1px solid var(--line);border-radius:7px}
-
-  .event-details dl>div{display:grid;grid-template-columns:minmax(90px,.25fr) minmax(0,1fr);gap:10px}
-
-  .event-details dt,.event-details dd{margin:0;font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wrap:anywhere}
-
-  .event-details dt{color:var(--muted)}
-
-  .events-error{color:var(--error,#ef4444)}
-
-  @media(max-width:760px){
-
-    .events-intro .panel-head,.history-head,.active-problem,.event-topline{align-items:flex-start;flex-direction:column}
-
-    .event-component-filter{width:100%;align-items:stretch;flex-direction:column}
-
-    .event-component-filter select{width:100%;min-width:0}
-
-    .event-topline time{white-space:normal}
-
-    .event-details dl>div{grid-template-columns:1fr;gap:2px}
-
-  }
-
-</style>

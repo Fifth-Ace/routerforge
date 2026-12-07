@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -141,6 +142,14 @@ type thermalInfo struct {
 }
 
 func main() {
+	// Offline migration is deliberately operator-only, before any daemon setup.
+	if len(os.Args) > 1 && os.Args[1] == "--offline-migration" {
+		if err := offlineMigrationCLI(os.Args[2:], os.Stdin, os.Stdout, os.Stderr); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	// A bounded diagnostic worker never starts sockets, services or logging.
 	if len(os.Args) == 2 && os.Args[1] == "--support-collect-worker" {
 		if supportCollectWorker(os.Stdin, os.Stdout) != nil {

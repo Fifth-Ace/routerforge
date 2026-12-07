@@ -247,6 +247,7 @@ func main() {
 	registerAdminIntegrationRoutes(mux)
 	registerAdminSyslogRoutes(mux)
 	go rfSyslogRetentionLoop()
+	startUniversalBackupSchedules()
 
 	uiFS := http.FileServer(http.Dir(*uiPath))
 	mux.HandleFunc("/v1/ui", func(w http.ResponseWriter, r *http.Request) {

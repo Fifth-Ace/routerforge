@@ -37,13 +37,15 @@ type universalBackupJob struct {
 	ApplyReceipt         *ub.ApplyReceipt         `json:"apply_receipt,omitempty"`
 }
 type universalBackupService struct {
-	store      ub.Store
-	mu         sync.Mutex
-	job        universalBackupJob
-	cancel     context.CancelFunc
-	preview    []ub.Entry
-	migration  []ub.MigrationRow
-	nativeRead func(context.Context) ([]byte, error)
+	store          ub.Store
+	mu             sync.Mutex
+	job            universalBackupJob
+	cancel         context.CancelFunc
+	preview        []ub.Entry
+	migration      []ub.MigrationRow
+	nativeRead     func(context.Context) ([]byte, error)
+	scheduleFault  bool
+	scheduleExport func(context.Context, universalBackupRequest) (ub.Result, error)
 }
 type universalBackupRequest struct {
 	Confirm       string     `json:"confirm"`
@@ -64,6 +66,8 @@ func registerUniversalBackupRoutes(mux *http.ServeMux) { universalBackup.registe
 func (s *universalBackupService) register(mux *http.ServeMux) {
 	// The existing files namespace is root-session / same-origin guarded by Core,
 	// including reads. No new Core proxy exception or package execution rights.
+	mux.HandleFunc(universalBackupAPI+"/schedules", adminFileAccessOnly(false, s.scheduleStatus))
+	mux.HandleFunc(universalBackupAPI+"/schedule", mutationOnly(s.scheduleAction))
 	mux.HandleFunc(universalBackupAPI+"/mounts", adminFileAccessOnly(false, s.mounts))
 	mux.HandleFunc(universalBackupAPI+"/status", adminFileAccessOnly(false, s.status))
 	mux.HandleFunc(universalBackupAPI+"/discover", adminFileAccessOnly(false, s.discover))

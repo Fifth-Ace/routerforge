@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte';
+  import BackupSchedules from './BackupSchedules.svelte';
   import { getAutomation, changeAutomation, previewAutomation } from '$lib/api.js';
   export let locale = 'ru';
   $: tr = locale === 'ru' ? ((ru, en) => ru) : ((ru, en) => en);
@@ -70,6 +71,7 @@
     <small>{view.restart_available?tr('Restart: только точные поддерживаемые службы, от 30 минут до проверки, две свежие остановки, одна попытка. После перезапуска Core требуется новое разрешение. Активный Watchdog блокирует действие.','Restart: exact supported services only, checks after at least 30 minutes, two fresh stopped observations, one attempt. Core restart requires new authorization. An enabled watchdog blocks recovery.'):tr('Автоматический restart доступен только в DEV ARM64.','Automatic restart is available only on DEV ARM64.')}</small>
   {/if}
 </section>
+<BackupSchedules {locale}/>
 <style>
   .automation-center{display:grid;gap:10px;min-width:0;padding:12px;border:1px solid var(--rf-border,#29313a);border-radius:var(--rf-radius-panel,6px);background:var(--rf-surface,#12151a)}
   header,.automation-rule{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap} header div,.automation-rule>div:first-child,.automation-preview{display:grid;gap:5px;min-width:0} small,p{color:var(--rf-muted,#8d98a4);margin:0;font-size:12px} .automation-form{display:flex;align-items:end;gap:8px;flex-wrap:wrap} label{display:grid;gap:4px;font-size:12px} input,select,button{font:inherit;color:var(--rf-text,#f5f7fa);border:1px solid var(--rf-border,#29313a);border-radius:5px;background:var(--rf-surface-2,#171b21);padding:6px 8px} input[type=number]{width:86px} button{cursor:pointer} button:disabled{opacity:.5;cursor:default} .automation-rule,.automation-preview,.automation-log{border-top:1px solid var(--rf-border,#29313a);padding:8px 0} .automation-actions,.automation-log{display:flex;gap:8px;flex-wrap:wrap} .automation-preview label{display:flex;align-items:center;gap:5px} .automation-log{font-size:12px} h4{margin:4px 0} [role=alert]{color:var(--error,#ef4444)}

@@ -181,6 +181,13 @@ func (a *VerifiedOPKG) Prepare(ctx context.Context, p Package) error {
 	}
 	return a.Staging.Prepare(ctx, p)
 }
+
+// The existing install timing includes status, hashing, OPKG and the FD audit.
+// Report each separately without changing timeouts or the mutation contract.
+func opkgInstallStage(name, stage string, started time.Time, err error) {
+	fmt.Printf("RF_APP_OPKG_STAGE: package=%s stage=%s elapsed_ms=%d ok=%t\n", name, stage, time.Since(started).Milliseconds(), err == nil)
+}
+
 func (a *VerifiedOPKG) Install(ctx context.Context, p Package) error {
 	if err := a.checkLease(); err != nil {
 		return err
@@ -189,7 +196,9 @@ func (a *VerifiedOPKG) Install(ctx context.Context, p Package) error {
 	if err != nil {
 		return err
 	}
+	started := time.Now()
 	current, err := a.status(ctx, p)
+	opkgInstallStage(p.Name, "status", started, err)
 	if err != nil {
 		return err
 	}
@@ -197,7 +206,9 @@ func (a *VerifiedOPKG) Install(ctx context.Context, p Package) error {
 	if err != nil {
 		return err
 	}
+	started = time.Now()
 	f, err := a.OpenVerified(p)
+	opkgInstallStage(p.Name, "staged_rehash", started, err)
 	if err != nil {
 		return err
 	}
@@ -234,7 +245,10 @@ func (a *VerifiedOPKG) Install(ctx context.Context, p Package) error {
 			return false, e
 		}
 		cmd.ExtraFiles = []*os.File{a.lease}
-		return runOPKGInstallCommand(cmd, os.Stdout, os.Stderr)
+		began := time.Now()
+		busy, runErr := runOPKGInstallCommand(cmd, os.Stdout, os.Stderr)
+		opkgInstallStage(p.Name, "opkg_command", began, runErr)
+		return busy, runErr
 	}
 	recheck := func(waitCtx context.Context) error {
 		if e := a.checkLease(); e != nil {
@@ -271,7 +285,9 @@ func (a *VerifiedOPKG) Install(ctx context.Context, p Package) error {
 	// executables in tests exercise the observer separately. A holder or an
 	// ambiguous observation is a recovery-required result, never an unlock.
 	if a.executable == "/opt/bin/opkg" {
+		started = time.Now()
 		pid, auditErr := foreignLeaseHolder("/proc", a.lease, uint32(os.Geteuid()), os.Getpid())
+		opkgInstallStage(p.Name, "lease_audit", started, auditErr)
 		if auditErr != nil {
 			return fmt.Errorf("lease descriptor audit: %w", auditErr)
 		}

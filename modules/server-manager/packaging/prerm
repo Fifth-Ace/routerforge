@@ -1,7 +1,17 @@
 #!/bin/sh
-# Stop via the normal lifecycle helper before OPKG replacement or removal.
-# Stop via the normal service helper, without removing catalogue or socket paths.
+# Stop via the normal service helper; an already stopped service is success.
+# Never remove the socket, bypass a live process, or ignore pidof errors.
+status=0
 if [ -x /opt/etc/init.d/S99routerforge-server-manager ]; then
-    /opt/etc/init.d/S99routerforge-server-manager stop || exit 1
+    /opt/etc/init.d/S99routerforge-server-manager stop || status=$?
 fi
-exit 0
+pids=$(pidof routerforge-server-manager 2>/dev/null)
+probe=$?
+if [ "$probe" -eq 1 ] && [ -z "$pids" ] &&
+   [ ! -e /opt/var/run/routerforge-server-manager.sock ] &&
+   [ ! -L /opt/var/run/routerforge-server-manager.sock ]; then
+    echo "RF_SERVER_PRERM: STOPPED / helper_exit=$status"
+    exit 0
+fi
+echo "RF_SERVER_PRERM: STOP_NOT_PROVEN / helper_exit=$status pidof_exit=$probe" >&2
+exit 1

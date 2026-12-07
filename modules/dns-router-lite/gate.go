@@ -331,11 +331,17 @@ func (g *GateManager) Reconcile(ctx context.Context, explicit bool) error {
 		listen = probeListen
 	}
 	next, e := g.makePlan(listen)
+	if e != nil {
+		e = fmt.Errorf("gate topology: %w", e)
+	}
 	if e == nil {
 		g.mu.Lock()
 		probe := g.probe
 		g.mu.Unlock()
 		e = probe(ctx, listen, next)
+		if e != nil {
+			e = fmt.Errorf("gate listener readiness: %w", e)
+		}
 	}
 	if e != nil && len(p.Families) > 0 {
 		if d, ok := g.kernel.(interface {
@@ -352,6 +358,9 @@ func (g *GateManager) Reconcile(ctx context.Context, explicit bool) error {
 	var until time.Time
 	if e == nil {
 		until, e = g.kernel.Ensure(ctx, next)
+		if e != nil {
+			e = fmt.Errorf("gate kernel reconcile: %w", e)
+		}
 	}
 	if e != nil {
 		g.failed(e)

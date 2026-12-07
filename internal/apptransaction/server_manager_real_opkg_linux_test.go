@@ -41,6 +41,17 @@ func TestRealServerManagerOPKGAcceptance(t *testing.T) {
 	const catalog = "/opt/etc/routerforge/policy-catalog-v1.json"
 	const serviceLog = labRoot + "/server-service.log"
 	labWrite(t, catalog, []byte("fixture catalogue: must not change\n"), 0600)
+	// The native test executable is /lab/server-native, not the ARM64 package
+	// basename. Emulate the device pidof result only for that fixture name.
+	labWrite(t, "/opt/bin/pidof", []byte(`#!/bin/sh
+[ "$#" = 1 ] && [ "$1" = routerforge-server-manager ] || exit 2
+file=/opt/var/rf-acceptance/server.pid
+[ -f "$file" ] || exit 1
+p=$(cat "$file") || exit 2
+case "$p" in ''|*[!0-9]*) exit 2;; esac
+[ "$(readlink /proc/$p/exe 2>/dev/null)" = /lab/server-native ] || exit 1
+printf '%s\n' "$p"
+`), 0700)
 	labWrite(t, "/opt/etc/init.d/rc.func", []byte(`set -eu
 root=/opt/var/rf-acceptance
 sock=/opt/var/run/routerforge-server-manager.sock

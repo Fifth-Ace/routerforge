@@ -38,6 +38,7 @@ type LinuxGate struct {
 	OwnershipPath string
 	Conntrack     *ConntrackCleaner
 	reorders      []time.Time
+	receiptCache  gateReceiptCache
 }
 type GateConflict struct{ Evidence string }
 
@@ -328,7 +329,7 @@ func (k *LinuxGate) writeReceipt(p GatePlan) error {
 	if e != nil {
 		return e
 	}
-	return atomicFile(k.OwnershipPath, b)
+	return k.receiptCache.persist(k.OwnershipPath, b, atomicFile)
 }
 func jsonMarshal(v any) ([]byte, error) { return json.Marshal(v) }
 
@@ -381,7 +382,7 @@ func (k *LinuxGate) Ensure(ctx context.Context, p GatePlan) (until time.Time, er
 		repair = repair || !v.InputOK || v.Jumps != 1 || !v.First || !v.Chain || !reflect.DeepEqual(v.Ordered, orderedRules(p, f))
 	}
 	if err := k.writeReceipt(p); err != nil {
-		return time.Time{}, err
+		return time.Time{}, fmt.Errorf("ownership receipt: %w", err)
 	}
 	if repair {
 		// Empty leases before any structural change. No lasting half-enabled
@@ -465,7 +466,7 @@ func (k *LinuxGate) Ensure(ctx context.Context, p GatePlan) (until time.Time, er
 		return time.Time{}, errors.New("safe conntrack cleanup unavailable")
 	}
 	if e := k.Conntrack.Evict(ctx, p, false); e != nil {
-		return time.Time{}, e
+		return time.Time{}, fmt.Errorf("conntrack activation cleanup: %w", e)
 	}
 	until = time.Now().Add(controllerLease * time.Second)
 	for _, f := range p.Families {

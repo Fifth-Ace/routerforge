@@ -294,7 +294,7 @@ func inspectFile(ctx context.Context, f *os.File, name, key string, visit func(E
 	} else if key != "" {
 		return r, m, ErrEncryption
 	}
-	m, e = verifyVisit(ctx, input, visit)
+	m, e = verifyVisit(ctx, input, visit, Encrypted(name))
 	if e != nil {
 		if ctx.Err() != nil {
 			return r, m, ctx.Err()
@@ -314,15 +314,15 @@ func Encrypted(name string) bool {
 	return validArchive.MatchString(name) && strings.HasSuffix(name, ".rfub")
 }
 func (s Store) Capture(ctx context.Context, paths []string, progress Progress) (Result, error) {
-	return s.capture(ctx, paths, "", progress)
+	return s.capture(ctx, paths, "", nil, progress)
 }
 func (s Store) CaptureEncrypted(ctx context.Context, paths []string, key string, progress Progress) (Result, error) {
 	if !ValidKey(key) {
 		return Result{}, ErrEncryption
 	}
-	return s.capture(ctx, paths, key, progress)
+	return s.capture(ctx, paths, key, nil, progress)
 }
-func (s Store) capture(ctx context.Context, paths []string, key string, progress Progress) (Result, error) {
+func (s Store) capture(ctx context.Context, paths []string, key string, nativeReader func(context.Context) ([]byte, error), progress Progress) (Result, error) {
 	var r Result
 	d, e := s.dir(true)
 	if e != nil {
@@ -363,7 +363,22 @@ func (s Store) capture(ctx context.Context, paths []string, key string, progress
 		dst = enc
 		defer clear(enc.buf)
 	}
-	_, e = Capture(ctx, dst, s.Root, s.Dir, paths, progress)
+	var native []byte
+	if nativeReader != nil {
+		if enc == nil {
+			return r, ErrEncryption
+		}
+		native, e = nativeReader(ctx)
+		defer clear(native)
+		if e != nil {
+			return r, e
+		}
+		if !validNativeConfig(native) {
+			return r, ErrNativeConfig
+		}
+	}
+	_, e = captureArchive(ctx, dst, s.Root, s.Dir, paths, native, progress)
+	clear(native)
 	if e == nil && enc != nil {
 		e = enc.Close()
 	}

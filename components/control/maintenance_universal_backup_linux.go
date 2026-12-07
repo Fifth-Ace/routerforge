@@ -36,23 +36,25 @@ type universalBackupJob struct {
 	ApplyReceipt         *ub.ApplyReceipt         `json:"apply_receipt,omitempty"`
 }
 type universalBackupService struct {
-	store   ub.Store
-	mu      sync.Mutex
-	job     universalBackupJob
-	cancel  context.CancelFunc
-	preview []ub.Entry
+	store      ub.Store
+	mu         sync.Mutex
+	job        universalBackupJob
+	cancel     context.CancelFunc
+	preview    []ub.Entry
+	nativeRead func(context.Context) ([]byte, error)
 }
 type universalBackupRequest struct {
-	Confirm string     `json:"confirm"`
-	Paths   []string   `json:"paths,omitempty"`
-	Name    string     `json:"name,omitempty"`
-	ID      string     `json:"id,omitempty"`
-	Profile ub.Profile `json:"profile,omitempty"`
-	Key     string     `json:"key,omitempty"`
-	MountID string     `json:"mount_id,omitempty"`
-	Source  string     `json:"source,omitempty"`
-	Digest  string     `json:"digest,omitempty"`
-	All     bool       `json:"all,omitempty"`
+	Confirm      string     `json:"confirm"`
+	Paths        []string   `json:"paths,omitempty"`
+	Name         string     `json:"name,omitempty"`
+	ID           string     `json:"id,omitempty"`
+	Profile      ub.Profile `json:"profile,omitempty"`
+	Key          string     `json:"key,omitempty"`
+	MountID      string     `json:"mount_id,omitempty"`
+	Source       string     `json:"source,omitempty"`
+	Digest       string     `json:"digest,omitempty"`
+	All          bool       `json:"all,omitempty"`
+	NativeConfig bool       `json:"native_config,omitempty"`
 }
 
 func registerUniversalBackupRoutes(mux *http.ServeMux) { universalBackup.register(mux) }
@@ -196,6 +198,10 @@ func (s *universalBackupService) action(w http.ResponseWriter, r *http.Request, 
 	if op == "capture" && q.Confirm == "BACKUP_ENCRYPTED_LOCAL" {
 		expected = q.Confirm
 	}
+	if q.NativeConfig && (op != "capture" || expected != "BACKUP_ENCRYPTED_LOCAL") {
+		writeJSON(w, 400, map[string]string{"error": "BACKUP_KEENETICOS_REQUIRES_ENCRYPTION"})
+		return
+	}
 	if q.Confirm != expected {
 		writeJSON(w, 400, map[string]string{"error": "CONFIRMATION_REQUIRED"})
 		return
@@ -274,6 +280,9 @@ func (s *universalBackupService) action(w http.ResponseWriter, r *http.Request, 
 		writeJSON(w, 200, map[string]bool{"ok": true})
 		return
 	case "capture":
+		if q.NativeConfig && len(q.Paths) == 0 {
+			break
+		}
 		paths, e := ub.Normalize(s.store.Root, q.Paths, s.store.Dir)
 		if e != nil {
 			writeJSON(w, 400, map[string]string{"error": "INVALID_BACKUP_PATHS"})
@@ -310,7 +319,13 @@ func (s *universalBackupService) work(ctx context.Context, cancel context.Cancel
 	var e error
 	progress := func(n int, b int64) { s.mu.Lock(); s.job.Entries = n; s.job.Bytes = b; s.mu.Unlock() }
 	if op == "capture" {
-		if q.Key != "" {
+		if q.NativeConfig {
+			read := s.nativeRead
+			if read == nil {
+				read = readKeeneticRunningConfig
+			}
+			result, e = s.store.CaptureRouterEncrypted(ctx, q.Paths, q.Key, read, progress)
+		} else if q.Key != "" {
 			result, e = s.store.CaptureEncrypted(ctx, q.Paths, q.Key, progress)
 		} else {
 			result, e = s.store.Capture(ctx, q.Paths, progress)
@@ -377,6 +392,8 @@ func (s *universalBackupService) work(ctx context.Context, cancel context.Cancel
 			s.job.Error = "BACKUP_RESTORE_PLAN_INVALID_OR_CHANGED"
 		case errors.Is(e, ub.ErrPublishUncertain):
 			s.job.Error = "BACKUP_PUBLICATION_UNCERTAIN"
+		case errors.Is(e, ub.ErrNativeConfig):
+			s.job.Error = "BACKUP_KEENETICOS_CONFIG_UNAVAILABLE"
 		case errors.Is(e, ub.ErrEncryption):
 			s.job.Error = "BACKUP_INVALID_KEY_OR_ENCRYPTED_ARCHIVE"
 		case errors.Is(e, ub.ErrLimit):

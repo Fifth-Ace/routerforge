@@ -38,7 +38,7 @@ func randomName(prefix, suffix string) (string, error) {
 func validateTree(m Manifest) error {
 	kinds := make(map[string]bool, len(m.Entries))
 	for _, entry := range m.Entries {
-		if !permittedName(entry.Path) || !within("opt", entry.Path) || entry.Path == "opt" && !entry.Directory || strings.Count(entry.Path, "/") > 128 {
+		if !permittedName(entry.Path) || !(within("opt", entry.Path) || entry.Path == NativeConfigPath && !entry.Directory && entry.Mode == 0600 && entry.Size > 0 && entry.Size <= MaxNativeConfigBytes) || entry.Path == "opt" && !entry.Directory || strings.Count(entry.Path, "/") > 128 {
 			return ErrRestorePlan
 		}
 		kinds[entry.Path] = entry.Directory
@@ -222,14 +222,14 @@ func selection(paths []string, all bool) ([]string, error) {
 		if len(paths) != 0 {
 			return nil, ErrRestorePlan
 		}
-		return []string{"opt"}, nil
+		return nil, nil
 	}
 	if len(paths) == 0 || len(paths) > MaxPaths {
 		return nil, ErrRestorePlan
 	}
 	seen := map[string]bool{}
 	for _, p := range paths {
-		if !permittedName(p) || !within("opt", p) || p == "opt" || seen[p] {
+		if !permittedName(p) || !(within("opt", p) || p == NativeConfigPath) || p == "opt" || seen[p] {
 			return nil, ErrRestorePlan
 		}
 		seen[p] = true
@@ -308,7 +308,7 @@ func (s Store) RestoreStage(ctx context.Context, name, key, digest string, paths
 		if e := ctx.Err(); e != nil {
 			return e
 		}
-		use := false
+		use := all
 		for _, p := range chosen {
 			if within(p, entry.Path) {
 				matched[p] = true

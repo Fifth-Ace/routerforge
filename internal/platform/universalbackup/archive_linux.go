@@ -7,6 +7,7 @@ package universalbackup
 import (
 	"archive/tar"
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -325,11 +326,24 @@ func (r contextReader) Read(b []byte) (int, error) {
 // Capture streams a standard tar.gz, placing a bounded manifest last. The
 // caller owns atomic publication and must verify the archive before publishing.
 func Capture(ctx context.Context, dst io.Writer, root, exclude string, paths []string, progress Progress) (Manifest, error) {
+	return captureArchive(ctx, dst, root, exclude, paths, nil, progress)
+}
+
+// Native configuration may only be supplied by the encrypted Store path.
+func captureArchive(ctx context.Context, dst io.Writer, root, exclude string, paths []string, native []byte, progress Progress) (Manifest, error) {
 	m := Manifest{Schema: 1, Created: time.Now().UTC(), Entries: []Entry{}}
 	var e error
-	m.Paths, e = Normalize(root, paths, exclude)
-	if e != nil {
-		return m, e
+	if native != nil {
+		if !validNativeConfig(native) {
+			return m, ErrNativeConfig
+		}
+		m.Schema = 2
+	}
+	if len(paths) > 0 || native == nil {
+		m.Paths, e = Normalize(root, paths, exclude)
+		if e != nil {
+			return m, e
+		}
 	}
 	base, e := openRoot(root)
 	if e != nil {
@@ -381,6 +395,27 @@ func Capture(ctx context.Context, dst io.Writer, root, exclude string, paths []s
 			return m, ErrSource
 		}
 	}
+	if native != nil {
+		if e = ctx.Err(); e != nil {
+			return m, e
+		}
+		if len(m.Entries) >= MaxEntries || int64(len(native)) > MaxBytes-m.Bytes {
+			return m, ErrLimit
+		}
+		if e = tw.WriteHeader(&tar.Header{Name: NativeConfigPath, Mode: 0600, Size: int64(len(native)), Typeflag: tar.TypeReg}); e != nil {
+			return m, e
+		}
+		if _, e = tw.Write(native); e != nil {
+			return m, e
+		}
+		digest := sha256.Sum256(native)
+		m.Entries = append(m.Entries, Entry{Path: NativeConfigPath, Size: int64(len(native)), Mode: 0600, SHA256: hex.EncodeToString(digest[:])})
+		m.Paths = append(m.Paths, NativeConfigPath)
+		m.Bytes += int64(len(native))
+		if progress != nil {
+			progress(len(m.Entries), m.Bytes)
+		}
+	}
 	if len(m.Entries) == 0 {
 		return m, ErrSource
 	}
@@ -406,13 +441,13 @@ func Capture(ctx context.Context, dst io.Writer, root, exclude string, paths []s
 // Verify streams the archive, enforcing the same limits and comparing every
 // regular file's hash and metadata with the final manifest. It never extracts.
 func Verify(ctx context.Context, src io.Reader) (Manifest, error) {
-	return verifyVisit(ctx, src, nil)
+	return verifyVisit(ctx, src, nil, false)
 }
 
 // A visitor may consume regular-file data before final authentication; only
 // use it with private, disposable staging, never live files. The archive is
 // accepted only after the terminal manifest and both stream trailers match.
-func verifyVisit(ctx context.Context, src io.Reader, visit func(Entry, io.Reader) error) (Manifest, error) {
+func verifyVisit(ctx context.Context, src io.Reader, visit func(Entry, io.Reader) error, allowNative bool) (Manifest, error) {
 	var m Manifest
 	buffer := bufio.NewReader(src)
 	gz, e := gzip.NewReader(buffer)
@@ -426,6 +461,7 @@ func verifyVisit(ctx context.Context, src io.Reader, visit func(Entry, io.Reader
 	seen := map[string]bool{}
 	var total int64
 	found := false
+	nativeFound := false
 	for {
 		h, e := tr.Next()
 		if e == io.EOF {
@@ -449,8 +485,14 @@ func verifyVisit(ctx context.Context, src io.Reader, visit func(Entry, io.Reader
 			continue
 		}
 		name := strings.TrimSuffix(h.Name, "/")
-		if !permittedName(name) || !within("opt", name) || seen[name] || len(entries) >= MaxEntries || h.Mode < 0 || h.Mode > 0777 {
+		if !permittedName(name) || !(within("opt", name) || allowNative && name == NativeConfigPath) || seen[name] || len(entries) >= MaxEntries || h.Mode < 0 || h.Mode > 0777 {
 			return m, ErrSource
+		}
+		if name == NativeConfigPath {
+			if h.Name != name || h.Typeflag != tar.TypeReg || h.Mode != 0600 || h.Size <= 0 || h.Size > MaxNativeConfigBytes {
+				return m, ErrSource
+			}
+			nativeFound = true
 		}
 		seen[name] = true
 		entry := Entry{Path: name, Mode: h.Mode}
@@ -472,7 +514,23 @@ func verifyVisit(ctx context.Context, src io.Reader, visit func(Entry, io.Reader
 			hash := sha256.New()
 			entry.Size = h.Size
 			reader := &io.LimitedReader{R: io.TeeReader(tr, hash), N: h.Size}
-			if visit != nil {
+			if name == NativeConfigPath {
+				// The native entry is strictly bounded; validate its type and text
+				// before making it available even in a private extraction tree.
+				native := make([]byte, int(h.Size))
+				_, err := io.ReadFull(reader, native)
+				if err == nil && validNativeConfig(native) {
+					if visit != nil {
+						err = visit(entry, bytes.NewReader(native))
+					}
+				} else {
+					err = ErrNativeConfig
+				}
+				clear(native)
+				if err != nil {
+					return m, err
+				}
+			} else if visit != nil {
 				if e := visit(entry, reader); e != nil {
 					return m, e
 				}
@@ -498,7 +556,17 @@ func verifyVisit(ctx context.Context, src io.Reader, visit func(Entry, io.Reader
 	if _, e := buffer.ReadByte(); e != io.EOF {
 		return m, ErrSource
 	}
-	if !found || m.Schema != 1 || m.Bytes != total || len(entries) == 0 || len(m.Entries) != len(entries) || m.Skipped < 0 || m.Excluded < 0 || len(m.Paths) == 0 || len(m.Paths) > MaxPaths {
+	nativeMarkers := 0
+	for _, p := range m.Paths {
+		if p == NativeConfigPath {
+			nativeMarkers++
+		}
+	}
+	maxPaths := MaxPaths
+	if nativeFound {
+		maxPaths++
+	}
+	if !found || (nativeFound && (m.Schema != 2 || nativeMarkers != 1)) || (!nativeFound && (m.Schema != 1 || nativeMarkers != 0)) || m.Bytes != total || len(entries) == 0 || len(m.Entries) != len(entries) || m.Skipped < 0 || m.Excluded < 0 || len(m.Paths) == 0 || len(m.Paths) > maxPaths {
 		return m, ErrSource
 	}
 	for i := range entries {

@@ -244,6 +244,9 @@ type recoveryStorageListing struct {
 // Invoked only in a child process of Admin, before any service initialization.
 // No shell and no key on argv/stdin; the child sees encrypted bytes only.
 func recoveryStorageWorker(args []string, in io.Reader, out io.Writer) error {
+	if len(args) == 4 && args[0] == "put-ubr" {
+		return universalBackupExportWorker(args, in, out)
+	}
 	if len(args) != 3 || !recoveryMountRE.MatchString(args[1]) {
 		return errRecoveryStorage
 	}

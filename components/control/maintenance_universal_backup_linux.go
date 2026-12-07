@@ -41,20 +41,35 @@ type universalBackupRequest struct {
 	Name    string     `json:"name,omitempty"`
 	ID      string     `json:"id,omitempty"`
 	Profile ub.Profile `json:"profile,omitempty"`
+	Key     string     `json:"key,omitempty"`
+	MountID string     `json:"mount_id,omitempty"`
 }
 
 func registerUniversalBackupRoutes(mux *http.ServeMux) { universalBackup.register(mux) }
 func (s *universalBackupService) register(mux *http.ServeMux) {
 	// The existing files namespace is root-session / same-origin guarded by Core,
 	// including reads. No new Core proxy exception or package execution rights.
+	mux.HandleFunc(universalBackupAPI+"/mounts", adminFileAccessOnly(false, s.mounts))
 	mux.HandleFunc(universalBackupAPI+"/status", adminFileAccessOnly(false, s.status))
 	mux.HandleFunc(universalBackupAPI+"/discover", adminFileAccessOnly(false, s.discover))
 	mux.HandleFunc(universalBackupAPI+"/package", adminFileAccessOnly(false, s.pkg))
 	mux.HandleFunc(universalBackupAPI+"/download", adminFileAccessOnly(true, s.download))
-	for _, op := range []string{"capture", "verify", "cancel", "save-profile", "delete-profile", "delete"} {
+	for _, op := range []string{"capture", "verify", "cancel", "save-profile", "delete-profile", "delete", "export"} {
 		op := op
 		mux.HandleFunc(universalBackupAPI+"/"+op, mutationOnly(func(w http.ResponseWriter, r *http.Request) { s.action(w, r, op) }))
 	}
+}
+func (s *universalBackupService) mounts(w http.ResponseWriter, r *http.Request) {
+	if r.URL.RawQuery != "" {
+		writeJSON(w, 400, map[string]string{"error": "INVALID_QUERY"})
+		return
+	}
+	mounts, e := recoveryReadMounts()
+	if e != nil {
+		writeJSON(w, 503, map[string]string{"error": "MOUNT_TABLE_UNAVAILABLE"})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"mounts": mounts})
 }
 func (s *universalBackupService) status(w http.ResponseWriter, r *http.Request) {
 	if r.URL.RawQuery != "" {
@@ -122,7 +137,12 @@ func (s *universalBackupService) download(w http.ResponseWriter, r *http.Request
 		writeJSON(w, 409, map[string]string{"error": "BACKUP_STORAGE_UNAVAILABLE"})
 		return
 	}
-	w.Header().Set("Content-Type", "application/gzip")
+	if ub.Encrypted(name) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+	} else {
+		w.Header().Set("Content-Type", "application/gzip")
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	http.ServeContent(w, r, name, st.ModTime(), f)
@@ -133,9 +153,18 @@ func (s *universalBackupService) action(w http.ResponseWriter, r *http.Request, 
 		writeJSON(w, 400, map[string]string{"error": "INVALID_REQUEST"})
 		return
 	}
-	expected := map[string]string{"capture": "BACKUP_PLAINTEXT_LOCAL", "verify": "VERIFY_BACKUP", "cancel": "CANCEL_BACKUP", "save-profile": "SAVE_BACKUP_PROFILE", "delete-profile": "DELETE_BACKUP_PROFILE", "delete": "DELETE_BACKUP"}[op]
+	expected := map[string]string{"capture": "BACKUP_PLAINTEXT_LOCAL", "verify": "VERIFY_BACKUP", "cancel": "CANCEL_BACKUP", "save-profile": "SAVE_BACKUP_PROFILE", "delete-profile": "DELETE_BACKUP_PROFILE", "delete": "DELETE_BACKUP", "export": "EXPORT_ENCRYPTED_BACKUP"}[op]
+	if op == "capture" && q.Confirm == "BACKUP_ENCRYPTED_LOCAL" {
+		expected = q.Confirm
+	}
 	if q.Confirm != expected {
 		writeJSON(w, 400, map[string]string{"error": "CONFIRMATION_REQUIRED"})
+		return
+	}
+	// Keys are accepted only in the POST body for encrypted capture/verify/export.
+	requiresKey := op == "capture" && expected == "BACKUP_ENCRYPTED_LOCAL" || (op == "verify" || op == "export") && ub.Encrypted(q.Name)
+	if requiresKey && !ub.ValidKey(q.Key) || !requiresKey && q.Key != "" || op != "export" && q.MountID != "" || op == "export" && (!ub.Encrypted(q.Name) || !recoveryMountRE.MatchString(q.MountID)) {
+		writeJSON(w, 400, map[string]string{"error": "INVALID_ENCRYPTION_KEY_OR_DESTINATION"})
 		return
 	}
 	s.mu.Lock()
@@ -198,10 +227,18 @@ func (s *universalBackupService) work(ctx context.Context, cancel context.Cancel
 	var result ub.Result
 	var e error
 	if op == "capture" {
-		result, e = s.store.Capture(ctx, q.Paths, func(n int, b int64) { s.mu.Lock(); s.job.Entries = n; s.job.Bytes = b; s.mu.Unlock() })
+		progress := func(n int, b int64) { s.mu.Lock(); s.job.Entries = n; s.job.Bytes = b; s.mu.Unlock() }
+		if q.Key != "" {
+			result, e = s.store.CaptureEncrypted(ctx, q.Paths, q.Key, progress)
+		} else {
+			result, e = s.store.Capture(ctx, q.Paths, progress)
+		}
+	} else if op == "export" {
+		result, e = s.export(ctx, q)
 	} else {
-		result, e = s.store.Verify(ctx, q.Name)
+		result, e = s.store.VerifyKey(ctx, q.Name, q.Key)
 	}
+	q.Key = ""
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.cancel = nil
@@ -213,6 +250,10 @@ func (s *universalBackupService) work(ctx context.Context, cancel context.Cancel
 			s.job.Error = "BACKUP_CANCELLED"
 		case errors.Is(e, context.DeadlineExceeded):
 			s.job.Error = "BACKUP_TIMEOUT"
+		case errors.Is(e, errUniversalExport):
+			s.job.Error = "BACKUP_EXTERNAL_COPY_UNAVAILABLE_OR_UNCERTAIN"
+		case errors.Is(e, ub.ErrEncryption):
+			s.job.Error = "BACKUP_INVALID_KEY_OR_ENCRYPTED_ARCHIVE"
 		case errors.Is(e, ub.ErrLimit):
 			s.job.Error = "BACKUP_LIMIT"
 		case errors.Is(e, ub.ErrSource):
@@ -220,7 +261,7 @@ func (s *universalBackupService) work(ctx context.Context, cancel context.Cancel
 		case errors.Is(e, ub.ErrStorage), os.IsNotExist(e):
 			s.job.Error = "BACKUP_STORAGE_OR_PATH_UNAVAILABLE"
 		}
-		log.Printf("universal-backup kind=%s state=%s error=%q", op, s.job.Error, e.Error())
+		log.Printf("universal-backup kind=%s state=%s", op, s.job.Error)
 		return
 	}
 	s.job.State = "verified"

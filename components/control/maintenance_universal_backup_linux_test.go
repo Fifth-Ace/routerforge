@@ -34,7 +34,7 @@ func TestUniversalBackupHTTP(t *testing.T) {
 		mux.ServeHTTP(w, r)
 		return w
 	}
-	for _, path := range []string{"/status", "/discover", "/package?name=x", "/download?name=x"} {
+	for _, path := range []string{"/mounts", "/status", "/discover", "/package?name=x", "/download?name=x"} {
 		if w := request("GET", path, "", false); w.Code != 403 {
 			t.Fatal(path, w.Code)
 		}
@@ -82,4 +82,58 @@ func TestUniversalBackupHTTP(t *testing.T) {
 	if w = request("GET", "/download?name=../config", "", true); w.Code != 404 {
 		t.Fatal(w.Code)
 	}
+	key := strings.Repeat("ab", 32)
+	for _, body := range []string{`{"confirm":"BACKUP_ENCRYPTED_LOCAL","paths":["/opt/etc"]}`, `{"confirm":"BACKUP_PLAINTEXT_LOCAL","key":"` + key + `"}`, `{"confirm":"EXPORT_ENCRYPTED_BACKUP","name":"` + name + `","key":"` + key + `","mount_id":"` + strings.Repeat("a", 64) + `"}`} {
+		route := "/capture"
+		if strings.Contains(body, "EXPORT_ENCRYPTED_BACKUP") {
+			route = "/export"
+		}
+		if w = request("POST", route, body, true); w.Code != 400 || strings.Contains(w.Body.String(), key) {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	raw, _ = json.Marshal(universalBackupRequest{Confirm: "BACKUP_ENCRYPTED_LOCAL", Paths: []string{source}, Key: key})
+	if w = request("POST", "/capture", string(raw), true); w.Code != 202 || strings.Contains(w.Body.String(), key) {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	waitJob := func() universalBackupJob {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			w = request("GET", "/status", "", true)
+			if w.Code != 200 || strings.Contains(w.Body.String(), key) || json.Unmarshal(w.Body.Bytes(), &status) != nil {
+				t.Fatal(w.Code, w.Body.String())
+			}
+			if !status.Busy {
+				return status.Job
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("job timeout")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	job := waitJob()
+	if job.State != "verified" || job.Result == nil || !ub.Encrypted(job.Result.Archive.Name) {
+		t.Fatal(job)
+	}
+	encryptedName := job.Result.Archive.Name
+	if w = request("GET", "/download?name="+encryptedName, "", true); w.Code != 200 || w.Header().Get("Content-Type") != "application/octet-stream" || !strings.HasPrefix(w.Body.String(), "RFUB-ENC-1\n") {
+		t.Fatal(w.Code, w.Header())
+	}
+	raw, _ = json.Marshal(universalBackupRequest{Confirm: "VERIFY_BACKUP", Name: encryptedName, Key: strings.Repeat("a", 64)})
+	if w = request("POST", "/verify", string(raw), true); w.Code != 202 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if job = waitJob(); job.State != "failed" || job.Error != "BACKUP_INVALID_KEY_OR_ENCRYPTED_ARCHIVE" {
+		t.Fatal(job)
+	}
+	raw, _ = json.Marshal(universalBackupRequest{Confirm: "VERIFY_BACKUP", Name: encryptedName, Key: key})
+	if w = request("POST", "/verify", string(raw), true); w.Code != 202 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if job = waitJob(); job.State != "verified" || job.Result == nil {
+		t.Fatal(job)
+	}
+
 }

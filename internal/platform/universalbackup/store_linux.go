@@ -22,7 +22,7 @@ import (
 const MaxArchives = 16
 const MaxProfiles = 32
 
-var validArchive = regexp.MustCompile(`^backup-[0-9a-f]{32}\.tar\.gz$`)
+var validArchive = regexp.MustCompile(`^backup-[0-9a-f]{32}\.(tar\.gz|rfub)$`)
 var validProfile = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$`)
 var ErrStorage = errors.New("BACKUP_STORAGE_UNAVAILABLE")
 
@@ -261,21 +261,42 @@ func (s Store) SaveProfile(p Profile, remove bool) error {
 func archiveResult(name string, st os.FileInfo, m Manifest, digest string) Result {
 	return Result{Archive: Archive{name, st.Size(), st.ModTime()}, SHA256: digest, Files: len(m.Entries), Bytes: m.Bytes, Skipped: m.Skipped, Excluded: m.Excluded, Examples: m.Examples}
 }
-func verifyFile(ctx context.Context, f *os.File, name string) (Result, error) {
+func verifyFile(ctx context.Context, f *os.File, name, key string) (Result, error) {
 	var r Result
 	before, e := f.Stat()
 	if e != nil {
 		return r, e
 	}
-	if before.Size() > MaxBytes+(64<<20) {
+	if before.Size() > MaxArchiveBytes {
 		return r, ErrLimit
 	}
 	if _, e = f.Seek(0, 0); e != nil {
 		return r, e
 	}
 	hash := sha256.New()
-	m, e := Verify(ctx, io.TeeReader(f, hash))
+	if e = ctx.Err(); e != nil {
+		return r, e
+	}
+	var input io.Reader = contextReader{ctx, io.TeeReader(f, hash)}
+	if Encrypted(name) {
+		input, e = newEnvelopeReader(input, key)
+		if e != nil {
+			if ctx.Err() != nil {
+				return r, ctx.Err()
+			}
+			return r, e
+		}
+	} else if key != "" {
+		return r, ErrEncryption
+	}
+	m, e := Verify(ctx, input)
 	if e != nil {
+		if ctx.Err() != nil {
+			return r, ctx.Err()
+		}
+		if Encrypted(name) {
+			return r, ErrEncryption
+		}
 		return r, e
 	}
 	after, e := f.Stat()
@@ -284,7 +305,19 @@ func verifyFile(ctx context.Context, f *os.File, name string) (Result, error) {
 	}
 	return archiveResult(name, after, m, hex.EncodeToString(hash.Sum(nil))), nil
 }
+func Encrypted(name string) bool {
+	return validArchive.MatchString(name) && strings.HasSuffix(name, ".rfub")
+}
 func (s Store) Capture(ctx context.Context, paths []string, progress Progress) (Result, error) {
+	return s.capture(ctx, paths, "", progress)
+}
+func (s Store) CaptureEncrypted(ctx context.Context, paths []string, key string, progress Progress) (Result, error) {
+	if !ValidKey(key) {
+		return Result{}, ErrEncryption
+	}
+	return s.capture(ctx, paths, key, progress)
+}
+func (s Store) capture(ctx context.Context, paths []string, key string, progress Progress) (Result, error) {
 	var r Result
 	d, e := s.dir(true)
 	if e != nil {
@@ -314,14 +347,28 @@ func (s Store) Capture(ctx context.Context, paths []string, progress Progress) (
 		return r, e
 	}
 	name := "backup-" + hex.EncodeToString(random[:]) + ".tar.gz"
-	_, e = Capture(ctx, &spaceWriter{f: f, dir: fdPath(d)}, s.Root, s.Dir, paths, progress)
+	var dst io.Writer = &spaceWriter{f: f, dir: fdPath(d)}
+	var enc *envelopeWriter
+	if key != "" {
+		name = "backup-" + hex.EncodeToString(random[:]) + ".rfub"
+		enc, e = newEnvelopeWriter(dst, key)
+		if e != nil {
+			return r, e
+		}
+		dst = enc
+		defer clear(enc.buf)
+	}
+	_, e = Capture(ctx, dst, s.Root, s.Dir, paths, progress)
+	if e == nil && enc != nil {
+		e = enc.Close()
+	}
 	if e != nil {
 		return r, e
 	}
 	if e = f.Sync(); e != nil {
 		return r, e
 	}
-	r, e = verifyFile(ctx, f, name)
+	r, e = verifyFile(ctx, f, name, key)
 	if e != nil {
 		return r, e
 	}
@@ -345,9 +392,13 @@ type spaceWriter struct {
 	f     *os.File
 	dir   string
 	since int
+	total int64
 }
 
 func (w *spaceWriter) Write(p []byte) (int, error) {
+	if int64(len(p)) > MaxArchiveBytes-w.total {
+		return 0, ErrLimit
+	}
 	if w.since == 0 || w.since >= 1<<20 {
 		var fs syscall.Statfs_t
 		if e := syscall.Statfs(w.dir, &fs); e != nil || uint64(fs.Bavail)*uint64(fs.Bsize) < uint64(32<<20)+uint64(len(p)) {
@@ -357,9 +408,13 @@ func (w *spaceWriter) Write(p []byte) (int, error) {
 	}
 	n, e := w.f.Write(p)
 	w.since += n
+	w.total += int64(n)
 	return n, e
 }
 func (s Store) Verify(ctx context.Context, name string) (Result, error) {
+	return s.VerifyKey(ctx, name, "")
+}
+func (s Store) VerifyKey(ctx context.Context, name, key string) (Result, error) {
 	var r Result
 	if !validArchive.MatchString(name) {
 		return r, ErrSource
@@ -374,7 +429,7 @@ func (s Store) Verify(ctx context.Context, name string) (Result, error) {
 		return r, e
 	}
 	defer f.Close()
-	return verifyFile(ctx, f, name)
+	return verifyFile(ctx, f, name, key)
 }
 func (s Store) Delete(name string) error {
 	if !validArchive.MatchString(name) {

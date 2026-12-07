@@ -65,6 +65,7 @@ func (s *universalBackupService) register(mux *http.ServeMux) {
 	mux.HandleFunc(universalBackupAPI+"/package", adminFileAccessOnly(false, s.pkg))
 	mux.HandleFunc(universalBackupAPI+"/download", adminFileAccessOnly(true, s.download))
 	mux.HandleFunc(universalBackupAPI+"/preview", adminFileAccessOnly(false, s.previewPage))
+	mux.HandleFunc(universalBackupAPI+"/upload", mutationOnly(s.upload))
 	for _, op := range []string{"capture", "verify", "cancel", "save-profile", "delete-profile", "delete", "export", "import", "inspect", "restore-stage", "apply-preview", "apply", "apply-prepare-dirs", "apply-rollback", "apply-forget"} {
 		op := op
 		mux.HandleFunc(universalBackupAPI+"/"+op, mutationOnly(func(w http.ResponseWriter, r *http.Request) { s.action(w, r, op) }))

@@ -182,3 +182,24 @@ func TestUniversalRestoreRejectsInvalidTree(t *testing.T) {
 		}
 	}
 }
+
+func TestImportReaderExactRejectsValidShortArchive(t *testing.T) {
+	s, p := fixture(t)
+	var raw bytes.Buffer
+	if _, e := Capture(context.Background(), &raw, s.Root, s.Dir, []string{p}, nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := s.ImportReaderExact(context.Background(), "upload.tar.gz", "", bytes.NewReader(raw.Bytes()), int64(raw.Len())+1, nil); e == nil {
+		t.Fatal("valid prefix published as short upload")
+	}
+	if _, e := s.ImportReaderExact(context.Background(), "upload.tar.gz", "", bytes.NewReader(raw.Bytes()), int64(raw.Len())-1, nil); e == nil {
+		t.Fatal("accepted upload exceeding declared archive length")
+	}
+	rows, e := s.List()
+	if e != nil || len(rows) != 0 {
+		t.Fatal(rows, e)
+	}
+	if _, e := s.ImportReaderExact(context.Background(), "upload.tar.gz", "", bytes.NewReader(raw.Bytes()), int64(raw.Len()), nil); e != nil {
+		t.Fatal(e)
+	}
+}

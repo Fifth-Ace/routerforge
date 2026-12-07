@@ -92,6 +92,16 @@ func (s Store) ImportLocal(ctx context.Context, source, key string, progress Pro
 func (s Store) ImportReader(ctx context.Context, name, key string, reader io.Reader, progress Progress) (Result, error) {
 	return s.importReader(ctx, name, key, reader, -1, nil, progress)
 }
+
+// ImportReaderExact additionally requires the declared archive length. A short
+// HTTP upload must never be treated as a successful EOF, even if its prefix
+// is independently a valid archive.
+func (s Store) ImportReaderExact(ctx context.Context, name, key string, reader io.Reader, expected int64, progress Progress) (Result, error) {
+	if expected <= 0 || expected > MaxArchiveBytes {
+		return Result{}, ErrLimit
+	}
+	return s.importReader(ctx, name, key, reader, expected, nil, progress)
+}
 func (s Store) importReader(ctx context.Context, name, key string, reader io.Reader, expected int64, sourceCheck func() error, progress Progress) (Result, error) {
 	ext := ".tar.gz"
 	if strings.HasSuffix(name, ".rfub") {
@@ -133,6 +143,9 @@ func (s Store) importReader(ctx context.Context, name, key string, reader io.Rea
 		}
 		k, re := reader.Read(buf)
 		if k > 0 {
+			if expected >= 0 && int64(k) > expected-n {
+				return Result{}, ErrSource
+			}
 			if int64(k) > MaxArchiveBytes-n {
 				return Result{}, ErrLimit
 			}

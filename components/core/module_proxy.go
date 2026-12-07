@@ -14,6 +14,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"github.com/Fifth-Ace/routerforge/internal/platform/backupupload"
 )
 
 var moduleSockets = map[string][]string{
@@ -356,6 +358,28 @@ func securedModuleProxy(auth *authManager) http.HandlerFunc {
 			}
 			r = markAdminMutationAuthorized(r)
 		}
+		// A long upload must not outlive an authenticated external session.
+		if r.Method == http.MethodPost && r.URL.Path == backupupload.CorePath && auth.requiredFor(r) {
+			ctx, cancel := context.WithCancel(r.Context())
+			defer cancel()
+			request := r
+			go func() {
+				ticker := time.NewTicker(5 * time.Second)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-ticker.C:
+						if !serverManagerRootSession(auth, request) {
+							cancel()
+							return
+						}
+					}
+				}
+			}()
+			r = r.WithContext(ctx)
+		}
 		proxyModuleAPI(w, r)
 	}
 }
@@ -525,6 +549,9 @@ func moduleTransport(socket string) *http.Transport {
 	}
 }
 
+// One streaming import at a time; ordinary module requests are unaffected.
+var adminBackupUploadSlot = make(chan struct{}, 1)
+
 func proxyModuleAPI(w http.ResponseWriter, r *http.Request) {
 	rest := strings.TrimPrefix(r.URL.Path, "/api/modules/")
 	parts := strings.SplitN(rest, "/", 2)
@@ -576,11 +603,37 @@ func proxyModuleAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	boundedRequest, ok := boundedModuleMutationRequest(w, r, moduleID)
-	if !ok {
-		return
+	if moduleID == "admin" && r.Method == http.MethodPost && r.URL.Path == backupupload.CorePath {
+		w.Header().Set("Connection", "close")
+		if !adminMutationAuthorized(r) {
+			writeModuleJSON(w, 403, map[string]string{"error": "BACKUP_UPLOAD_AUTHORIZATION_REQUIRED"})
+			return
+		}
+		if _, status := backupupload.Validate(r); status != 0 {
+			writeModuleJSON(w, status, map[string]string{"error": "BACKUP_UPLOAD_INVALID_REQUEST"})
+			return
+		}
+		select {
+		case adminBackupUploadSlot <- struct{}{}:
+			defer func() { <-adminBackupUploadSlot }()
+		default:
+			writeModuleJSON(w, 409, map[string]string{"error": "BACKUP_BUSY"})
+			return
+		}
+		stream, finish, err := backupupload.Stream(w, r)
+		if err != nil {
+			writeModuleJSON(w, 503, map[string]string{"error": "BACKUP_UPLOAD_TRANSPORT_UNAVAILABLE"})
+			return
+		}
+		defer finish()
+		r = stream
+	} else {
+		boundedRequest, ok := boundedModuleMutationRequest(w, r, moduleID)
+		if !ok {
+			return
+		}
+		r = boundedRequest
 	}
-	r = boundedRequest
 
 	socket, ok := activeModuleSocket(moduleID)
 	if !ok {

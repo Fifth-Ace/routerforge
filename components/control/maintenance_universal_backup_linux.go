@@ -10,6 +10,8 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,19 +23,21 @@ const universalBackupAPI = "/v1/files/universal-backup"
 var universalBackup = &universalBackupService{store: ub.Store{Root: "/opt", Dir: "/opt/var/lib/routerforge/universal-backup"}}
 
 type universalBackupJob struct {
-	ID      string     `json:"id"`
-	Kind    string     `json:"kind"`
-	State   string     `json:"state"`
-	Entries int        `json:"entries"`
-	Bytes   int64      `json:"bytes"`
-	Error   string     `json:"error,omitempty"`
-	Result  *ub.Result `json:"result,omitempty"`
+	ID       string             `json:"id"`
+	Kind     string             `json:"kind"`
+	State    string             `json:"state"`
+	Entries  int                `json:"entries"`
+	Bytes    int64              `json:"bytes"`
+	Error    string             `json:"error,omitempty"`
+	Result   *ub.Result         `json:"result,omitempty"`
+	Recovery *ub.RecoveryResult `json:"recovery,omitempty"`
 }
 type universalBackupService struct {
-	store  ub.Store
-	mu     sync.Mutex
-	job    universalBackupJob
-	cancel context.CancelFunc
+	store   ub.Store
+	mu      sync.Mutex
+	job     universalBackupJob
+	cancel  context.CancelFunc
+	preview []ub.Entry
 }
 type universalBackupRequest struct {
 	Confirm string     `json:"confirm"`
@@ -43,6 +47,9 @@ type universalBackupRequest struct {
 	Profile ub.Profile `json:"profile,omitempty"`
 	Key     string     `json:"key,omitempty"`
 	MountID string     `json:"mount_id,omitempty"`
+	Source  string     `json:"source,omitempty"`
+	Digest  string     `json:"digest,omitempty"`
+	All     bool       `json:"all,omitempty"`
 }
 
 func registerUniversalBackupRoutes(mux *http.ServeMux) { universalBackup.register(mux) }
@@ -54,7 +61,8 @@ func (s *universalBackupService) register(mux *http.ServeMux) {
 	mux.HandleFunc(universalBackupAPI+"/discover", adminFileAccessOnly(false, s.discover))
 	mux.HandleFunc(universalBackupAPI+"/package", adminFileAccessOnly(false, s.pkg))
 	mux.HandleFunc(universalBackupAPI+"/download", adminFileAccessOnly(true, s.download))
-	for _, op := range []string{"capture", "verify", "cancel", "save-profile", "delete-profile", "delete", "export"} {
+	mux.HandleFunc(universalBackupAPI+"/preview", adminFileAccessOnly(false, s.previewPage))
+	for _, op := range []string{"capture", "verify", "cancel", "save-profile", "delete-profile", "delete", "export", "import", "inspect", "restore-stage"} {
 		op := op
 		mux.HandleFunc(universalBackupAPI+"/"+op, mutationOnly(func(w http.ResponseWriter, r *http.Request) { s.action(w, r, op) }))
 	}
@@ -147,13 +155,38 @@ func (s *universalBackupService) download(w http.ResponseWriter, r *http.Request
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	http.ServeContent(w, r, name, st.ModTime(), f)
 }
+
+// Preview data is in memory only for the last completed inspect operation.
+// Page it rather than serializing all entries on every status poll.
+func (s *universalBackupService) previewPage(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	offset, e := strconv.Atoi(q.Get("offset"))
+	if len(q) != 2 || len(q["id"]) != 1 || len(q["offset"]) != 1 || e != nil || offset < 0 {
+		writeJSON(w, 400, map[string]string{"error": "INVALID_QUERY"})
+		return
+	}
+	s.mu.Lock()
+	if s.cancel != nil || s.job.Kind != "inspect" || s.job.Result == nil || s.job.ID != q.Get("id") || offset > len(s.preview) {
+		s.mu.Unlock()
+		writeJSON(w, 409, map[string]string{"error": "BACKUP_PREVIEW_EXPIRED"})
+		return
+	}
+	total := len(s.preview)
+	end := offset + 100
+	if end > total {
+		end = total
+	}
+	page := append([]ub.Entry{}, s.preview[offset:end]...)
+	s.mu.Unlock()
+	writeJSON(w, 200, map[string]any{"entries": page, "total": total, "offset": offset})
+}
 func (s *universalBackupService) action(w http.ResponseWriter, r *http.Request, op string) {
 	var q universalBackupRequest
 	if r.URL.RawQuery != "" || decodeMutationJSON(w, r, &q) != nil {
 		writeJSON(w, 400, map[string]string{"error": "INVALID_REQUEST"})
 		return
 	}
-	expected := map[string]string{"capture": "BACKUP_PLAINTEXT_LOCAL", "verify": "VERIFY_BACKUP", "cancel": "CANCEL_BACKUP", "save-profile": "SAVE_BACKUP_PROFILE", "delete-profile": "DELETE_BACKUP_PROFILE", "delete": "DELETE_BACKUP", "export": "EXPORT_ENCRYPTED_BACKUP"}[op]
+	expected := map[string]string{"capture": "BACKUP_PLAINTEXT_LOCAL", "verify": "VERIFY_BACKUP", "cancel": "CANCEL_BACKUP", "save-profile": "SAVE_BACKUP_PROFILE", "delete-profile": "DELETE_BACKUP_PROFILE", "delete": "DELETE_BACKUP", "export": "EXPORT_ENCRYPTED_BACKUP", "import": "IMPORT_BACKUP", "inspect": "INSPECT_BACKUP", "restore-stage": "RESTORE_TO_PRIVATE_DIRECTORY"}[op]
 	if op == "capture" && q.Confirm == "BACKUP_ENCRYPTED_LOCAL" {
 		expected = q.Confirm
 	}
@@ -162,8 +195,8 @@ func (s *universalBackupService) action(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	// Keys are accepted only in the POST body for encrypted capture/verify/export.
-	requiresKey := op == "capture" && expected == "BACKUP_ENCRYPTED_LOCAL" || (op == "verify" || op == "export") && ub.Encrypted(q.Name)
-	if requiresKey && !ub.ValidKey(q.Key) || !requiresKey && q.Key != "" || op != "export" && q.MountID != "" || op == "export" && (!ub.Encrypted(q.Name) || !recoveryMountRE.MatchString(q.MountID)) {
+	requiresKey := op == "capture" && expected == "BACKUP_ENCRYPTED_LOCAL" || (op == "verify" || op == "export" || op == "inspect" || op == "restore-stage") && ub.Encrypted(q.Name) || op == "import" && (strings.HasSuffix(q.Source, ".rfub") || ub.Encrypted(q.Name))
+	if requiresKey && !ub.ValidKey(q.Key) || !requiresKey && q.Key != "" || op != "export" && op != "import" && q.MountID != "" || op == "export" && (!ub.Encrypted(q.Name) || !recoveryMountRE.MatchString(q.MountID)) || op != "import" && q.Source != "" || op != "restore-stage" && (q.Digest != "" || q.All) {
 		writeJSON(w, 400, map[string]string{"error": "INVALID_ENCRYPTION_KEY_OR_DESTINATION"})
 		return
 	}
@@ -184,6 +217,21 @@ func (s *universalBackupService) action(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	switch op {
+	case "import":
+		if q.MountID != "" {
+			if q.Source != "" || !ub.Encrypted(q.Name) || !recoveryMountRE.MatchString(q.MountID) {
+				writeJSON(w, 400, map[string]string{"error": "INVALID_IMPORT_SOURCE"})
+				return
+			}
+		} else if q.Name != "" || q.Source == "" || !(strings.HasSuffix(q.Source, ".tar.gz") || strings.HasSuffix(q.Source, ".rfub")) {
+			writeJSON(w, 400, map[string]string{"error": "INVALID_IMPORT_SOURCE"})
+			return
+		}
+	case "restore-stage":
+		if s.job.Kind != "inspect" || s.job.ID != q.ID || s.job.Result == nil || s.job.Result.Archive.Name != q.Name || s.job.Result.SHA256 != q.Digest || len(s.preview) == 0 || q.All && len(q.Paths) != 0 || !q.All && (len(q.Paths) == 0 || len(q.Paths) > ub.MaxPaths) {
+			writeJSON(w, 409, map[string]string{"error": "BACKUP_PREVIEW_REQUIRED"})
+			return
+		}
 	case "save-profile", "delete-profile", "delete":
 		var e error
 		if op == "delete" {
@@ -204,7 +252,7 @@ func (s *universalBackupService) action(w http.ResponseWriter, r *http.Request, 
 			return
 		}
 		q.Paths = paths
-	case "verify":
+	case "verify", "inspect":
 		if q.Name == "" {
 			writeJSON(w, 400, map[string]string{"error": "BACKUP_NAME_REQUIRED"})
 			return
@@ -217,6 +265,7 @@ func (s *universalBackupService) action(w http.ResponseWriter, r *http.Request, 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	s.cancel = cancel
+	s.preview = nil
 	s.job = universalBackupJob{ID: hex.EncodeToString(random[:]), Kind: op, State: "running"}
 	job := s.job
 	go s.work(ctx, cancel, op, q)
@@ -225,9 +274,11 @@ func (s *universalBackupService) action(w http.ResponseWriter, r *http.Request, 
 func (s *universalBackupService) work(ctx context.Context, cancel context.CancelFunc, op string, q universalBackupRequest) {
 	defer cancel()
 	var result ub.Result
+	var manifest ub.Manifest
+	var recovery ub.RecoveryResult
 	var e error
+	progress := func(n int, b int64) { s.mu.Lock(); s.job.Entries = n; s.job.Bytes = b; s.mu.Unlock() }
 	if op == "capture" {
-		progress := func(n int, b int64) { s.mu.Lock(); s.job.Entries = n; s.job.Bytes = b; s.mu.Unlock() }
 		if q.Key != "" {
 			result, e = s.store.CaptureEncrypted(ctx, q.Paths, q.Key, progress)
 		} else {
@@ -235,6 +286,16 @@ func (s *universalBackupService) work(ctx context.Context, cancel context.Cancel
 		}
 	} else if op == "export" {
 		result, e = s.export(ctx, q)
+	} else if op == "import" {
+		if q.MountID != "" {
+			result, e = s.importExternal(ctx, q, progress)
+		} else {
+			result, e = s.store.ImportLocal(ctx, q.Source, q.Key, progress)
+		}
+	} else if op == "inspect" {
+		result, manifest, e = s.store.Inspect(ctx, q.Name, q.Key)
+	} else if op == "restore-stage" {
+		recovery, e = s.store.RestoreStage(ctx, q.Name, q.Key, q.Digest, q.Paths, q.All, progress)
 	} else {
 		result, e = s.store.VerifyKey(ctx, q.Name, q.Key)
 	}
@@ -252,6 +313,10 @@ func (s *universalBackupService) work(ctx context.Context, cancel context.Cancel
 			s.job.Error = "BACKUP_TIMEOUT"
 		case errors.Is(e, errUniversalExport):
 			s.job.Error = "BACKUP_EXTERNAL_COPY_UNAVAILABLE_OR_UNCERTAIN"
+		case errors.Is(e, ub.ErrRestorePlan):
+			s.job.Error = "BACKUP_RESTORE_PLAN_INVALID_OR_CHANGED"
+		case errors.Is(e, ub.ErrPublishUncertain):
+			s.job.Error = "BACKUP_PUBLICATION_UNCERTAIN"
 		case errors.Is(e, ub.ErrEncryption):
 			s.job.Error = "BACKUP_INVALID_KEY_OR_ENCRYPTED_ARCHIVE"
 		case errors.Is(e, ub.ErrLimit):
@@ -263,6 +328,16 @@ func (s *universalBackupService) work(ctx context.Context, cancel context.Cancel
 		}
 		log.Printf("universal-backup kind=%s state=%s", op, s.job.Error)
 		return
+	}
+	if op == "restore-stage" {
+		s.job.State = "staged"
+		s.job.Recovery = &recovery
+		s.job.Entries = recovery.Entries
+		s.job.Bytes = recovery.Bytes
+		return
+	}
+	if op == "inspect" {
+		s.preview = manifest.Entries
 	}
 	s.job.State = "verified"
 	if result.Skipped > 0 {

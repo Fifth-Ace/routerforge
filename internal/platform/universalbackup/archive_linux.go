@@ -406,6 +406,13 @@ func Capture(ctx context.Context, dst io.Writer, root, exclude string, paths []s
 // Verify streams the archive, enforcing the same limits and comparing every
 // regular file's hash and metadata with the final manifest. It never extracts.
 func Verify(ctx context.Context, src io.Reader) (Manifest, error) {
+	return verifyVisit(ctx, src, nil)
+}
+
+// A visitor may consume regular-file data before final authentication; only
+// use it with private, disposable staging, never live files. The archive is
+// accepted only after the terminal manifest and both stream trailers match.
+func verifyVisit(ctx context.Context, src io.Reader, visit func(Entry, io.Reader) error) (Manifest, error) {
 	var m Manifest
 	buffer := bufio.NewReader(src)
 	gz, e := gzip.NewReader(buffer)
@@ -453,12 +460,25 @@ func Verify(ctx context.Context, src io.Reader) (Manifest, error) {
 				return m, ErrSource
 			}
 			entry.Directory = true
+			if visit != nil {
+				if e := visit(entry, nil); e != nil {
+					return m, e
+				}
+			}
 		case tar.TypeReg:
 			if h.Size < 0 || h.Size > MaxBytes-total {
 				return m, ErrLimit
 			}
 			hash := sha256.New()
-			n, e := io.Copy(hash, tr)
+			entry.Size = h.Size
+			reader := &io.LimitedReader{R: io.TeeReader(tr, hash), N: h.Size}
+			if visit != nil {
+				if e := visit(entry, reader); e != nil {
+					return m, e
+				}
+			}
+			_, e := io.Copy(io.Discard, reader)
+			n := h.Size - reader.N
 			if e != nil || n != h.Size {
 				return m, ErrSource
 			}

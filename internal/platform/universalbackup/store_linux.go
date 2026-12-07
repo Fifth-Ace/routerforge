@@ -262,48 +262,53 @@ func archiveResult(name string, st os.FileInfo, m Manifest, digest string) Resul
 	return Result{Archive: Archive{name, st.Size(), st.ModTime()}, SHA256: digest, Files: len(m.Entries), Bytes: m.Bytes, Skipped: m.Skipped, Excluded: m.Excluded, Examples: m.Examples}
 }
 func verifyFile(ctx context.Context, f *os.File, name, key string) (Result, error) {
+	r, _, e := inspectFile(ctx, f, name, key, nil)
+	return r, e
+}
+func inspectFile(ctx context.Context, f *os.File, name, key string, visit func(Entry, io.Reader) error) (Result, Manifest, error) {
 	var r Result
+	var m Manifest
 	before, e := f.Stat()
 	if e != nil {
-		return r, e
+		return r, m, e
 	}
 	if before.Size() > MaxArchiveBytes {
-		return r, ErrLimit
+		return r, m, ErrLimit
 	}
 	if _, e = f.Seek(0, 0); e != nil {
-		return r, e
+		return r, m, e
 	}
 	hash := sha256.New()
 	if e = ctx.Err(); e != nil {
-		return r, e
+		return r, m, e
 	}
 	var input io.Reader = contextReader{ctx, io.TeeReader(f, hash)}
 	if Encrypted(name) {
 		input, e = newEnvelopeReader(input, key)
 		if e != nil {
 			if ctx.Err() != nil {
-				return r, ctx.Err()
+				return r, m, ctx.Err()
 			}
-			return r, e
+			return r, m, e
 		}
 	} else if key != "" {
-		return r, ErrEncryption
+		return r, m, ErrEncryption
 	}
-	m, e := Verify(ctx, input)
+	m, e = verifyVisit(ctx, input, visit)
 	if e != nil {
 		if ctx.Err() != nil {
-			return r, ctx.Err()
+			return r, m, ctx.Err()
 		}
-		if Encrypted(name) {
-			return r, ErrEncryption
+		if Encrypted(name) && visit == nil {
+			return r, m, ErrEncryption
 		}
-		return r, e
+		return r, m, e
 	}
 	after, e := f.Stat()
 	if e != nil || !same(before, after) {
-		return r, ErrSource
+		return r, m, ErrSource
 	}
-	return archiveResult(name, after, m, hex.EncodeToString(hash.Sum(nil))), nil
+	return archiveResult(name, after, m, hex.EncodeToString(hash.Sum(nil))), m, nil
 }
 func Encrypted(name string) bool {
 	return validArchive.MatchString(name) && strings.HasSuffix(name, ".rfub")

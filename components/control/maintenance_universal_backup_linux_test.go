@@ -136,4 +136,49 @@ func TestUniversalBackupHTTP(t *testing.T) {
 		t.Fatal(job)
 	}
 
+	for _, route := range []string{"/import", "/inspect", "/restore-stage"} {
+		if w = request("POST", route, "{}", false); w.Code != 403 {
+			t.Fatal(route, w.Code)
+		}
+	}
+	if w = request("GET", "/preview?id=x&offset=0", "", false); w.Code != 403 {
+		t.Fatal(w.Code)
+	}
+	raw, _ = json.Marshal(universalBackupRequest{Confirm: "INSPECT_BACKUP", Name: encryptedName, Key: key})
+	if w = request("POST", "/inspect", string(raw), true); w.Code != 202 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	job = waitJob()
+	if job.State != "verified" || job.Result == nil {
+		t.Fatal(job)
+	}
+	if w = request("GET", "/preview?id="+job.ID+"&offset=0", "", true); w.Code != 200 || !strings.Contains(w.Body.String(), "opt/config") || strings.Contains(w.Body.String(), key) {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w = request("GET", "/preview?id=wrong&offset=0", "", true); w.Code != 409 {
+		t.Fatal(w.Code)
+	}
+	restore := universalBackupRequest{Confirm: "RESTORE_TO_PRIVATE_DIRECTORY", ID: job.ID, Name: encryptedName, Digest: job.Result.SHA256, Key: key, Paths: []string{"opt/config"}}
+	bad := restore
+	bad.Digest = strings.Repeat("a", 64)
+	raw, _ = json.Marshal(bad)
+	if w = request("POST", "/restore-stage", string(raw), true); w.Code != 409 {
+		t.Fatal(w.Code)
+	}
+	raw, _ = json.Marshal(restore)
+	if w = request("POST", "/restore-stage", string(raw), true); w.Code != 202 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	job = waitJob()
+	if job.State != "staged" || job.Recovery == nil {
+		t.Fatal(job)
+	}
+	recovered, e := os.ReadFile(filepath.Join(job.Recovery.Directory, "opt/config"))
+	if e != nil || string(recovered) != "secret" {
+		t.Fatal(string(recovered), e)
+	}
+	if w = request("GET", "/preview?id="+restore.ID+"&offset=0", "", true); w.Code != 409 {
+		t.Fatal(w.Code)
+	}
+
 }

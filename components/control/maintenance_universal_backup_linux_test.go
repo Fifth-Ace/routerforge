@@ -300,4 +300,37 @@ func TestUniversalApplyHTTP(t *testing.T) {
 	if job.State != "blocked" || job.ApplyPlan == nil || len(job.ApplyPlan.Conflicts) != 1 || job.ApplyPlan.Digest != "" {
 		t.Fatal(job)
 	}
+
+	// Missing regular files in an existing safe parent are now explicitly planned.
+	if e = os.Remove(file); e != nil {
+		t.Fatal(e)
+	}
+	if w := call("POST", "/apply-preview", universalBackupRequest{Confirm: "PREVIEW_LIVE_RESTORE", Name: filepath.Base(stage.Directory)}, true); w.Code != 202 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	job = wait()
+	if job.State != "planned" || job.ApplyPlan == nil || len(job.ApplyPlan.Files) != 1 || !job.ApplyPlan.Files[0].Missing {
+		t.Fatal(job)
+	}
+	if w := call("POST", "/apply", universalBackupRequest{Confirm: "APPLY_QUIESCENT_FILES", Name: job.ApplyPlan.Stage, ID: job.ID, Digest: job.ApplyPlan.Digest}, true); w.Code != 202 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	job = wait()
+	if job.State != "committed" || job.ApplyReceipt == nil {
+		t.Fatal(job)
+	}
+	b, e = os.ReadFile(file)
+	if e != nil || string(b) != "archive data" {
+		t.Fatal(string(b), e)
+	}
+	if w := call("POST", "/apply-rollback", universalBackupRequest{Confirm: "ROLLBACK_QUIESCENT_FILES", Name: job.ApplyReceipt.ID}, true); w.Code != 202 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	job = wait()
+	if job.State != "rolled_back" {
+		t.Fatal(job)
+	}
+	if _, e = os.Lstat(file); !os.IsNotExist(e) {
+		t.Fatal(e)
+	}
 }

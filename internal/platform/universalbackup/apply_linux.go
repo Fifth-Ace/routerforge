@@ -2,7 +2,7 @@
 
 package universalbackup
 
-// Live restore is deliberately bounded to ordinary existing application data.
+// Live restore is deliberately bounded to ordinary application data in existing safe directories.
 // A durable safety journal precedes any replacement. This is not a filesystem
 // snapshot: applications must be quiescent and concurrent root writers are not
 // coordinated. A process crash leaves a journal for explicit recovery.
@@ -45,6 +45,7 @@ type ApplyFile struct {
 	Ino       uint64 `json:"ino"`
 	ParentDev uint64 `json:"parent_dev"`
 	ParentIno uint64 `json:"parent_ino"`
+	Missing   bool   `json:"missing,omitempty"`
 }
 type ApplyConflict struct {
 	Path   string `json:"path"`
@@ -57,9 +58,17 @@ type ApplyPlan struct {
 	Digest    string          `json:"digest"`
 }
 type ApplyReceipt struct {
-	ID    string    `json:"id"`
-	State string    `json:"state"`
-	Plan  ApplyPlan `json:"plan"`
+	ID      string        `json:"id"`
+	State   string        `json:"state"`
+	Plan    ApplyPlan     `json:"plan"`
+	Created []createdFile `json:"created,omitempty"`
+}
+
+// Durable identity of the prepared inode, recorded before publishing a new file.
+type createdFile struct {
+	Index int    `json:"index"`
+	Dev   uint64 `json:"dev"`
+	Ino   uint64 `json:"ino"`
 }
 type applySummary struct {
 	ID    string `json:"id"`
@@ -289,6 +298,21 @@ func (s Store) PreviewApply(ctx context.Context, stage string) (ApplyPlan, error
 		pr := ps.Sys().(*syscall.Stat_t)
 		live, st, e := liveFile(parent, entry.Path)
 		parent.Close()
+		if errors.Is(e, syscall.ENOENT) {
+			// The archive has no UID/GID. New files get explicit conservative
+			// private permissions, never executable or special mode bits.
+			if entry.Mode < 0 || entry.Mode&^0777 != 0 || entry.Mode&0111 != 0 {
+				conflict(entry.Path, "UNSUPPORTED_NEW_MODE")
+				continue
+			}
+			total += n
+			if total > MaxApplyBytes {
+				conflict(entry.Path, "SELECTION_LIMIT")
+				return plan, ErrApplyConflict
+			}
+			plan.Files = append(plan.Files, ApplyFile{Path: entry.Path, After: after, NewSize: n, Mode: 0600, UID: uint32(os.Geteuid()), GID: uint32(os.Getegid()), ParentDev: uint64(pr.Dev), ParentIno: uint64(pr.Ino), Missing: true})
+			continue
+		}
 		if e != nil {
 			conflict(entry.Path, "UNSAFE_OR_MISSING_TARGET")
 			continue
@@ -305,7 +329,7 @@ func (s Store) PreviewApply(ctx context.Context, stage string) (ApplyPlan, error
 			conflict(entry.Path, "SELECTION_LIMIT")
 			return plan, ErrApplyConflict
 		}
-		plan.Files = append(plan.Files, ApplyFile{entry.Path, before, after, size, n, uint32(st.Mode().Perm()), r.Uid, r.Gid, uint64(r.Dev), uint64(r.Ino), uint64(pr.Dev), uint64(pr.Ino)})
+		plan.Files = append(plan.Files, ApplyFile{entry.Path, before, after, size, n, uint32(st.Mode().Perm()), r.Uid, r.Gid, uint64(r.Dev), uint64(r.Ino), uint64(pr.Dev), uint64(pr.Ino), false})
 	}
 	if len(plan.Conflicts) > 0 || len(plan.Files) == 0 {
 		return plan, ErrApplyConflict
@@ -315,20 +339,29 @@ func (s Store) PreviewApply(ctx context.Context, stage string) (ApplyPlan, error
 	return plan, nil
 }
 
-func (s Store) checkLive(ctx context.Context, a ApplyFile, expected string, exact bool) (*os.File, *os.File, error) {
+func (s Store) checkParent(a ApplyFile) (*os.File, error) {
 	parent, e := s.liveParent(a.Path)
+	if e != nil {
+		return nil, e
+	}
+	ps, e := parent.Stat()
+	if e != nil {
+		parent.Close()
+		return nil, e
+	}
+	pr := ps.Sys().(*syscall.Stat_t)
+	if uint64(pr.Dev) != a.ParentDev || uint64(pr.Ino) != a.ParentIno {
+		parent.Close()
+		return nil, ErrApplyConflict
+	}
+	return parent, nil
+}
+func (s Store) checkLive(ctx context.Context, a ApplyFile, expected string, exact bool) (*os.File, *os.File, error) {
+	parent, e := s.checkParent(a)
 	if e != nil {
 		return nil, nil, e
 	}
 	fail := func() (*os.File, *os.File, error) { parent.Close(); return nil, nil, ErrApplyConflict }
-	ps, e := parent.Stat()
-	if e != nil {
-		return fail()
-	}
-	pr := ps.Sys().(*syscall.Stat_t)
-	if uint64(pr.Dev) != a.ParentDev || uint64(pr.Ino) != a.ParentIno {
-		return fail()
-	}
 	f, st, e := liveFile(parent, a.Path)
 	if e != nil {
 		return fail()
@@ -401,9 +434,26 @@ func loadApplyReceipt(dir *os.File, id string) (ApplyReceipt, error) {
 		return j, ErrApplyRecovery
 	}
 	seen := map[string]bool{}
+	identities := map[int]createdFile{}
+	for _, c := range j.Created {
+		if c.Index < 0 || c.Index >= len(j.Plan.Files) || !j.Plan.Files[c.Index].Missing || c.Ino == 0 || c.Dev != j.Plan.Files[c.Index].ParentDev {
+			return j, ErrApplyRecovery
+		}
+		if _, ok := identities[c.Index]; ok {
+			return j, ErrApplyRecovery
+		}
+		identities[c.Index] = c
+	}
 	var total int64
-	for _, a := range j.Plan.Files {
-		if !allowedLivePath(a.Path) || seen[a.Path] || !validDigest(a.Before) || !validDigest(a.After) || a.OldSize < 0 || a.NewSize < 0 || a.OldSize > MaxApplyBytes || a.NewSize > MaxApplyBytes || a.Mode&^0777 != 0 || a.Mode&0111 != 0 {
+	for i, a := range j.Plan.Files {
+		if a.Missing {
+			if _, ok := identities[i]; !ok || a.Before != "" || a.OldSize != 0 || a.Dev != 0 || a.Ino != 0 || a.Mode != 0600 {
+				return j, ErrApplyRecovery
+			}
+		} else if !validDigest(a.Before) {
+			return j, ErrApplyRecovery
+		}
+		if !allowedLivePath(a.Path) || seen[a.Path] || !validDigest(a.After) || a.OldSize < 0 || a.NewSize < 0 || a.OldSize > MaxApplyBytes || a.NewSize > MaxApplyBytes || a.Mode&^0777 != 0 || a.Mode&0111 != 0 {
 			return j, ErrApplyRecovery
 		}
 		seen[a.Path] = true
@@ -579,7 +629,7 @@ func (s Store) Apply(ctx context.Context, stage, digest string, progress Progres
 	if e != nil {
 		return j, e
 	}
-	j = ApplyReceipt{id, "preparing", plan}
+	j = ApplyReceipt{ID: id, State: "preparing", Plan: plan}
 	if e = os.Mkdir(filepath.Join(fdPath(d), id), 0700); e != nil {
 		return j, e
 	}
@@ -596,6 +646,14 @@ func (s Store) Apply(ctx context.Context, stage, digest string, progress Progres
 		}
 	}()
 	for i, a := range plan.Files {
+		if a.Missing {
+			c, e := s.prepareNew(ctx, dir, stage, i, a)
+			if e != nil {
+				return ApplyReceipt{}, e
+			}
+			j.Created = append(j.Created, c)
+			continue
+		}
 		p, f, e := s.checkLive(ctx, a, a.Before, true)
 		if e != nil {
 			return ApplyReceipt{}, e
@@ -629,7 +687,16 @@ func (s Store) Apply(ctx context.Context, stage, digest string, progress Progres
 	prepared = true
 	var done int64
 	for i, a := range plan.Files {
-		if a.Before != a.After {
+		if a.Missing {
+			c, ok := j.createdAt(i)
+			if !ok {
+				e = ErrApplyRecovery
+				break
+			}
+			if e = s.publishNew(ctx, dir, a, c); e != nil {
+				break
+			}
+		} else if a.Before != a.After {
 			src, se := s.stagedFile(stage, a.Path)
 			if se == nil {
 				se = s.replaceLive(ctx, a, src, a.Before, a.After, a.NewSize, true)
@@ -649,7 +716,21 @@ func (s Store) Apply(ctx context.Context, stage, digest string, progress Progres
 		}
 	}
 	if e == nil {
-		for _, a := range plan.Files {
+		for i, a := range plan.Files {
+			if a.Missing {
+				c, ok := j.createdAt(i)
+				if !ok {
+					e = ErrApplyRecovery
+					break
+				}
+				p, ve := s.verifyNew(ctx, dir, a, c)
+				if ve != nil {
+					e = ve
+					break
+				}
+				p.Close()
+				continue
+			}
 			p, f, ve := s.checkLive(ctx, a, a.After, false)
 			if ve != nil {
 				e = ve
@@ -683,6 +764,13 @@ func (s Store) rollbackLocked(ctx context.Context, dir *os.File, j ApplyReceipt)
 	failed := false
 	for i := len(j.Plan.Files) - 1; i >= 0; i-- {
 		a := j.Plan.Files[i]
+		if a.Missing {
+			c, ok := j.createdAt(i)
+			if !ok || s.rollbackNew(ctx, dir, a, c) != nil {
+				failed = true
+			}
+			continue
+		}
 		p, f, e := s.checkLive(ctx, a, a.Before, false)
 		if e == nil {
 			f.Close()

@@ -166,7 +166,7 @@ func TestApplyConflictPreservesExternalEditAndRestoresOtherFiles(t *testing.T) {
 	}
 }
 func TestApplyRejectsUnsafeTargets(t *testing.T) {
-	for _, kind := range []string{"symlink", "hardlink", "executable", "missing", "stage-tamper", "writable-parent", "xattr"} {
+	for _, kind := range []string{"symlink", "hardlink", "executable", "missing-parent", "dangling-link", "stage-tamper", "writable-parent", "xattr"} {
 		t.Run(kind, func(t *testing.T) {
 			s, p, stage := applyFixture(t)
 			ctx := context.Background()
@@ -182,8 +182,13 @@ func TestApplyRejectsUnsafeTargets(t *testing.T) {
 				e = os.Link(target, filepath.Join(p, "alias"))
 			case "executable":
 				e = os.Chmod(target, 0755)
-			case "missing":
+			case "missing-parent":
+				e = os.RemoveAll(p)
+			case "dangling-link":
 				e = os.Remove(target)
+				if e == nil {
+					e = os.Symlink(filepath.Join(p, "absent"), target)
+				}
 			case "stage-tamper":
 				e = os.WriteFile(filepath.Join(s.Dir, stage, "opt/etc/service/config"), []byte("tamper"), 0600)
 			case "writable-parent":

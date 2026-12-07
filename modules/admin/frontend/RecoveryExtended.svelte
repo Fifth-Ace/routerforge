@@ -5,6 +5,10 @@
   export let snapshot = null;
   export let artifact = '';
   export let parentBusy = false;
+  export let active = true;
+  export let operationBusy = false;
+  $: operationBusy=busy;
+  $: if(!active){key="";showKey=false;}
   export let onRefresh = async () => {};
   const admin = '/api/modules/admin/maintenance/';
   const foundation = '/api/platform/foundation/';

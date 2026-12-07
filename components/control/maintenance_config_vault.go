@@ -78,7 +78,11 @@ func newAdminConfigVault() (*configvault.Store, error) {
 }
 
 func discoverAdminConfigVaultArtifacts() ([]adminConfigVaultManagedArtifact, []configvault.ArtifactSpec, error) {
-	info, err := os.Lstat(adminConfigVaultManagedRoot)
+	return discoverAdminConfigVaultArtifactsAt(adminConfigVaultManagedRoot)
+}
+
+func discoverAdminConfigVaultArtifactsAt(root string) ([]adminConfigVaultManagedArtifact, []configvault.ArtifactSpec, error) {
+	info, err := os.Lstat(root)
 	if errors.Is(err, os.ErrNotExist) {
 		return []adminConfigVaultManagedArtifact{}, []configvault.ArtifactSpec{}, nil
 	}
@@ -92,11 +96,11 @@ func discoverAdminConfigVaultArtifacts() ([]adminConfigVaultManagedArtifact, []c
 	managed := make([]adminConfigVaultManagedArtifact, 0)
 	specs := make([]configvault.ArtifactSpec, 0)
 
-	err = filepath.Walk(adminConfigVaultManagedRoot, func(path string, entry os.FileInfo, walkErr error) error {
+	err = filepath.Walk(root, func(path string, entry os.FileInfo, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if path == adminConfigVaultManagedRoot {
+		if path == root {
 			return nil
 		}
 		if entry.Mode()&os.ModeSymlink != 0 {
@@ -115,7 +119,7 @@ func discoverAdminConfigVaultArtifacts() ([]adminConfigVaultManagedArtifact, []c
 			return fmt.Errorf("managed config file count exceeds %d", adminConfigVaultMaxFiles)
 		}
 
-		relative, err := filepath.Rel(adminConfigVaultManagedRoot, path)
+		relative, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
 		}
@@ -151,6 +155,10 @@ func handleAdminConfigVaultOverview(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
+	writeAdminConfigVaultOverview(w, store, adminConfigVaultManagedRoot)
+}
+
+func writeAdminConfigVaultOverview(w http.ResponseWriter, store *configvault.Store, managedRoot string) {
 	snapshots, err := store.List()
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
@@ -161,16 +169,21 @@ func handleAdminConfigVaultOverview(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	managed, _, err := discoverAdminConfigVaultArtifacts()
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
-		return
+	managed, _, inventoryErr := discoverAdminConfigVaultArtifactsAt(managedRoot)
+	// A failed current inventory must not hide existing snapshots. Capture
+	// continues to fail closed, using the original inventory bounds.
+	inventoryError := ""
+	if inventoryErr != nil {
+		inventoryError = inventoryErr.Error()
+		managed = []adminConfigVaultManagedArtifact{}
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"root":              store.Root(),
-		"managed_root":      adminConfigVaultManagedRoot,
+		"managed_root":      managedRoot,
 		"managed_artifacts": managed,
+		"inventory_error":   inventoryError,
+		"capture_available": inventoryErr == nil,
 		"snapshots":         snapshots,
 		"state":             state,
 		"retention":         store.Retention(),

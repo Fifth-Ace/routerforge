@@ -6,6 +6,8 @@
   export let locale = 'ru';
   export let initialPaths = [];
   let initialSelectionDone = false;
+  let page = 'backups', legacyOpened = false, ubrBusy = false, extendedBusy = false;
+  function openLegacy(){page='native';if(!legacyOpened){legacyOpened=true;void run(load);}}
   const base = '/api/modules/admin/maintenance/';
   let vault = null, archives = [], selected = '', artifact = '', compare = '', plan = null;
   let busy = false, error = '', result = null, notice = '', alive = true, controller = null;
@@ -64,15 +66,22 @@
   }
   function showSafety(){if(!result?.safety_snapshot)return;selected=result.safety_snapshot;artifact='';plan=null;compare='';}
   function legacy(){return run(async()=>{const r=await req('backups');if(alive)archives=r.backups||[];});}
-  onMount(()=>{void run(load)});
+  onMount(()=>{if(initialPaths.length)openLegacy();});
   onDestroy(()=>{alive=false;controller?.abort()});
 </script>
+<section class="backup-center panel">
+  <div class="head"><div><strong class="center-title">{tr('Центр резервного копирования','Backup Center')}</strong><small>{tr('Резервирование и восстановление приложений и настроек','Backup and recovery of applications and settings')}</small></div></div>
+  <nav class="actions" aria-label={tr('Центр резервного копирования','Backup Center')}><button class="button" class:active={page==='backups'} aria-pressed={page==='backups'} disabled={busy||extendedBusy} onclick={()=>page='backups'}>{tr('Резервные копии','Backups')}</button><button class="button" class:active={page==='native'} aria-pressed={page==='native'} disabled={ubrBusy} onclick={openLegacy}>{tr('Системные снимки и восстановление','System snapshots and recovery')}</button></nav>
+</section>
+<div class:concealed={page!=='backups'}><UniversalBackup {locale} active={page==='backups'} bind:operationBusy={ubrBusy}/></div>
+{#if legacyOpened}<div class:concealed={page!=='native'}>
 <section class="recovery panel">
-  <div class="head"><div><strong>{tr('Центр восстановления','Recovery Center')}</strong><small>{tr('Config Vault · локальные снимки · без автоматической активации','Config Vault · local snapshots · no automatic activation')}</small></div><div class="actions"><button class="button" disabled={busy} onclick={()=>run(load)}>{tr('Обновить','Refresh')}</button><button class="button primary" disabled={busy||!vault} onclick={capture}>{tr('Создать снимок','Capture snapshot')}</button></div></div>
+  <div class="head"><div><strong>{tr('Центр восстановления','Recovery Center')}</strong><small>{tr('Config Vault · локальные снимки · без автоматической активации','Config Vault · local snapshots · no automatic activation')}</small></div><div class="actions"><button class="button" disabled={busy} onclick={()=>run(load)}>{tr('Обновить','Refresh')}</button><button class="button primary" disabled={busy||ubrBusy||extendedBusy||!vault||vault.capture_available===false} onclick={capture}>{tr('Создать снимок','Capture snapshot')}</button></div></div>
   {#if error}<p role="alert" class="err">{error} · {tr('При неопределённом результате проверьте состояние. Не повторяйте запись вслепую.','If the result is uncertain, inspect state. Do not retry blindly.')}</p>{/if}
   {#if notice}<p role="status">{notice}</p>{/if}
   {#if busy}<p role="status">{tr('Выполняется операция…','Working…')}</p>{/if}
   {#if vault}
+    {#if vault.inventory_error}<p class="limit" role="status">{tr('Новые системные снимки недоступны: превышен лимит или не удалось прочитать текущие файлы. Существующие снимки доступны. Для больших копий используйте «Резервные копии».','New system snapshots unavailable: inventory limit or read error. Existing snapshots remain available. Use Backups for larger copies.')} <small>{vault.inventory_error}</small></p>{/if}
     {#if initialPaths.length}<p>{tr('Снимков со связанными файлами','Snapshots with related files')}: {vault.snapshots.filter(s=>s.artifacts.some(a=>initialPaths.includes(a.source_path))).length}. {tr('Совпадение пути не гарантирует возможность восстановления.','A path match does not guarantee restore eligibility.')}</p>{/if}
     <div class="stats"><span>{tr('Снимков','Snapshots')}: <b>{vault.snapshots.length} / {vault.retention.max_snapshots}</b></span><span>{tr('Хранилище','Storage')}: <b>{vault.root}</b></span><span>{tr('Лимит','Limit')}: <b>{Math.round(vault.retention.max_store_bytes/1048576)} MiB</b></span></div>
     <p>{tr('Снимки содержат метаданные файлов, а не гарантированно рабочую конфигурацию. Содержимое не выгружается в браузер.','Snapshots describe saved files, not guaranteed working configurations. File contents are not sent to the browser.')}</p>
@@ -83,15 +92,17 @@
         <button class="button" disabled={busy||!artifact} onclick={inspect}>{tr('Проверить файл и сравнить с текущим','Verify file and compare with current')}</button>
       {/if}
       {#if comparison.length}<details open><summary>{tr('Сравнение метаданных редакций','Revision metadata comparison')}</summary>{#each comparison as item}<div class="diff"><span>{item.path}</span><strong>{status(item.status)}</strong></div>{/each}</details>{/if}
-      {#if plan}<div class="preview"><strong>{plan.item.path}</strong><div>{tr('Целостность объекта','Object integrity')}: {status(plan.item.integrity)} · {status(plan.item.status)}</div><small>{tr('Текущий SHA256','Current SHA256')}: <code>{plan.item.current_sha256||'—'}</code></small><small>{tr('SHA256 снимка','Snapshot SHA256')}: <code>{plan.item.snapshot_sha256}</code></small><div>{status(plan.item.reason)}</div>{#if plan.before && plan.after}<div>{tr('Размер журнала','Log size')}: {plan.before.max_mb} → {plan.after.max_mb} MiB</div><div>{tr('Ротация (копий)','Rotation (copies)')}: {plan.before.backups} → {plan.after.backups}</div>{/if}<button class="button" disabled={busy||!plan.item.restore_allowed} onclick={restore}>{tr('Восстановить только этот файл','Restore this file only')}</button></div>{/if}
+      {#if plan}<div class="preview"><strong>{plan.item.path}</strong><div>{tr('Целостность объекта','Object integrity')}: {status(plan.item.integrity)} · {status(plan.item.status)}</div><small>{tr('Текущий SHA256','Current SHA256')}: <code>{plan.item.current_sha256||'—'}</code></small><small>{tr('SHA256 снимка','Snapshot SHA256')}: <code>{plan.item.snapshot_sha256}</code></small><div>{status(plan.item.reason)}</div>{#if plan.before && plan.after}<div>{tr('Размер журнала','Log size')}: {plan.before.max_mb} → {plan.after.max_mb} MiB</div><div>{tr('Ротация (копий)','Rotation (copies)')}: {plan.before.backups} → {plan.after.backups}</div>{/if}<button class="button" disabled={busy||ubrBusy||extendedBusy||!plan.item.restore_allowed} onclick={restore}>{tr('Восстановить только этот файл','Restore this file only')}</button></div>{/if}
       {#if result}<div class="preview"><strong>{result.state}</strong><small>{tr('Защитный снимок','Safety snapshot')}: {result.safety_snapshot||'—'}</small><small>{tr('Проверка записи','Readback')}: {result.readback_verified?'PASS':'NOT VERIFIED'}</small><button class="button" disabled={busy||!result.safety_snapshot} onclick={showSafety}>{tr('Открыть защитный снимок для отката','Open safety snapshot for rollback')}</button></div>{/if}
     {:else}<p>{tr('Снимков пока нет. Создайте первый вручную.','No snapshots yet. Capture the first one manually.')}</p>{/if}
   {/if}
   <p class="limit">{tr('Выборочная запись в E06.1 доступна только для существующего logging.json в стандартном режиме Entware. Связанные состояния, настройки безопасности и произвольные файлы — только просмотр метаданных.','E06.1 selective writes support only existing logging.json in standard Entware mode. Coupled state, security settings and arbitrary files are metadata-only.')}</p>
   <details><summary>{tr('Существующие архивы обслуживания','Existing maintenance archives')}</summary><button class="button" disabled={busy} onclick={legacy}>{tr('Загрузить перечень','Load inventory')}</button>{#each archives as a}<div class="diff"><span>{a.name} · {a.modified_at} · {a.size} B</span><strong>{a.valid?'VALID':'UNVERIFIED'}</strong></div>{/each}<p>{tr('Для архивов используется прежний механизм обслуживания; новых действий восстановления здесь нет.','Archives retain their existing maintenance workflow; no new restore actions here.')}</p></details>
 </section>
-<UniversalBackup {locale} />
-<RecoveryExtended {locale} {snapshot} {artifact} parentBusy={busy} onRefresh={()=>run(load)} />
+<RecoveryExtended {locale} {snapshot} {artifact} parentBusy={busy||ubrBusy} bind:operationBusy={extendedBusy} active={page==='native'} onRefresh={()=>run(load)} />
+</div>{/if}
 <style>
+  .backup-center{display:grid;gap:12px;padding:14px;margin-bottom:8px}.center-title{font-size:18px}.backup-center small{color:var(--rf-muted,#8d98a4)}.backup-center .active{color:var(--rf-accent,#69d84f)!important;border-color:var(--rf-accent,#69d84f)!important}.concealed{display:none}
+
   .recovery{display:grid;gap:12px;padding:14px;min-width:0}.head,.actions,.stats,.diff{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.head,.diff{justify-content:space-between}.head>div:first-child,.meta,.preview,.file span{display:grid;gap:5px;min-width:0}.recovery small,.limit{color:var(--rf-muted,#8d98a4);overflow-wrap:anywhere}.selectors{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}.selectors label{display:grid;gap:5px;min-width:0}.selectors select{min-width:0;width:100%}.files{display:grid;gap:4px;max-height:320px;overflow:auto}.file{display:flex;gap:8px;align-items:flex-start;padding:6px;border-bottom:1px solid var(--rf-border,#29313a);overflow-wrap:anywhere}.file input{flex:none}.preview,details{border:1px solid var(--rf-border,#29313a);border-radius:6px;padding:10px;overflow-wrap:anywhere}.preview button{justify-self:start}.diff{padding:6px 0;border-bottom:1px solid var(--rf-border,#29313a)}.err{color:var(--danger,#e66)}.stats{font-size:12px}.recovery p{margin:0}.recovery code{overflow-wrap:anywhere}
 </style>

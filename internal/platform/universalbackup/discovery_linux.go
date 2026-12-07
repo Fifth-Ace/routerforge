@@ -19,8 +19,9 @@ type Package struct {
 	Version string `json:"version"`
 }
 type PackagePlan struct {
-	Paths   []string `json:"paths"`
-	Omitted int      `json:"omitted"`
+	Paths     []string `json:"paths"`
+	Suggested []string `json:"suggested_paths,omitempty"`
+	Omitted   int      `json:"omitted"`
 }
 
 func selected(root, p string) (*os.File, error) {
@@ -95,9 +96,6 @@ func (s Store) Presets() []Profile {
 	for _, p := range []Profile{
 		{"entware", "Entware (/opt)", []string{s.Root}},
 		{"routerforge", "RouterForge configuration", []string{filepath.Join(s.Root, "etc/routerforge"), filepath.Join(s.Root, "var/lib/routerforge")}},
-		{"nfqws", "NFQWS configuration", []string{filepath.Join(s.Root, "etc/nfqws"), filepath.Join(s.Root, "etc/init.d/S51nfqws")}},
-		{"nfqws2", "NFQWS2 configuration", []string{filepath.Join(s.Root, "etc/nfqws2"), filepath.Join(s.Root, "etc/init.d/S51nfqws2")}},
-		{"awg-manager", "AWG Manager configuration", []string{filepath.Join(s.Root, "etc/awg-manager"), filepath.Join(s.Root, "etc/init.d/S99awg-manager")}},
 	} {
 		paths := []string{}
 		for _, path := range p.Paths {
@@ -219,5 +217,13 @@ func (s Store) PackagePaths(name string) (PackagePlan, error) {
 		p.Paths = append(p.Paths, line)
 	}
 	sort.Strings(p.Paths)
+	// Exact package-name directories are suggestions, not ownership proof.
+	// Never infer a parent directory or include another package by prefix.
+	for _, prefix := range []string{"etc", "var/lib", "share"} {
+		candidate := filepath.Join(s.Root, prefix, name)
+		if _, err := Normalize(s.Root, []string{candidate}, s.Dir); err == nil && s.available(candidate) {
+			p.Suggested = append(p.Suggested, candidate)
+		}
+	}
 	return p, nil
 }

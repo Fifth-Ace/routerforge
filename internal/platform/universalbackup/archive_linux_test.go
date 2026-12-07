@@ -228,3 +228,40 @@ func TestUniversalStorageRefusesInsecureDirectory(t *testing.T) {
 		t.Fatal("symlink store accepted")
 	}
 }
+
+func TestGenericPackageSuggestionsAreExactAndNotAutomaticallyCaptured(t *testing.T) {
+	s, _ := fixture(t)
+	pkg := "arbitrary-new-app"
+	root := filepath.Join(s.Root, "lib/opkg")
+	if err := os.MkdirAll(filepath.Join(root, "info"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "status"), []byte("Package: "+pkg+"\nVersion: 1.0\nStatus: install ok installed\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(s.Root, "etc", pkg)
+	for _, p := range []string{cfg, filepath.Join(s.Root, "etc", pkg+"-other"), filepath.Join(s.Root, "var/lib")} {
+		if err := os.MkdirAll(p, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(s.Root, "etc", pkg+"-other"), filepath.Join(s.Root, "var/lib", pkg)); err != nil {
+		t.Fatal(err)
+	}
+	owned := filepath.Join(cfg, "owned.conf")
+	if err := os.WriteFile(owned, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "info", pkg+".list"), []byte(owned+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := s.PackagePaths(pkg)
+	if err != nil || len(plan.Paths) != 1 || plan.Paths[0] != owned || len(plan.Suggested) != 1 || plan.Suggested[0] != cfg {
+		t.Fatalf("unexpected plan %+v %v", plan, err)
+	}
+	for _, p := range s.Presets() {
+		if p.ID != "entware" && p.ID != "routerforge" {
+			t.Fatal("hardcoded third-party preset", p)
+		}
+	}
+}

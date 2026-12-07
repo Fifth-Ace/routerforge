@@ -1,6 +1,10 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
+	"github.com/Fifth-Ace/routerforge/internal/platform/configvault"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -47,5 +51,46 @@ func TestSHA256RegularFileStable(t *testing.T) {
 	}
 	if first != second || len(first) != 64 {
 		t.Fatalf("unexpected checksum: %q %q", first, second)
+	}
+}
+
+func TestAdminConfigVaultOverviewKeepsSnapshotsWhenInventoryExceedsLimit(t *testing.T) {
+	root := t.TempDir()
+	managed := filepath.Join(root, "managed")
+	if err := os.Mkdir(managed, 0700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(managed, "logging.json")
+	if err := os.WriteFile(file, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := configvault.New(configvault.Options{Root: filepath.Join(root, "vault"), AllowedRoots: []string{managed}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := store.Capture(configvault.CaptureRequest{Component: "admin", Artifacts: []configvault.ArtifactSpec{{ID: "logging", Path: file}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < adminConfigVaultMaxFiles; i++ {
+		if err := os.WriteFile(filepath.Join(managed, fmt.Sprintf("extra-%03d", i)), []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := discoverAdminConfigVaultArtifactsAt(managed); err == nil {
+		t.Fatal("capture inventory limit was bypassed")
+	}
+	rec := httptest.NewRecorder()
+	writeAdminConfigVaultOverview(rec, store, managed)
+	var response struct {
+		CaptureAvailable bool                   `json:"capture_available"`
+		InventoryError   string                 `json:"inventory_error"`
+		Snapshots        []configvault.Manifest `json:"snapshots"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != 200 || response.CaptureAvailable || response.InventoryError == "" || len(response.Snapshots) != 1 || response.Snapshots[0].ID != snapshot.ID {
+		t.Fatalf("unexpected overview %d %s", rec.Code, rec.Body.String())
 	}
 }

@@ -4,10 +4,10 @@ package main
 
 import (
 	"context"
-	"os/exec"
 	"time"
 
 	ub "github.com/Fifth-Ace/routerforge/internal/platform/universalbackup"
+	"github.com/Fifth-Ace/routerforge/internal/safety"
 )
 
 // Fixed-size buffer, with an explicit overflow failure instead of silent
@@ -38,7 +38,10 @@ func (s *nativeStderr) Write(p []byte) (int, error) {
 func readKeeneticRunningConfig(parent context.Context) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/bin/ndmc", "-c", "show running-config")
+	cmd, err := safety.CommandContext(ctx, "/bin/ndmc", "-c", "show running-config")
+	if err != nil {
+		return nil, ub.ErrNativeConfig
+	}
 	cmd.WaitDelay = 2 * time.Second
 	out := nativeConfigBuffer{data: make([]byte, 0, ub.MaxNativeConfigBytes)}
 	stderr := nativeStderr{}

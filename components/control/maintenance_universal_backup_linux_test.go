@@ -243,7 +243,7 @@ func TestUniversalApplyHTTP(t *testing.T) {
 		t.Fatal("timeout")
 		return universalBackupJob{}
 	}
-	for _, route := range []string{"/apply-preview", "/apply", "/apply-rollback", "/apply-forget"} {
+	for _, route := range []string{"/apply-preview", "/apply", "/apply-prepare-dirs", "/apply-rollback", "/apply-forget"} {
 		if w := call("POST", route, map[string]string{}, false); w.Code != 403 {
 			t.Fatal(route, w.Code)
 		}
@@ -332,5 +332,58 @@ func TestUniversalApplyHTTP(t *testing.T) {
 	}
 	if _, e = os.Lstat(file); !os.IsNotExist(e) {
 		t.Fatal(e)
+	}
+
+	if e = os.Remove(app); e != nil {
+		t.Fatal(e)
+	}
+	if w := call("POST", "/apply-prepare-dirs", universalBackupRequest{Confirm: "PREPARE_QUIESCENT_DIRECTORIES", Name: filepath.Base(stage.Directory)}, true); w.Code != 409 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := call("POST", "/apply-preview", universalBackupRequest{Confirm: "PREVIEW_LIVE_RESTORE", Name: filepath.Base(stage.Directory)}, true); w.Code != 202 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	job = wait()
+	if job.State != "directories_required" || job.ApplyPlan == nil || len(job.ApplyPlan.Directories) != 1 || job.ApplyPlan.Digest == "" {
+		t.Fatal(job)
+	}
+	q = universalBackupRequest{Confirm: "PREPARE_QUIESCENT_DIRECTORIES", Name: job.ApplyPlan.Stage, ID: job.ID, Digest: job.ApplyPlan.Digest}
+	bad = q
+	bad.Digest = strings.Repeat("a", 64)
+	if w := call("POST", "/apply-prepare-dirs", bad, true); w.Code != 409 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if _, e = os.Stat(app); !os.IsNotExist(e) {
+		t.Fatal(e)
+	}
+	if w := call("POST", "/apply-prepare-dirs", q, true); w.Code != 202 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	job = wait()
+	if job.State != "directories_prepared" || job.DirectoryPreparation == nil || len(job.DirectoryPreparation.Created) != 1 {
+		t.Fatal(job)
+	}
+	if st, e := os.Stat(app); e != nil || st.Mode().Perm() != 0700 {
+		t.Fatal(st, e)
+	}
+	if _, e = os.Stat(file); !os.IsNotExist(e) {
+		t.Fatal(e)
+	}
+	if w := call("POST", "/apply-preview", universalBackupRequest{Confirm: "PREVIEW_LIVE_RESTORE", Name: filepath.Base(stage.Directory)}, true); w.Code != 202 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	job = wait()
+	if job.State != "planned" || job.ApplyPlan == nil || len(job.ApplyPlan.Files) != 1 || !job.ApplyPlan.Files[0].Missing {
+		t.Fatal(job)
+	}
+	if w := call("POST", "/apply", universalBackupRequest{Confirm: "APPLY_QUIESCENT_FILES", Name: job.ApplyPlan.Stage, ID: job.ID, Digest: job.ApplyPlan.Digest}, true); w.Code != 202 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	job = wait()
+	if job.State != "committed" {
+		t.Fatal(job)
+	}
+	if b, e := os.ReadFile(file); e != nil || string(b) != "archive data" {
+		t.Fatal(string(b), e)
 	}
 }

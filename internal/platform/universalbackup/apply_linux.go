@@ -52,10 +52,11 @@ type ApplyConflict struct {
 	Reason string `json:"reason"`
 }
 type ApplyPlan struct {
-	Conflicts []ApplyConflict `json:"conflicts,omitempty"`
-	Stage     string          `json:"stage"`
-	Files     []ApplyFile     `json:"files"`
-	Digest    string          `json:"digest"`
+	Conflicts   []ApplyConflict  `json:"conflicts,omitempty"`
+	Directories []ApplyDirectory `json:"directories,omitempty"`
+	Stage       string           `json:"stage"`
+	Files       []ApplyFile      `json:"files"`
+	Digest      string           `json:"digest"`
 }
 type ApplyReceipt struct {
 	ID      string        `json:"id"`
@@ -133,7 +134,13 @@ func (s Store) liveParent(p string) (*os.File, error) {
 	if within(s.Dir, target) {
 		return nil, ErrApplyConflict
 	}
-	parent := filepath.Dir(target)
+	return s.safeLiveDir(filepath.Dir(target))
+}
+
+func (s Store) safeLiveDir(parent string) (*os.File, error) {
+	if !within(s.Root, parent) || parent != filepath.Clean(parent) || within(s.Dir, parent) {
+		return nil, ErrApplyConflict
+	}
 	// All relative ancestors must be owned by the daemon user and not writable
 	// by other users. selected also rejects symlinks and mount crossings.
 	for q := parent; ; q = filepath.Dir(q) {
@@ -246,6 +253,7 @@ func (s Store) PreviewApply(ctx context.Context, stage string) (ApplyPlan, error
 		return plan, ErrApplyConflict
 	}
 	seen := map[string]bool{}
+	directories := map[string]ApplyDirectory{}
 	var total int64
 	count := 0
 	conflict := func(p, reason string) { plan.Conflicts = append(plan.Conflicts, ApplyConflict{p, reason}) }
@@ -286,6 +294,39 @@ func (s Store) PreviewApply(ctx context.Context, stage string) (ApplyPlan, error
 		}
 		parent, e := s.liveParent(entry.Path)
 		if e != nil {
+			if errors.Is(e, syscall.ENOENT) {
+				missing, de := s.missingApplyDirectories(entry.Path)
+				if errors.Is(de, ErrLimit) {
+					conflict(entry.Path, "SELECTION_LIMIT")
+					return plan, ErrApplyConflict
+				}
+				if de == nil && len(missing) > 0 {
+					if entry.Mode < 0 || entry.Mode&^0777 != 0 || entry.Mode&0111 != 0 {
+						conflict(entry.Path, "UNSUPPORTED_NEW_MODE")
+						continue
+					}
+					total += n
+					if total > MaxApplyBytes {
+						conflict(entry.Path, "SELECTION_LIMIT")
+						return plan, ErrApplyConflict
+					}
+					for _, row := range missing {
+						if previous, ok := directories[row.Path]; ok && previous != row {
+							return plan, ErrApplyConflict
+						}
+						directories[row.Path] = row
+						if len(directories) > MaxApplyDirectories {
+							conflict(entry.Path, "SELECTION_LIMIT")
+							return plan, ErrApplyConflict
+						}
+					}
+					// Pending files bind the staged content to the directory plan,
+					// but cannot be applied until a fresh ordinary preview succeeds.
+					plan.Files = append(plan.Files, ApplyFile{Path: entry.Path, After: after, NewSize: n, Mode: 0600, UID: uint32(os.Geteuid()), GID: uint32(os.Getegid()), Missing: true})
+					conflict(entry.Path, "MISSING_PARENT_PREPARATION")
+					continue
+				}
+			}
 			conflict(entry.Path, "UNSAFE_OR_MISSING_PARENT")
 			continue
 		}
@@ -331,10 +372,17 @@ func (s Store) PreviewApply(ctx context.Context, stage string) (ApplyPlan, error
 		}
 		plan.Files = append(plan.Files, ApplyFile{entry.Path, before, after, size, n, uint32(st.Mode().Perm()), r.Uid, r.Gid, uint64(r.Dev), uint64(r.Ino), uint64(pr.Dev), uint64(pr.Ino), false})
 	}
+	sort.Slice(plan.Files, func(i, j int) bool { return plan.Files[i].Path < plan.Files[j].Path })
+	for _, row := range directories {
+		plan.Directories = append(plan.Directories, row)
+	}
+	sort.Slice(plan.Directories, func(i, j int) bool { return plan.Directories[i].Path < plan.Directories[j].Path })
 	if len(plan.Conflicts) > 0 || len(plan.Files) == 0 {
+		if canPrepareDirectories(plan) {
+			plan.Digest = digestPlan(plan)
+		}
 		return plan, ErrApplyConflict
 	}
-	sort.Slice(plan.Files, func(i, j int) bool { return plan.Files[i].Path < plan.Files[j].Path })
 	plan.Digest = digestPlan(plan)
 	return plan, nil
 }
@@ -425,7 +473,7 @@ func loadApplyReceipt(dir *os.File, id string) (ApplyReceipt, error) {
 	}
 	defer f.Close()
 	b, e := io.ReadAll(io.LimitReader(f, 1<<20))
-	if e != nil || json.Unmarshal(b, &j) != nil || j.ID != id || !recoveryName.MatchString(j.Plan.Stage) || len(j.Plan.Files) == 0 || len(j.Plan.Files) > MaxApplyFiles || len(j.Plan.Conflicts) != 0 || j.Plan.Digest != digestPlan(j.Plan) {
+	if e != nil || json.Unmarshal(b, &j) != nil || j.ID != id || !recoveryName.MatchString(j.Plan.Stage) || len(j.Plan.Files) == 0 || len(j.Plan.Files) > MaxApplyFiles || len(j.Plan.Conflicts) != 0 || len(j.Plan.Directories) != 0 || j.Plan.Digest != digestPlan(j.Plan) {
 		return j, ErrApplyRecovery
 	}
 	switch j.State {

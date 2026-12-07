@@ -23,16 +23,17 @@ const universalBackupAPI = "/v1/files/universal-backup"
 var universalBackup = &universalBackupService{store: ub.Store{Root: "/opt", Dir: "/opt/var/lib/routerforge/universal-backup"}}
 
 type universalBackupJob struct {
-	ID           string             `json:"id"`
-	Kind         string             `json:"kind"`
-	State        string             `json:"state"`
-	Entries      int                `json:"entries"`
-	Bytes        int64              `json:"bytes"`
-	Error        string             `json:"error,omitempty"`
-	Result       *ub.Result         `json:"result,omitempty"`
-	Recovery     *ub.RecoveryResult `json:"recovery,omitempty"`
-	ApplyPlan    *ub.ApplyPlan      `json:"apply_plan,omitempty"`
-	ApplyReceipt *ub.ApplyReceipt   `json:"apply_receipt,omitempty"`
+	ID                   string                   `json:"id"`
+	Kind                 string                   `json:"kind"`
+	State                string                   `json:"state"`
+	Entries              int                      `json:"entries"`
+	Bytes                int64                    `json:"bytes"`
+	Error                string                   `json:"error,omitempty"`
+	Result               *ub.Result               `json:"result,omitempty"`
+	Recovery             *ub.RecoveryResult       `json:"recovery,omitempty"`
+	ApplyPlan            *ub.ApplyPlan            `json:"apply_plan,omitempty"`
+	DirectoryPreparation *ub.DirectoryPreparation `json:"directory_preparation,omitempty"`
+	ApplyReceipt         *ub.ApplyReceipt         `json:"apply_receipt,omitempty"`
 }
 type universalBackupService struct {
 	store   ub.Store
@@ -64,7 +65,7 @@ func (s *universalBackupService) register(mux *http.ServeMux) {
 	mux.HandleFunc(universalBackupAPI+"/package", adminFileAccessOnly(false, s.pkg))
 	mux.HandleFunc(universalBackupAPI+"/download", adminFileAccessOnly(true, s.download))
 	mux.HandleFunc(universalBackupAPI+"/preview", adminFileAccessOnly(false, s.previewPage))
-	for _, op := range []string{"capture", "verify", "cancel", "save-profile", "delete-profile", "delete", "export", "import", "inspect", "restore-stage", "apply-preview", "apply", "apply-rollback", "apply-forget"} {
+	for _, op := range []string{"capture", "verify", "cancel", "save-profile", "delete-profile", "delete", "export", "import", "inspect", "restore-stage", "apply-preview", "apply", "apply-prepare-dirs", "apply-rollback", "apply-forget"} {
 		op := op
 		mux.HandleFunc(universalBackupAPI+"/"+op, mutationOnly(func(w http.ResponseWriter, r *http.Request) { s.action(w, r, op) }))
 	}
@@ -190,7 +191,7 @@ func (s *universalBackupService) action(w http.ResponseWriter, r *http.Request, 
 		writeJSON(w, 400, map[string]string{"error": "INVALID_REQUEST"})
 		return
 	}
-	expected := map[string]string{"capture": "BACKUP_PLAINTEXT_LOCAL", "verify": "VERIFY_BACKUP", "cancel": "CANCEL_BACKUP", "save-profile": "SAVE_BACKUP_PROFILE", "delete-profile": "DELETE_BACKUP_PROFILE", "delete": "DELETE_BACKUP", "export": "EXPORT_ENCRYPTED_BACKUP", "import": "IMPORT_BACKUP", "inspect": "INSPECT_BACKUP", "restore-stage": "RESTORE_TO_PRIVATE_DIRECTORY", "apply-preview": "PREVIEW_LIVE_RESTORE", "apply": "APPLY_QUIESCENT_FILES", "apply-rollback": "ROLLBACK_QUIESCENT_FILES", "apply-forget": "FORGET_RESTORE_SAFETY_COPY"}[op]
+	expected := map[string]string{"capture": "BACKUP_PLAINTEXT_LOCAL", "verify": "VERIFY_BACKUP", "cancel": "CANCEL_BACKUP", "save-profile": "SAVE_BACKUP_PROFILE", "delete-profile": "DELETE_BACKUP_PROFILE", "delete": "DELETE_BACKUP", "export": "EXPORT_ENCRYPTED_BACKUP", "import": "IMPORT_BACKUP", "inspect": "INSPECT_BACKUP", "restore-stage": "RESTORE_TO_PRIVATE_DIRECTORY", "apply-preview": "PREVIEW_LIVE_RESTORE", "apply": "APPLY_QUIESCENT_FILES", "apply-prepare-dirs": "PREPARE_QUIESCENT_DIRECTORIES", "apply-rollback": "ROLLBACK_QUIESCENT_FILES", "apply-forget": "FORGET_RESTORE_SAFETY_COPY"}[op]
 	if op == "capture" && q.Confirm == "BACKUP_ENCRYPTED_LOCAL" {
 		expected = q.Confirm
 	}
@@ -200,7 +201,7 @@ func (s *universalBackupService) action(w http.ResponseWriter, r *http.Request, 
 	}
 	// Keys are accepted only in the POST body for encrypted capture/verify/export.
 	requiresKey := op == "capture" && expected == "BACKUP_ENCRYPTED_LOCAL" || (op == "verify" || op == "export" || op == "inspect" || op == "restore-stage") && ub.Encrypted(q.Name) || op == "import" && (strings.HasSuffix(q.Source, ".rfub") || ub.Encrypted(q.Name))
-	if requiresKey && !ub.ValidKey(q.Key) || !requiresKey && q.Key != "" || op != "export" && op != "import" && q.MountID != "" || op == "export" && (!ub.Encrypted(q.Name) || !recoveryMountRE.MatchString(q.MountID)) || op != "import" && q.Source != "" || op != "restore-stage" && op != "apply" && q.Digest != "" || op != "restore-stage" && q.All {
+	if requiresKey && !ub.ValidKey(q.Key) || !requiresKey && q.Key != "" || op != "export" && op != "import" && q.MountID != "" || op == "export" && (!ub.Encrypted(q.Name) || !recoveryMountRE.MatchString(q.MountID)) || op != "import" && q.Source != "" || op != "restore-stage" && op != "apply" && op != "apply-prepare-dirs" && q.Digest != "" || op != "restore-stage" && q.All {
 		writeJSON(w, 400, map[string]string{"error": "INVALID_ENCRYPTION_KEY_OR_DESTINATION"})
 		return
 	}
@@ -228,6 +229,11 @@ func (s *universalBackupService) action(w http.ResponseWriter, r *http.Request, 
 	case "apply":
 		if s.job.Kind != "apply-preview" || s.job.State != "planned" || s.job.ID != q.ID || s.job.ApplyPlan == nil || s.job.ApplyPlan.Stage != q.Name || s.job.ApplyPlan.Digest != q.Digest {
 			writeJSON(w, 409, map[string]string{"error": "BACKUP_PREVIEW_REQUIRED"})
+			return
+		}
+	case "apply-prepare-dirs":
+		if s.job.Kind != "apply-preview" || s.job.State != "directories_required" || s.job.ID != q.ID || s.job.ApplyPlan == nil || s.job.ApplyPlan.Stage != q.Name || q.Digest == "" || s.job.ApplyPlan.Digest != q.Digest || len(s.job.ApplyPlan.Directories) == 0 {
+			writeJSON(w, 409, map[string]string{"error": "BACKUP_DIRECTORY_PREVIEW_REQUIRED"})
 			return
 		}
 	case "apply-preview", "apply-rollback":
@@ -299,6 +305,7 @@ func (s *universalBackupService) work(ctx context.Context, cancel context.Cancel
 	var recovery ub.RecoveryResult
 	var applyPlan ub.ApplyPlan
 	var applyReceipt ub.ApplyReceipt
+	var prepared ub.DirectoryPreparation
 	var e error
 	progress := func(n int, b int64) { s.mu.Lock(); s.job.Entries = n; s.job.Bytes = b; s.mu.Unlock() }
 	if op == "capture" {
@@ -321,6 +328,8 @@ func (s *universalBackupService) work(ctx context.Context, cancel context.Cancel
 		recovery, e = s.store.RestoreStage(ctx, q.Name, q.Key, q.Digest, q.Paths, q.All, progress)
 	} else if op == "apply-preview" {
 		applyPlan, e = s.store.PreviewApply(ctx, q.Name)
+	} else if op == "apply-prepare-dirs" {
+		prepared, e = s.store.PrepareApplyDirectories(ctx, q.Name, q.Digest, progress)
 	} else if op == "apply" {
 		applyReceipt, e = s.store.Apply(ctx, q.Name, q.Digest, progress)
 	} else if op == "apply-rollback" {
@@ -332,8 +341,18 @@ func (s *universalBackupService) work(ctx context.Context, cancel context.Cancel
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.cancel = nil
+	if op == "apply-prepare-dirs" {
+		s.job.DirectoryPreparation = &prepared
+		s.job.Entries = len(prepared.Created)
+	}
 	if applyReceipt.ID != "" {
 		s.job.ApplyReceipt = &applyReceipt
+	}
+	if op == "apply-preview" && errors.Is(e, ub.ErrApplyConflict) && applyPlan.Digest != "" && len(applyPlan.Directories) > 0 {
+		s.job.State = "directories_required"
+		s.job.ApplyPlan = &applyPlan
+		s.job.Entries = len(applyPlan.Directories)
+		return
 	}
 	if e != nil {
 		s.job.State = "failed"
@@ -373,6 +392,10 @@ func (s *universalBackupService) work(ctx context.Context, cancel context.Cancel
 		s.job.State = "planned"
 		s.job.ApplyPlan = &applyPlan
 		s.job.Entries = len(applyPlan.Files)
+		return
+	}
+	if op == "apply-prepare-dirs" {
+		s.job.State = "directories_prepared"
 		return
 	}
 	if op == "apply" || op == "apply-rollback" {

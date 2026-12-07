@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -181,4 +182,122 @@ func TestUniversalBackupHTTP(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 
+}
+
+func TestUniversalApplyHTTP(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "store")
+	app := filepath.Join(root, "etc", "generic-app")
+	if e := os.MkdirAll(app, 0700); e != nil {
+		t.Fatal(e)
+	}
+	file := filepath.Join(app, "settings.json")
+	if e := os.WriteFile(file, []byte("archive data"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	s := &universalBackupService{store: ub.Store{Root: root, Dir: dir}}
+	ctx := context.Background()
+	r, e := s.store.Capture(ctx, []string{file}, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(file, []byte("live data"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	stage, e := s.store.RestoreStage(ctx, r.Archive.Name, "", r.SHA256, nil, true, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	mux := http.NewServeMux()
+	s.register(mux)
+	call := func(method, route string, q any, auth bool) *httptest.ResponseRecorder {
+		var raw []byte
+		if q != nil {
+			raw, _ = json.Marshal(q)
+		}
+		req := httptest.NewRequest(method, universalBackupAPI+route, strings.NewReader(string(raw)))
+		if auth {
+			req.Header.Set(adminMutationAuthorizationHeader, adminMutationAuthorizationValue)
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		return w
+	}
+	wait := func() universalBackupJob {
+		t.Helper()
+		until := time.Now().Add(5 * time.Second)
+		for time.Now().Before(until) {
+			w := call("GET", "/status", nil, true)
+			var status struct {
+				Job  universalBackupJob `json:"job"`
+				Busy bool               `json:"busy"`
+			}
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &status) != nil {
+				t.Fatal(w.Code, w.Body.String())
+			}
+			if !status.Busy {
+				return status.Job
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("timeout")
+		return universalBackupJob{}
+	}
+	for _, route := range []string{"/apply-preview", "/apply", "/apply-rollback", "/apply-forget"} {
+		if w := call("POST", route, map[string]string{}, false); w.Code != 403 {
+			t.Fatal(route, w.Code)
+		}
+	}
+	if w := call("POST", "/apply", universalBackupRequest{Confirm: "APPLY_QUIESCENT_FILES", Name: filepath.Base(stage.Directory)}, true); w.Code != 409 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := call("POST", "/apply-preview", universalBackupRequest{Confirm: "PREVIEW_LIVE_RESTORE", Name: filepath.Base(stage.Directory)}, true); w.Code != 202 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	job := wait()
+	if job.State != "planned" || job.ApplyPlan == nil || len(job.ApplyPlan.Files) != 1 {
+		t.Fatal(job)
+	}
+	q := universalBackupRequest{Confirm: "APPLY_QUIESCENT_FILES", Name: job.ApplyPlan.Stage, ID: job.ID, Digest: job.ApplyPlan.Digest}
+	bad := q
+	bad.Digest = strings.Repeat("a", 64)
+	if w := call("POST", "/apply", bad, true); w.Code != 409 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := call("POST", "/apply", q, true); w.Code != 202 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	job = wait()
+	if job.State != "committed" || job.ApplyReceipt == nil {
+		t.Fatal(job)
+	}
+	b, e := os.ReadFile(file)
+	if e != nil || string(b) != "archive data" {
+		t.Fatal(string(b), e)
+	}
+	id := job.ApplyReceipt.ID
+	if w := call("POST", "/apply-rollback", universalBackupRequest{Confirm: "ROLLBACK_QUIESCENT_FILES", Name: id}, true); w.Code != 202 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	job = wait()
+	if job.State != "rolled_back" {
+		t.Fatal(job)
+	}
+	b, e = os.ReadFile(file)
+	if e != nil || string(b) != "live data" {
+		t.Fatal(string(b), e)
+	}
+	if w := call("POST", "/apply-forget", universalBackupRequest{Confirm: "FORGET_RESTORE_SAFETY_COPY", Name: id}, true); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if e = os.Chmod(file, 0700); e != nil {
+		t.Fatal(e)
+	}
+	if w := call("POST", "/apply-preview", universalBackupRequest{Confirm: "PREVIEW_LIVE_RESTORE", Name: filepath.Base(stage.Directory)}, true); w.Code != 202 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	job = wait()
+	if job.State != "blocked" || job.ApplyPlan == nil || len(job.ApplyPlan.Conflicts) != 1 || job.ApplyPlan.Digest != "" {
+		t.Fatal(job)
+	}
 }

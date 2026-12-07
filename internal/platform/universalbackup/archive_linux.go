@@ -1,7 +1,7 @@
 //go:build linux
 
 // Package universalbackup implements bounded, descriptor-relative backup of
-// Entware files. It does not activate or restore any live configuration.
+// Entware files. Capture itself does not activate or modify live configuration.
 package universalbackup
 
 import (

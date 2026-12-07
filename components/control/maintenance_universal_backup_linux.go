@@ -33,6 +33,7 @@ type universalBackupJob struct {
 	Recovery             *ub.RecoveryResult       `json:"recovery,omitempty"`
 	ApplyPlan            *ub.ApplyPlan            `json:"apply_plan,omitempty"`
 	DirectoryPreparation *ub.DirectoryPreparation `json:"directory_preparation,omitempty"`
+	Migration            *ub.MigrationSummary     `json:"migration,omitempty"`
 	ApplyReceipt         *ub.ApplyReceipt         `json:"apply_receipt,omitempty"`
 }
 type universalBackupService struct {
@@ -41,20 +42,22 @@ type universalBackupService struct {
 	job        universalBackupJob
 	cancel     context.CancelFunc
 	preview    []ub.Entry
+	migration  []ub.MigrationRow
 	nativeRead func(context.Context) ([]byte, error)
 }
 type universalBackupRequest struct {
-	Confirm      string     `json:"confirm"`
-	Paths        []string   `json:"paths,omitempty"`
-	Name         string     `json:"name,omitempty"`
-	ID           string     `json:"id,omitempty"`
-	Profile      ub.Profile `json:"profile,omitempty"`
-	Key          string     `json:"key,omitempty"`
-	MountID      string     `json:"mount_id,omitempty"`
-	Source       string     `json:"source,omitempty"`
-	Digest       string     `json:"digest,omitempty"`
-	All          bool       `json:"all,omitempty"`
-	NativeConfig bool       `json:"native_config,omitempty"`
+	Confirm       string     `json:"confirm"`
+	Paths         []string   `json:"paths,omitempty"`
+	Name          string     `json:"name,omitempty"`
+	ID            string     `json:"id,omitempty"`
+	Profile       ub.Profile `json:"profile,omitempty"`
+	Key           string     `json:"key,omitempty"`
+	MountID       string     `json:"mount_id,omitempty"`
+	Source        string     `json:"source,omitempty"`
+	Digest        string     `json:"digest,omitempty"`
+	All           bool       `json:"all,omitempty"`
+	NativeConfig  bool       `json:"native_config,omitempty"`
+	StartupSource string     `json:"startup_source,omitempty"`
 }
 
 func registerUniversalBackupRoutes(mux *http.ServeMux) { universalBackup.register(mux) }
@@ -67,6 +70,7 @@ func (s *universalBackupService) register(mux *http.ServeMux) {
 	mux.HandleFunc(universalBackupAPI+"/package", adminFileAccessOnly(false, s.pkg))
 	mux.HandleFunc(universalBackupAPI+"/download", adminFileAccessOnly(true, s.download))
 	mux.HandleFunc(universalBackupAPI+"/preview", adminFileAccessOnly(false, s.previewPage))
+	mux.HandleFunc(universalBackupAPI+"/migration", adminFileAccessOnly(false, s.migrationPage))
 	mux.HandleFunc(universalBackupAPI+"/upload", mutationOnly(s.upload))
 	for _, op := range []string{"capture", "verify", "cancel", "save-profile", "delete-profile", "delete", "export", "import", "inspect", "restore-stage", "apply-preview", "apply", "apply-prepare-dirs", "apply-rollback", "apply-forget"} {
 		op := op
@@ -198,7 +202,7 @@ func (s *universalBackupService) action(w http.ResponseWriter, r *http.Request, 
 	if op == "capture" && q.Confirm == "BACKUP_ENCRYPTED_LOCAL" {
 		expected = q.Confirm
 	}
-	if q.NativeConfig && (op != "capture" || expected != "BACKUP_ENCRYPTED_LOCAL") {
+	if (q.NativeConfig || q.StartupSource != "") && (op != "capture" || expected != "BACKUP_ENCRYPTED_LOCAL") {
 		writeJSON(w, 400, map[string]string{"error": "BACKUP_KEENETICOS_REQUIRES_ENCRYPTION"})
 		return
 	}
@@ -280,7 +284,7 @@ func (s *universalBackupService) action(w http.ResponseWriter, r *http.Request, 
 		writeJSON(w, 200, map[string]bool{"ok": true})
 		return
 	case "capture":
-		if q.NativeConfig && len(q.Paths) == 0 {
+		if (q.NativeConfig || q.StartupSource != "") && len(q.Paths) == 0 {
 			break
 		}
 		paths, e := ub.Normalize(s.store.Root, q.Paths, s.store.Dir)
@@ -303,6 +307,7 @@ func (s *universalBackupService) action(w http.ResponseWriter, r *http.Request, 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	s.cancel = cancel
 	s.preview = nil
+	s.migration = nil
 	s.job = universalBackupJob{ID: hex.EncodeToString(random[:]), Kind: op, State: "running"}
 	job := s.job
 	go s.work(ctx, cancel, op, q)
@@ -312,6 +317,7 @@ func (s *universalBackupService) work(ctx context.Context, cancel context.Cancel
 	defer cancel()
 	var result ub.Result
 	var manifest ub.Manifest
+	var migration ub.MigrationReport
 	var recovery ub.RecoveryResult
 	var applyPlan ub.ApplyPlan
 	var applyReceipt ub.ApplyReceipt
@@ -319,11 +325,16 @@ func (s *universalBackupService) work(ctx context.Context, cancel context.Cancel
 	var e error
 	progress := func(n int, b int64) { s.mu.Lock(); s.job.Entries = n; s.job.Bytes = b; s.mu.Unlock() }
 	if op == "capture" {
+		var read func(context.Context) ([]byte, error)
 		if q.NativeConfig {
-			read := s.nativeRead
+			read = s.nativeRead
 			if read == nil {
 				read = readKeeneticRunningConfig
 			}
+		}
+		if q.StartupSource != "" {
+			result, e = s.store.CaptureRouterWithStartupEncrypted(ctx, q.Paths, q.Key, q.StartupSource, read, progress)
+		} else if q.NativeConfig {
 			result, e = s.store.CaptureRouterEncrypted(ctx, q.Paths, q.Key, read, progress)
 		} else if q.Key != "" {
 			result, e = s.store.CaptureEncrypted(ctx, q.Paths, q.Key, progress)
@@ -339,7 +350,7 @@ func (s *universalBackupService) work(ctx context.Context, cancel context.Cancel
 			result, e = s.store.ImportLocal(ctx, q.Source, q.Key, progress)
 		}
 	} else if op == "inspect" {
-		result, manifest, e = s.store.Inspect(ctx, q.Name, q.Key)
+		result, manifest, migration, e = s.store.InspectMigration(ctx, q.Name, q.Key)
 	} else if op == "restore-stage" {
 		recovery, e = s.store.RestoreStage(ctx, q.Name, q.Key, q.Digest, q.Paths, q.All, progress)
 	} else if op == "apply-preview" {
@@ -429,6 +440,8 @@ func (s *universalBackupService) work(ctx context.Context, cancel context.Cancel
 	}
 	if op == "inspect" {
 		s.preview = manifest.Entries
+		s.migration = migration.Rows
+		s.job.Migration = &migration.Summary
 	}
 	s.job.State = "verified"
 	if result.Skipped > 0 {

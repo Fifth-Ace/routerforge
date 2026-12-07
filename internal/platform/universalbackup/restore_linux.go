@@ -38,7 +38,7 @@ func randomName(prefix, suffix string) (string, error) {
 func validateTree(m Manifest) error {
 	kinds := make(map[string]bool, len(m.Entries))
 	for _, entry := range m.Entries {
-		if !permittedName(entry.Path) || !(within("opt", entry.Path) || entry.Path == NativeConfigPath && !entry.Directory && entry.Mode == 0600 && entry.Size > 0 && entry.Size <= MaxNativeConfigBytes) || entry.Path == "opt" && !entry.Directory || strings.Count(entry.Path, "/") > 128 {
+		if !permittedName(entry.Path) || !(within("opt", entry.Path) || isNativePath(entry.Path) && !entry.Directory && entry.Mode == 0600 && entry.Size > 0 && entry.Size <= MaxNativeConfigBytes) || entry.Path == "opt" && !entry.Directory || strings.Count(entry.Path, "/") > 128 {
 			return ErrRestorePlan
 		}
 		kinds[entry.Path] = entry.Directory
@@ -229,7 +229,7 @@ func selection(paths []string, all bool) ([]string, error) {
 	}
 	seen := map[string]bool{}
 	for _, p := range paths {
-		if !permittedName(p) || !(within("opt", p) || p == NativeConfigPath) || p == "opt" || seen[p] {
+		if !permittedName(p) || !(within("opt", p) || isNativePath(p)) || p == "opt" || seen[p] {
 			return nil, ErrRestorePlan
 		}
 		seen[p] = true

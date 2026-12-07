@@ -45,6 +45,7 @@ func (s *universalBackupService) upload(w http.ResponseWriter, r *http.Request) 
 	defer cancel()
 	s.cancel = cancel
 	s.preview = nil
+	s.migration = nil
 	s.job = universalBackupJob{ID: hex.EncodeToString(random[:]), Kind: "import-upload", State: "running"}
 	s.mu.Unlock()
 

@@ -314,15 +314,15 @@ func Encrypted(name string) bool {
 	return validArchive.MatchString(name) && strings.HasSuffix(name, ".rfub")
 }
 func (s Store) Capture(ctx context.Context, paths []string, progress Progress) (Result, error) {
-	return s.capture(ctx, paths, "", nil, progress)
+	return s.capture(ctx, paths, "", nil, nil, progress)
 }
 func (s Store) CaptureEncrypted(ctx context.Context, paths []string, key string, progress Progress) (Result, error) {
 	if !ValidKey(key) {
 		return Result{}, ErrEncryption
 	}
-	return s.capture(ctx, paths, key, nil, progress)
+	return s.capture(ctx, paths, key, nil, nil, progress)
 }
-func (s Store) capture(ctx context.Context, paths []string, key string, nativeReader func(context.Context) ([]byte, error), progress Progress) (Result, error) {
+func (s Store) capture(ctx context.Context, paths []string, key string, nativeReader, startupReader func(context.Context) ([]byte, error), progress Progress) (Result, error) {
 	var r Result
 	d, e := s.dir(true)
 	if e != nil {
@@ -377,8 +377,23 @@ func (s Store) capture(ctx context.Context, paths []string, key string, nativeRe
 			return r, ErrNativeConfig
 		}
 	}
-	_, e = captureArchive(ctx, dst, s.Root, s.Dir, paths, native, progress)
+	var startup []byte
+	if startupReader != nil {
+		if enc == nil {
+			return r, ErrEncryption
+		}
+		startup, e = startupReader(ctx)
+		defer clear(startup)
+		if e != nil {
+			return r, e
+		}
+		if !validNativeConfig(startup) {
+			return r, ErrNativeConfig
+		}
+	}
+	_, e = captureArchiveWithNative(ctx, dst, s.Root, s.Dir, paths, native, startup, progress)
 	clear(native)
+	clear(startup)
 	if e == nil && enc != nil {
 		e = enc.Close()
 	}

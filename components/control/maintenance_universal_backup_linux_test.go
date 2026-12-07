@@ -156,6 +156,21 @@ func TestUniversalBackupHTTP(t *testing.T) {
 	if w = request("GET", "/preview?id="+job.ID+"&offset=0", "", true); w.Code != 200 || !strings.Contains(w.Body.String(), "opt/config") || strings.Contains(w.Body.String(), key) {
 		t.Fatal(w.Code, w.Body.String())
 	}
+	if job.Migration == nil || job.Migration.SourceInventory != "absent" {
+		t.Fatal(job.Migration)
+	}
+	if w = request("GET", "/migration?id="+job.ID+"&offset=0", "", false); w.Code != 403 {
+		t.Fatal(w.Code)
+	}
+	if w = request("GET", "/migration?id="+job.ID+"&offset=0", "", true); w.Code != 200 || !strings.Contains(w.Body.String(), `"total":0`) {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w = request("GET", "/migration?id=wrong&offset=0", "", true); w.Code != 409 {
+		t.Fatal(w.Code)
+	}
+	if w = request("GET", "/migration?id="+job.ID+"&offset=-1", "", true); w.Code != 400 {
+		t.Fatal(w.Code)
+	}
 	if w = request("GET", "/preview?id=wrong&offset=0", "", true); w.Code != 409 {
 		t.Fatal(w.Code)
 	}

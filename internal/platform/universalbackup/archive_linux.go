@@ -331,6 +331,9 @@ func Capture(ctx context.Context, dst io.Writer, root, exclude string, paths []s
 
 // Native configuration may only be supplied by the encrypted Store path.
 func captureArchive(ctx context.Context, dst io.Writer, root, exclude string, paths []string, native []byte, progress Progress) (Manifest, error) {
+	return captureArchiveWithNative(ctx, dst, root, exclude, paths, native, nil, progress)
+}
+func captureArchiveWithNative(ctx context.Context, dst io.Writer, root, exclude string, paths []string, native, startup []byte, progress Progress) (Manifest, error) {
 	m := Manifest{Schema: 1, Created: time.Now().UTC(), Entries: []Entry{}}
 	var e error
 	if native != nil {
@@ -339,7 +342,13 @@ func captureArchive(ctx context.Context, dst io.Writer, root, exclude string, pa
 		}
 		m.Schema = 2
 	}
-	if len(paths) > 0 || native == nil {
+	if startup != nil {
+		if !validNativeConfig(startup) {
+			return m, ErrNativeConfig
+		}
+		m.Schema = 3
+	}
+	if len(paths) > 0 || native == nil && startup == nil {
 		m.Paths, e = Normalize(root, paths, exclude)
 		if e != nil {
 			return m, e
@@ -395,23 +404,29 @@ func captureArchive(ctx context.Context, dst io.Writer, root, exclude string, pa
 			return m, ErrSource
 		}
 	}
-	if native != nil {
+	for _, cfg := range []struct {
+		name string
+		data []byte
+	}{{NativeConfigPath, native}, {NativeStartupConfigPath, startup}} {
+		if cfg.data == nil {
+			continue
+		}
 		if e = ctx.Err(); e != nil {
 			return m, e
 		}
-		if len(m.Entries) >= MaxEntries || int64(len(native)) > MaxBytes-m.Bytes {
+		if len(m.Entries) >= MaxEntries || int64(len(cfg.data)) > MaxBytes-m.Bytes {
 			return m, ErrLimit
 		}
-		if e = tw.WriteHeader(&tar.Header{Name: NativeConfigPath, Mode: 0600, Size: int64(len(native)), Typeflag: tar.TypeReg}); e != nil {
+		if e = tw.WriteHeader(&tar.Header{Name: cfg.name, Mode: 0600, Size: int64(len(cfg.data)), Typeflag: tar.TypeReg}); e != nil {
 			return m, e
 		}
-		if _, e = tw.Write(native); e != nil {
+		if _, e = tw.Write(cfg.data); e != nil {
 			return m, e
 		}
-		digest := sha256.Sum256(native)
-		m.Entries = append(m.Entries, Entry{Path: NativeConfigPath, Size: int64(len(native)), Mode: 0600, SHA256: hex.EncodeToString(digest[:])})
-		m.Paths = append(m.Paths, NativeConfigPath)
-		m.Bytes += int64(len(native))
+		digest := sha256.Sum256(cfg.data)
+		m.Entries = append(m.Entries, Entry{Path: cfg.name, Size: int64(len(cfg.data)), Mode: 0600, SHA256: hex.EncodeToString(digest[:])})
+		m.Paths = append(m.Paths, cfg.name)
+		m.Bytes += int64(len(cfg.data))
 		if progress != nil {
 			progress(len(m.Entries), m.Bytes)
 		}
@@ -462,6 +477,7 @@ func verifyVisit(ctx context.Context, src io.Reader, visit func(Entry, io.Reader
 	var total int64
 	found := false
 	nativeFound := false
+	startupFound := false
 	for {
 		h, e := tr.Next()
 		if e == io.EOF {
@@ -485,14 +501,18 @@ func verifyVisit(ctx context.Context, src io.Reader, visit func(Entry, io.Reader
 			continue
 		}
 		name := strings.TrimSuffix(h.Name, "/")
-		if !permittedName(name) || !(within("opt", name) || allowNative && name == NativeConfigPath) || seen[name] || len(entries) >= MaxEntries || h.Mode < 0 || h.Mode > 0777 {
+		if !permittedName(name) || !(within("opt", name) || allowNative && isNativePath(name)) || seen[name] || len(entries) >= MaxEntries || h.Mode < 0 || h.Mode > 0777 {
 			return m, ErrSource
 		}
-		if name == NativeConfigPath {
+		if isNativePath(name) {
 			if h.Name != name || h.Typeflag != tar.TypeReg || h.Mode != 0600 || h.Size <= 0 || h.Size > MaxNativeConfigBytes {
 				return m, ErrSource
 			}
-			nativeFound = true
+			if name == NativeConfigPath {
+				nativeFound = true
+			} else {
+				startupFound = true
+			}
 		}
 		seen[name] = true
 		entry := Entry{Path: name, Mode: h.Mode}
@@ -514,7 +534,7 @@ func verifyVisit(ctx context.Context, src io.Reader, visit func(Entry, io.Reader
 			hash := sha256.New()
 			entry.Size = h.Size
 			reader := &io.LimitedReader{R: io.TeeReader(tr, hash), N: h.Size}
-			if name == NativeConfigPath {
+			if isNativePath(name) {
 				// The native entry is strictly bounded; validate its type and text
 				// before making it available even in a private extraction tree.
 				native := make([]byte, int(h.Size))
@@ -556,17 +576,28 @@ func verifyVisit(ctx context.Context, src io.Reader, visit func(Entry, io.Reader
 	if _, e := buffer.ReadByte(); e != io.EOF {
 		return m, ErrSource
 	}
-	nativeMarkers := 0
+	nativeMarkers, startupMarkers := 0, 0
 	for _, p := range m.Paths {
-		if p == NativeConfigPath {
+		switch p {
+		case NativeConfigPath:
 			nativeMarkers++
+		case NativeStartupConfigPath:
+			startupMarkers++
 		}
 	}
-	maxPaths := MaxPaths
+	maxPaths, schema := MaxPaths, 1
+	expectedNative, expectedStartup := 0, 0
 	if nativeFound {
 		maxPaths++
+		schema = 2
+		expectedNative = 1
 	}
-	if !found || (nativeFound && (m.Schema != 2 || nativeMarkers != 1)) || (!nativeFound && (m.Schema != 1 || nativeMarkers != 0)) || m.Bytes != total || len(entries) == 0 || len(m.Entries) != len(entries) || m.Skipped < 0 || m.Excluded < 0 || len(m.Paths) == 0 || len(m.Paths) > maxPaths {
+	if startupFound {
+		maxPaths++
+		schema = 3
+		expectedStartup = 1
+	}
+	if !found || m.Schema != schema || nativeMarkers != expectedNative || startupMarkers != expectedStartup || m.Bytes != total || len(entries) == 0 || len(m.Entries) != len(entries) || m.Skipped < 0 || m.Excluded < 0 || len(m.Paths) == 0 || len(m.Paths) > maxPaths {
 		return m, ErrSource
 	}
 	for i := range entries {

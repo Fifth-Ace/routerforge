@@ -88,12 +88,16 @@ func (s *universalBackupService) scheduleStatus(w http.ResponseWriter, r *http.R
 	writeJSON(w, 200, map[string]any{"busy": false, "schedules": scheduleViews(rows), "profiles": choices})
 }
 func (s *universalBackupService) scheduleAction(w http.ResponseWriter, r *http.Request) {
+	s.scheduleActionWithLease(w, r, acquireAdminPackageMutation)
+}
+
+func (s *universalBackupService) scheduleActionWithLease(w http.ResponseWriter, r *http.Request, acquire func() (func(), error)) {
 	var q scheduleRequest
 	if r.URL.RawQuery != "" || decodeMutationJSON(w, r, &q) != nil || q.ProfileID == "" {
 		writeJSON(w, 400, map[string]string{"error": "INVALID_SCHEDULE"})
 		return
 	}
-	expected := map[string]string{"create": "STORE_KEY_AND_SCHEDULE_BACKUP", "disable": "DISABLE_BACKUP_SCHEDULE", "enable": "ENABLE_BACKUP_SCHEDULE", "delete": "DELETE_BACKUP_SCHEDULE"}[q.Operation]
+	expected := map[string]string{"create": "STORE_KEY_AND_SCHEDULE_BACKUP", "disable": "DISABLE_BACKUP_SCHEDULE", "enable": "ENABLE_BACKUP_SCHEDULE", "delete": "DELETE_BACKUP_SCHEDULE", "run-now": "RUN_BACKUP_SCHEDULE_NOW"}[q.Operation]
 	if expected == "" || q.Confirm != expected || q.Operation != "create" && (q.Key != "" || q.ProfileDigest != "" || q.NativeConfig || q.Hours != 0 || q.Keep != 0 || q.MountID != "") {
 		writeJSON(w, 400, map[string]string{"error": "INVALID_SCHEDULE"})
 		return
@@ -161,6 +165,27 @@ func (s *universalBackupService) scheduleAction(w http.ResponseWriter, r *http.R
 		}
 		v := &rows[at]
 		switch q.Operation {
+		case "run-now":
+			now := time.Now().UTC()
+			if !v.Enabled || (v.State != "scheduled" && v.State != "verified") || len(v.Archives) > v.Keep || now.Year() < 2024 {
+				invalid()
+				return
+			}
+			// A persisted reservation from an interrupted process must be reviewed
+			// by the normal ticker, not silently bypassed by a manual run.
+			for _, row := range rows {
+				if row.State == "running" {
+					invalid()
+					return
+				}
+			}
+			job, failure := s.startScheduledLocked(now, acquire, rows, at)
+			if failure != "" {
+				writeJSON(w, 409, map[string]string{"error": failure})
+				return
+			}
+			writeJSON(w, 202, job)
+			return
 		case "delete":
 			rows = append(rows[:at], rows[at+1:]...)
 		case "disable":
@@ -221,31 +246,41 @@ func (s *universalBackupService) scheduleTick(now time.Time, acquire func() (fun
 		if !v.Enabled || now.Before(v.Next) {
 			continue
 		}
-		release, e := acquire()
-		if e != nil {
-			return
-		}
-		var random [16]byte
-		if _, e = rand.Read(random[:]); e != nil {
-			release()
-			return
-		}
-		v.State = "running"
-		v.Last = now.UTC()
-		v.Next = now.UTC().Add(time.Duration(v.Hours) * time.Hour)
-		if s.store.SaveSchedules(rows) != nil {
-			s.scheduleFault = true
-			release()
-			return
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-		s.cancel = cancel
-		s.preview = nil
-		s.migration = nil
-		s.job = universalBackupJob{ID: hex.EncodeToString(random[:]), Kind: "scheduled-capture", State: "running"}
-		go s.runScheduled(ctx, cancel, release, rows, i)
+		_, _ = s.startScheduledLocked(now, acquire, rows, i)
 		return
 	}
+}
+
+// Both the ticker and the authorized run-now action reserve the same job.
+// Caller holds s.mu, owns the loaded rows, and has checked admission/state.
+// A manual start resets the next due time just like a timed start.
+func (s *universalBackupService) startScheduledLocked(now time.Time, acquire func() (func(), error), rows []ub.Schedule, i int) (universalBackupJob, string) {
+	release, e := acquire()
+	if e != nil || release == nil {
+		return universalBackupJob{}, "BACKUP_SCHEDULE_LEASE_UNAVAILABLE"
+	}
+	var random [16]byte
+	if _, e = rand.Read(random[:]); e != nil {
+		release()
+		return universalBackupJob{}, "BACKUP_SCHEDULE_JOB_UNAVAILABLE"
+	}
+	v := &rows[i]
+	v.State = "running"
+	v.Last = now.UTC()
+	v.Next = now.UTC().Add(time.Duration(v.Hours) * time.Hour)
+	if s.store.SaveSchedules(rows) != nil {
+		s.scheduleFault = true
+		release()
+		return universalBackupJob{}, "BACKUP_SCHEDULE_SAVE_FAILED"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	s.cancel = cancel
+	s.preview = nil
+	s.migration = nil
+	s.job = universalBackupJob{ID: hex.EncodeToString(random[:]), Kind: "scheduled-capture", State: "running"}
+	job := s.job
+	go s.runScheduled(ctx, cancel, release, rows, i)
+	return job, ""
 }
 func (s *universalBackupService) runScheduled(ctx context.Context, cancel context.CancelFunc, release func(), rows []ub.Schedule, i int) {
 	defer cancel()

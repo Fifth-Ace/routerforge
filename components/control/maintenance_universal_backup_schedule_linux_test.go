@@ -274,3 +274,100 @@ func TestScheduledNativeConfig(t *testing.T) {
 		t.Fatal("native config omitted")
 	}
 }
+
+func TestScheduleRunNowHTTP(t *testing.T) {
+	s, p, key := scheduleFixture(t)
+	leaseDenied := false
+	acquire := func() (func(), error) {
+		if leaseDenied {
+			return nil, errors.New("lease busy")
+		}
+		return allowScheduleLease()
+	}
+	handler := mutationOnly(func(w http.ResponseWriter, r *http.Request) { s.scheduleActionWithLease(w, r, acquire) })
+	call := func(q scheduleRequest, auth bool, code int) *httptest.ResponseRecorder {
+		t.Helper()
+		b, _ := json.Marshal(q)
+		r := httptest.NewRequest("POST", universalBackupAPI+"/schedule", strings.NewReader(string(b)))
+		if auth {
+			r.Header.Set(adminMutationAuthorizationHeader, adminMutationAuthorizationValue)
+		}
+		w := httptest.NewRecorder()
+		handler(w, r)
+		if w.Code != code || strings.Contains(w.Body.String(), key) {
+			t.Fatalf("unexpected HTTP %d: %s", w.Code, w.Body.String())
+		}
+		return w
+	}
+	create := scheduleRequest{Confirm: "STORE_KEY_AND_SCHEDULE_BACKUP", Operation: "create", ProfileID: p.ID, ProfileDigest: ub.ProfileDigest(p), Key: key, Hours: 1, Keep: 1}
+	run := scheduleRequest{Confirm: "RUN_BACKUP_SCHEDULE_NOW", Operation: "run-now", ProfileID: p.ID}
+	call(create, true, 200)
+	call(run, false, 403)
+	call(run, true, 409)
+	call(scheduleRequest{Confirm: "ENABLE_BACKUP_SCHEDULE", Operation: "enable", ProfileID: p.ID}, true, 200)
+	before := scheduleRead(t, s)[0]
+	bad := run
+	bad.Confirm = "wrong"
+	call(bad, true, 400)
+	bad = run
+	bad.Hours = 1
+	call(bad, true, 400)
+	bad = run
+	bad.Key = key
+	call(bad, true, 400)
+	leaseDenied = true
+	call(run, true, 409)
+	leaseDenied = false
+	s.mu.Lock()
+	_, s.cancel = context.WithCancel(context.Background())
+	s.mu.Unlock()
+	call(run, true, 409)
+	s.mu.Lock()
+	s.cancel()
+	s.cancel = nil
+	s.mu.Unlock()
+	after := scheduleRead(t, s)[0]
+	if after.State != before.State || !after.Next.Equal(before.Next) || len(after.History) != 0 {
+		t.Fatal("rejected run mutated schedule")
+	}
+	manual, e := s.store.CaptureEncrypted(context.Background(), p.Paths, key, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var first, prevID string
+	for i := 0; i < 2; i++ {
+		start := time.Now().UTC()
+		w := call(run, true, 202)
+		var receipt universalBackupJob
+		if e = json.Unmarshal(w.Body.Bytes(), &receipt); e != nil || len(receipt.ID) != 32 || receipt.ID == prevID || receipt.Kind != "scheduled-capture" || receipt.State != "running" {
+			t.Fatal("invalid receipt", receipt, e)
+		}
+		prevID = receipt.ID
+		j := scheduleWait(t, s)
+		if j.ID != receipt.ID || j.State != "verified" || j.Result == nil {
+			t.Fatal(j)
+		}
+		row := scheduleRead(t, s)[0]
+		if !row.Enabled || row.Hours != 1 || row.Keep != 1 || len(row.History) != i+1 || len(row.Archives) != 1 || row.Last.Before(start) || !row.Next.Equal(row.Last.Add(time.Hour)) || row.Archives[0].Name != j.Result.Archive.Name || row.Archives[0].SHA256 != j.Result.SHA256 {
+			t.Fatal("wrong schedule outcome")
+		}
+		if i == 0 {
+			first = row.Archives[0].Name
+		} else if first == row.Archives[0].Name {
+			t.Fatal("no replacement")
+		}
+	}
+	if f, e := s.store.Open(first); !os.IsNotExist(e) {
+		if f != nil {
+			f.Close()
+		}
+		t.Fatal("first copy retained", e)
+	}
+	f, e := s.store.Open(manual.Archive.Name)
+	if e != nil {
+		t.Fatal("manual archive lost", e)
+	}
+	f.Close()
+	call(scheduleRequest{Confirm: "DISABLE_BACKUP_SCHEDULE", Operation: "disable", ProfileID: p.ID}, true, 200)
+	call(run, true, 409)
+}

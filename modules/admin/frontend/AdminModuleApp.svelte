@@ -142,7 +142,7 @@
     ['files', copy.files],
     ['terminal', copy.terminal],
     ['maintenance', copy.maintenance],
-    ['recovery', locale === 'ru' ? 'Восстановление' : 'Recovery'],
+    ['recovery', locale === 'ru' ? 'Резервное копирование' : 'Backups'],
     ['syslog', 'Syslog']
   ];
 

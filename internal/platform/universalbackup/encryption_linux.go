@@ -86,12 +86,13 @@ type envelopeWriter struct {
 	sealed []byte
 	seq    uint64
 	total  int64
+	limit  int64
 	closed bool
 	err    error
 }
 
 func newEnvelopeWriter(dst io.Writer, key string) (*envelopeWriter, error) {
-	w := &envelopeWriter{dst: dst, buf: make([]byte, 0, envelopeChunk), sealed: make([]byte, 0, envelopeChunk+16)}
+	w := &envelopeWriter{limit: MaxArchiveBytes, dst: dst, buf: make([]byte, 0, envelopeChunk), sealed: make([]byte, 0, envelopeChunk+16)}
 	copy(w.header[:], envelopeMagic)
 	if _, e := rand.Read(w.header[len(envelopeMagic):]); e != nil {
 		return nil, e
@@ -107,7 +108,7 @@ func newEnvelopeWriter(dst io.Writer, key string) (*envelopeWriter, error) {
 	return w, nil
 }
 func (w *envelopeWriter) record(p []byte) error {
-	if w.seq >= uint64(MaxArchiveBytes/envelopeChunk)+2 || int64(len(p)) > MaxArchiveBytes-w.total {
+	if w.seq >= uint64(w.limit/envelopeChunk)+2 || int64(len(p)) > w.limit-w.total {
 		return ErrLimit
 	}
 	nonce, aad := recordParams(w.header[:], w.seq, uint32(len(p)))
@@ -178,13 +179,14 @@ type envelopeReader struct {
 	plain     []byte
 	seq       uint64
 	total     int64
+	limit     int64
 	short     bool
 	done      bool
 	err       error
 }
 
 func newEnvelopeReader(src io.Reader, key string) (*envelopeReader, error) {
-	r := &envelopeReader{src: src, cipherbuf: make([]byte, envelopeChunk+16)}
+	r := &envelopeReader{limit: MaxArchiveBytes, src: src, cipherbuf: make([]byte, envelopeChunk+16)}
 	if _, e := io.ReadFull(src, r.header[:]); e != nil {
 		return nil, ErrEncryption
 	}
@@ -201,7 +203,7 @@ func (r *envelopeReader) next() error {
 		return ErrEncryption
 	}
 	n := binary.BigEndian.Uint32(size[:])
-	if n > envelopeChunk || (r.short && n != 0) || r.seq >= uint64(MaxArchiveBytes/envelopeChunk)+2 || int64(n) > MaxArchiveBytes-r.total {
+	if n > envelopeChunk || (r.short && n != 0) || r.seq >= uint64(r.limit/envelopeChunk)+2 || int64(n) > r.limit-r.total {
 		return ErrEncryption
 	}
 	b := r.cipherbuf[:int(n)+r.aead.Overhead()]

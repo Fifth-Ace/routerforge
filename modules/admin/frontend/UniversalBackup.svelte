@@ -268,7 +268,7 @@
   {/if}
 </section>
 <style>
-  .ubr-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:10px}
+  .ubr-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   .ubr-cta{display:grid!important;gap:6px;min-width:0;text-align:left!important;white-space:normal!important;padding:16px!important;align-content:center;min-height:84px;justify-content:stretch!important}
   .ubr-cta small{white-space:normal;font-weight:400;line-height:1.35;color:var(--rf-muted,#8d98a4)}
   .ubr-summary{grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr))!important}

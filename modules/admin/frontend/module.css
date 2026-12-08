@@ -26,6 +26,17 @@ body {
 
 .admin-page .admin-tabs {
   border-bottom-color: var(--rf-border, #29313a) !important;
+  display:flex;
+  flex-wrap:wrap;
+  gap:4px;
+  overflow:visible;
+}
+.admin-page .admin-tabs > button {
+  flex:0 1 auto;
+  width:auto;
+  min-width:0;
+  white-space:normal;
+  padding-inline:12px;
 }
 
 .admin-page .toolbar {

@@ -7,12 +7,15 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"golang.org/x/sys/unix"
 	"log"
 	"net/http"
 	"os"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	ub "github.com/Fifth-Ace/routerforge/internal/platform/universalbackup"
@@ -91,7 +94,25 @@ func (s *universalBackupService) mounts(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, 503, map[string]string{"error": "MOUNT_TABLE_UNAVAILABLE"})
 		return
 	}
+	// This is an advisory classification. Export still checks st_dev on the
+	// opened destination and enforces the existing backend boundary.
+	if info, err := os.Stat(s.store.Root); err == nil {
+		if st, ok := info.Sys().(*syscall.Stat_t); ok {
+			dev := uint64(st.Dev)
+			classifyUniversalBackupMounts(mounts, fmt.Sprintf("%d:%d", unix.Major(dev), unix.Minor(dev)))
+		}
+	}
 	writeJSON(w, 200, map[string]any{"mounts": mounts})
+}
+
+func classifyUniversalBackupMounts(mounts []recoveryMount, sourceDevice string) {
+	for i := range mounts {
+		mounts[i].SameFilesystem = nil
+		if sourceDevice != "" && mounts[i].device != "" {
+			same := mounts[i].device == sourceDevice
+			mounts[i].SameFilesystem = &same
+		}
+	}
 }
 func (s *universalBackupService) status(w http.ResponseWriter, r *http.Request) {
 	if r.URL.RawQuery != "" {

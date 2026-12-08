@@ -69,19 +69,19 @@
   onMount(()=>{if(initialPaths.length)openLegacy();});
   onDestroy(()=>{alive=false;controller?.abort()});
 </script>
-<section class="backup-center panel">
-  <div class="head"><div><strong class="center-title">{tr('Центр резервного копирования','Backup Center')}</strong><small>{tr('Резервирование и восстановление приложений и настроек','Backup and recovery of applications and settings')}</small></div></div>
-  <nav class="actions" aria-label={tr('Центр резервного копирования','Backup Center')}><button class="button" class:active={page==='backups'} aria-pressed={page==='backups'} disabled={busy||extendedBusy} onclick={()=>page='backups'}>{tr('Резервные копии','Backups')}</button><button class="button" class:active={page==='native'} aria-pressed={page==='native'} disabled={ubrBusy} onclick={openLegacy}>{tr('Системные снимки и восстановление','System snapshots and recovery')}</button></nav>
-</section>
-<div class:concealed={page!=='backups'}><UniversalBackup {locale} active={page==='backups'} bind:operationBusy={ubrBusy}/></div>
+{#if page==='native'}<section class="backup-center panel">
+  <div class="head"><div><strong class="center-title">{tr('Дополнительные инструменты','Additional tools')}</strong><small>{tr('Резервирование и восстановление приложений и настроек','Backup and recovery of applications and settings')}</small></div></div>
+  <div class="actions"><button class="button" disabled={busy||extendedBusy} onclick={()=>page='backups'}>{tr('← К резервным копиям','← Back to backups')}</button></div>
+</section>{/if}
+<div class:concealed={page!=='backups'}><UniversalBackup {locale} active={page==='backups'} bind:operationBusy={ubrBusy} onOpenTools={openLegacy} toolsDisabled={busy||extendedBusy}/></div>
 {#if legacyOpened}<div class:concealed={page!=='native'}>
 <section class="recovery panel">
-  <div class="head"><div><strong>{tr('Центр восстановления','Recovery Center')}</strong><small>{tr('Config Vault · локальные снимки · без автоматической активации','Config Vault · local snapshots · no automatic activation')}</small></div><div class="actions"><button class="button" disabled={busy} onclick={()=>run(load)}>{tr('Обновить','Refresh')}</button><button class="button primary" disabled={busy||ubrBusy||extendedBusy||!vault||vault.capture_available===false} onclick={capture}>{tr('Создать снимок','Capture snapshot')}</button></div></div>
+  <div class="head"><div><strong>{tr('Системные точки восстановления','System restore points')}</strong><small>{tr('Локальные снимки отдельных системных настроек','Local snapshots of selected system settings')}</small></div><div class="actions"><button class="button" disabled={busy} onclick={()=>run(load)}>{tr('Обновить','Refresh')}</button><button class="button primary" disabled={busy||ubrBusy||extendedBusy||!vault||vault.capture_available===false} onclick={capture}>{tr('Создать снимок','Capture snapshot')}</button></div></div>
   {#if error}<p role="alert" class="err">{error} · {tr('При неопределённом результате проверьте состояние. Не повторяйте запись вслепую.','If the result is uncertain, inspect state. Do not retry blindly.')}</p>{/if}
   {#if notice}<p role="status">{notice}</p>{/if}
   {#if busy}<p role="status">{tr('Выполняется операция…','Working…')}</p>{/if}
   {#if vault}
-    {#if vault.inventory_error}<p class="limit" role="status">{tr('Новые системные снимки недоступны: превышен лимит или не удалось прочитать текущие файлы. Существующие снимки доступны. Для больших копий используйте «Резервные копии».','New system snapshots unavailable: inventory limit or read error. Existing snapshots remain available. Use Backups for larger copies.')} <small>{vault.inventory_error}</small></p>{/if}
+    {#if vault.inventory_error}<div class="limit" role="status">{tr('Новые системные снимки недоступны: превышен лимит или не удалось прочитать текущие файлы. Существующие снимки доступны. Для больших копий используйте «Резервные копии».','New system snapshots unavailable: inventory limit or read error. Existing snapshots remain available. Use Backups for larger copies.')} <details><summary>{tr('Причина','Reason')}</summary><small>{vault.inventory_error}</small></details></div>{/if}
     {#if initialPaths.length}<p>{tr('Снимков со связанными файлами','Snapshots with related files')}: {vault.snapshots.filter(s=>s.artifacts.some(a=>initialPaths.includes(a.source_path))).length}. {tr('Совпадение пути не гарантирует возможность восстановления.','A path match does not guarantee restore eligibility.')}</p>{/if}
     <div class="stats"><span>{tr('Снимков','Snapshots')}: <b>{vault.snapshots.length} / {vault.retention.max_snapshots}</b></span><span>{tr('Хранилище','Storage')}: <b>{vault.root}</b></span><span>{tr('Лимит','Limit')}: <b>{Math.round(vault.retention.max_store_bytes/1048576)} MiB</b></span></div>
     <p>{tr('Снимки содержат метаданные файлов, а не гарантированно рабочую конфигурацию. Содержимое не выгружается в браузер.','Snapshots describe saved files, not guaranteed working configurations. File contents are not sent to the browser.')}</p>

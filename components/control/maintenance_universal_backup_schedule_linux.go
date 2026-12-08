@@ -15,6 +15,7 @@ import (
 type scheduleRequest struct {
 	Confirm       string `json:"confirm"`
 	Operation     string `json:"operation"`
+	EnableNow     bool   `json:"enable_now,omitempty"`
 	ProfileID     string `json:"profile_id"`
 	ProfileDigest string `json:"profile_digest,omitempty"`
 	NativeConfig  bool   `json:"native_config,omitempty"`
@@ -98,7 +99,7 @@ func (s *universalBackupService) scheduleActionWithLease(w http.ResponseWriter, 
 		return
 	}
 	expected := map[string]string{"create": "STORE_KEY_AND_SCHEDULE_BACKUP", "disable": "DISABLE_BACKUP_SCHEDULE", "enable": "ENABLE_BACKUP_SCHEDULE", "delete": "DELETE_BACKUP_SCHEDULE", "run-now": "RUN_BACKUP_SCHEDULE_NOW"}[q.Operation]
-	if expected == "" || q.Confirm != expected || q.Operation != "create" && (q.Key != "" || q.ProfileDigest != "" || q.NativeConfig || q.Hours != 0 || q.Keep != 0 || q.MountID != "") {
+	if expected == "" || q.Confirm != expected || q.Operation != "create" && (q.EnableNow || q.Key != "" || q.ProfileDigest != "" || q.NativeConfig || q.Hours != 0 || q.Keep != 0 || q.MountID != "") {
 		writeJSON(w, 400, map[string]string{"error": "INVALID_SCHEDULE"})
 		return
 	}
@@ -157,7 +158,19 @@ func (s *universalBackupService) scheduleActionWithLease(w http.ResponseWriter, 
 				return
 			}
 		}
-		rows = append(rows, ub.Schedule{Profile: p, Key: q.Key, Hours: q.Hours, Keep: q.Keep, MountID: q.MountID, NativeConfig: q.NativeConfig, State: "disabled", Archives: []ub.ScheduledArchive{}})
+		row := ub.Schedule{Profile: p, Key: q.Key, Hours: q.Hours, Keep: q.Keep, MountID: q.MountID, NativeConfig: q.NativeConfig, State: "disabled", Archives: []ub.ScheduledArchive{}}
+		// Explicit opt-in; save once under the existing schedule lock. No run-now.
+		if q.EnableNow {
+			now := time.Now().UTC()
+			if now.Year() < 2024 {
+				invalid()
+				return
+			}
+			row.Enabled = true
+			row.State = "scheduled"
+			row.Next = now.Add(time.Duration(row.Hours) * time.Hour)
+		}
+		rows = append(rows, row)
 	} else {
 		if at < 0 {
 			invalid()

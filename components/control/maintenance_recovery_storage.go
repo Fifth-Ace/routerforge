@@ -26,11 +26,13 @@ import (
 
 // Only existing mounts. No credentials, mount/unmount, or fallback paths.
 type recoveryMount struct {
-	ID      string `json:"id"`
-	Point   string `json:"point"`
-	Kind    string `json:"kind"`
-	FS      string `json:"fs"`
-	mountID string
+	ID             string `json:"id"`
+	Point          string `json:"point"`
+	Kind           string `json:"kind"`
+	FS             string `json:"fs"`
+	mountID        string
+	device         string
+	SameFilesystem *bool `json:"same_filesystem,omitempty"`
 }
 
 var recoveryFileRE = regexp.MustCompile(`^rfvault-[0-9a-f]{32}\.rfv$`)
@@ -90,7 +92,7 @@ func recoveryMounts(raw string) []recoveryMount {
 		// identity binds mount ID, device number, root, mountpoint, fs, and source.
 		// The source itself can contain private server/share data; never expose it.
 		id := recoveryHash([]byte(strings.Join([]string{f[0], f[2], f[3], f[4], fs, f[sep+2]}, "\x00")))
-		out = append(out, recoveryMount{ID: id, Point: p, Kind: kind, FS: fs, mountID: f[0]})
+		out = append(out, recoveryMount{ID: id, Point: p, Kind: kind, FS: fs, mountID: f[0], device: f[2]})
 	}
 	filtered := out[:0]
 	for _, m := range out {

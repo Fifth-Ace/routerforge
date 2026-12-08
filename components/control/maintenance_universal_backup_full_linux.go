@@ -7,7 +7,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	ub "github.com/Fifth-Ace/routerforge/internal/platform/universalbackup"
@@ -17,6 +19,27 @@ type fullBackupRequest struct {
 	Confirm string `json:"confirm"`
 	Key     string `json:"key,omitempty"`
 	Name    string `json:"name,omitempty"`
+}
+
+func fullBackupErrorDetail(phase string, entries int, bytes int64, err error) string {
+	if err == nil {
+		return ""
+	}
+	if phase == "" {
+		phase = "prepare"
+	}
+	detail := fmt.Sprintf("phase=%s entries=%d bytes=%d: %v", phase, entries, bytes, err)
+	detail = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, detail)
+	runes := []rune(detail)
+	if len(runes) > 512 {
+		detail = string(runes[:512]) + "…"
+	}
+	return detail
 }
 
 func (s *universalBackupService) fullAction(w http.ResponseWriter, r *http.Request, op string) {
@@ -115,6 +138,11 @@ func (s *universalBackupService) fullWork(ctx context.Context, cancel context.Ca
 	if e != nil {
 		s.job.State = "failed"
 		s.job.Error = ub.FullErrorCode(e)
+		phase := phaseName
+		if phase == "" {
+			phase = s.job.Phase
+		}
+		s.job.ErrorDetail = fullBackupErrorDetail(phase, s.job.Entries, s.job.Bytes, e)
 		return
 	}
 	s.job.State = "full_verified"

@@ -19,6 +19,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"syscall"
 	"unicode/utf8"
@@ -234,6 +235,16 @@ type capture struct {
 	exclude map[string]bool
 }
 
+func captureFailure(stage, name string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if name == "" {
+		return fmt.Errorf("full capture %s: %w", stage, err)
+	}
+	return fmt.Errorf("full capture %s path=%q: %w", stage, name, err)
+}
+
 func (c *capture) header(h *tar.Header) error {
 	if e := charge(c.opt.Budget, c.r, &c.used, h); e != nil {
 		return e
@@ -254,30 +265,39 @@ func (c *capture) omission(n, why string) error {
 }
 func (c *capture) visit(f, parent *os.File, name, leaf string) error {
 	if e := c.ctx.Err(); e != nil {
-		return e
+		return captureFailure("cancelled", name, e)
 	}
 	if !goodName(name) {
-		return ErrInvalid
+		return captureFailure("path validation", name, ErrInvalid)
 	}
 	if c.exclude[name] {
-		return c.omission(name, "explicit")
+		if e := c.omission(name, "explicit"); e != nil {
+			return captureFailure("exclusion record", name, e)
+		}
+		return nil
 	}
 	id, e := mount(f)
 	if e != nil {
-		return e
+		return captureFailure("mount lookup", name, e)
 	}
 	if id != c.mnt {
-		return c.omission(name, "nested-mount")
+		if e := c.omission(name, "nested-mount"); e != nil {
+			return captureFailure("nested-mount record", name, e)
+		}
+		return nil
 	}
 	st, v, e := stat(f)
 	if e != nil {
-		return e
+		return captureFailure("stat", name, e)
 	}
 	if st.Mode()&os.ModeSocket != 0 {
-		return c.omission(name, "socket")
+		if e := c.omission(name, "socket"); e != nil {
+			return captureFailure("socket omission record", name, e)
+		}
+		return nil
 	}
 	if uint64(v.Uid) > 1<<31-1 || uint64(v.Gid) > 1<<31-1 {
-		return ErrInvalid
+		return captureFailure("owner metadata out of range", name, ErrInvalid)
 	}
 	h := &tar.Header{Name: name, Mode: int64(st.Mode().Perm()), Uid: int(v.Uid), Gid: int(v.Gid), ModTime: st.ModTime(), Format: tar.FormatPAX}
 	if st.Mode()&os.ModeSetuid != 0 {
@@ -293,54 +313,61 @@ func (c *capture) visit(f, parent *os.File, name, leaf string) error {
 	p := fdPath(f)
 	if link {
 		if parent == nil {
-			return ErrInvalid
+			return captureFailure("symlink parent unavailable", name, ErrInvalid)
 		}
 		p = filepath.Join(fdPath(parent), leaf)
 	}
 	h.PAXRecords, e = xattrs(p, link)
 	if e != nil {
-		return fmt.Errorf("metadata %s: %w", name, e)
+		return captureFailure("xattrs", name, e)
 	}
 	c.r.Xattrs += len(h.PAXRecords)
 	switch {
 	case link:
 		if v.Nlink != 1 {
-			return ErrInvalid
+			return captureFailure(fmt.Sprintf("symlink link count nlink=%d", v.Nlink), name, ErrInvalid)
 		}
 		h.Typeflag = tar.TypeSymlink
 		h.Linkname, e = os.Readlink(p)
-		if e != nil || !goodTarget(h.Linkname) {
-			return ErrInvalid
+		if e != nil {
+			return captureFailure("symlink readlink", name, e)
+		}
+		if !goodTarget(h.Linkname) {
+			return captureFailure("symlink target validation", name, ErrInvalid)
 		}
 		c.r.Symlinks++
 		if e = c.header(h); e != nil {
-			return e
+			return captureFailure("symlink archive header", name, e)
 		}
 	case st.IsDir():
 		h.Typeflag = tar.TypeDir
 		if e = c.header(h); e != nil {
-			return e
+			return captureFailure("directory archive header", name, e)
 		}
 		d, e := os.Open(fdPath(f))
 		if e != nil {
-			return e
+			return captureFailure("directory open", name, e)
 		}
 		defer d.Close()
 		s, e := d.Stat()
-		if e != nil || !unchanged(st, s) {
-			return ErrInvalid
+		if e != nil {
+			return captureFailure("directory stat", name, e)
+		}
+		if !unchanged(st, s) {
+			return captureFailure("directory changed before enumeration", name, ErrInvalid)
 		}
 		for {
 			names, er := d.Readdirnames(128)
 			for _, n := range names {
+				child := name + "/" + n
 				if n == "." || n == ".." || strings.Contains(n, "/") {
-					return ErrInvalid
+					return captureFailure("invalid directory entry name", child, ErrInvalid)
 				}
 				next, e := openAt(f, n)
 				if e != nil {
-					return e
+					return captureFailure("open child", child, e)
 				}
-				e = c.visit(next, f, name+"/"+n, n)
+				e = c.visit(next, f, child, n)
 				next.Close()
 				if e != nil {
 					return e
@@ -350,7 +377,7 @@ func (c *capture) visit(f, parent *os.File, name, leaf string) error {
 				break
 			}
 			if er != nil {
-				return er
+				return captureFailure("directory enumeration", name, er)
 			}
 		}
 	case st.Mode().IsRegular():
@@ -360,7 +387,7 @@ func (c *capture) visit(f, parent *os.File, name, leaf string) error {
 			k := inode{uint64(v.Dev), uint64(v.Ino)}
 			if old := c.links[k]; old != nil {
 				if !unchanged(old.info, st) {
-					return ErrInvalid
+					return captureFailure("hardlink metadata changed", name, ErrInvalid)
 				}
 				old.count++
 				h.Typeflag = tar.TypeLink
@@ -372,55 +399,68 @@ func (c *capture) visit(f, parent *os.File, name, leaf string) error {
 			}
 		}
 		if e = c.header(h); e != nil {
-			return e
+			return captureFailure("file archive header", name, e)
 		}
 		if h.Typeflag == tar.TypeReg {
 			d, e := os.Open(fdPath(f))
 			if e != nil {
-				return e
+				return captureFailure("file open", name, e)
 			}
 			defer d.Close()
 			s, e := d.Stat()
-			if e != nil || !unchanged(st, s) {
-				return ErrInvalid
+			if e != nil {
+				return captureFailure("file stat before read", name, e)
+			}
+			if !unchanged(st, s) {
+				return captureFailure("file changed before read", name, ErrInvalid)
 			}
 			n, e := io.CopyN(&fileProgress{w: c.tw, base: c.r.Bytes, entries: c.r.Entries, progress: c.opt.Progress}, reader{c.ctx, d}, h.Size)
 			if e != nil {
 				if errors.Is(e, io.EOF) || errors.Is(e, io.ErrUnexpectedEOF) {
-					return ErrInvalid
+					return captureFailure(fmt.Sprintf("file shortened while reading expected=%d copied=%d", h.Size, n), name, ErrInvalid)
 				}
-				return e
+				return captureFailure("file read", name, e)
 			}
 			if n != h.Size {
-				return ErrInvalid
+				return captureFailure(fmt.Sprintf("file size mismatch expected=%d copied=%d", h.Size, n), name, ErrInvalid)
 			}
 			var b [1]byte
-			if k, e := d.Read(b[:]); k != 0 || e != io.EOF {
-				return ErrInvalid
+			k, readErr := d.Read(b[:])
+			if k != 0 {
+				return captureFailure("file grew while reading", name, ErrInvalid)
+			}
+			if readErr != io.EOF {
+				return captureFailure(fmt.Sprintf("file EOF check failed error=%v", readErr), name, ErrInvalid)
 			}
 			c.r.Bytes += n
 		}
 	case st.Mode()&os.ModeNamedPipe != 0:
 		h.Typeflag = tar.TypeFifo
 		if e = c.header(h); e != nil {
-			return e
+			return captureFailure("FIFO archive header", name, e)
 		}
 	default:
-		return fmt.Errorf("unsupported special file %s: %w", name, ErrInvalid)
+		return captureFailure(fmt.Sprintf("unsupported special file mode=%s", st.Mode()), name, ErrInvalid)
 	}
 	s, e := f.Stat()
-	if e != nil || !unchanged(st, s) {
-		return ErrInvalid
+	if e != nil {
+		return captureFailure("final descriptor stat", name, e)
+	}
+	if !unchanged(st, s) {
+		return captureFailure("object changed during capture", name, ErrInvalid)
 	}
 	if parent != nil {
 		next, e := openAt(parent, leaf)
 		if e != nil {
-			return e
+			return captureFailure("path identity reopen", name, e)
 		}
 		s, e = next.Stat()
 		next.Close()
-		if e != nil || !unchanged(st, s) {
-			return ErrInvalid
+		if e != nil {
+			return captureFailure("path identity stat", name, e)
+		}
+		if !unchanged(st, s) {
+			return captureFailure("path identity changed", name, ErrInvalid)
 		}
 	}
 	if c.opt.Progress != nil {
@@ -499,9 +539,14 @@ func Capture(ctx context.Context, root *os.File, dst io.Writer, opt Options) (Re
 	if e = c.visit(root, nil, "opt", ""); e != nil {
 		return zero, e
 	}
+	links := make([]*linkInfo, 0, len(c.links))
 	for _, l := range c.links {
+		links = append(links, l)
+	}
+	sort.Slice(links, func(i, j int) bool { return links[i].name < links[j].name })
+	for _, l := range links {
 		if l.count != l.total {
-			return zero, fmt.Errorf("hardlink crosses capture scope: %w", ErrInvalid)
+			return zero, fmt.Errorf("full capture hardlink scope path=%q in_scope=%d nlink=%d: %w", l.name, l.count, l.total, ErrInvalid)
 		}
 	}
 	if len(opt.Native) > 0 {

@@ -32,6 +32,7 @@ type universalBackupJob struct {
 	Entries              int                      `json:"entries"`
 	Bytes                int64                    `json:"bytes"`
 	Error                string                   `json:"error,omitempty"`
+	ErrorDetail          string                   `json:"error_detail,omitempty"`
 	Result               *ub.Result               `json:"result,omitempty"`
 	Full                 *ub.FullArchiveResult    `json:"full,omitempty"`
 	Phase                string                   `json:"phase,omitempty"`

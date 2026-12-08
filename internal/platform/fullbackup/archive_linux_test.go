@@ -15,6 +15,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -143,6 +144,9 @@ func TestChangedTree(t *testing.T) {
 	if e == nil {
 		t.Fatal("changed directory accepted")
 	}
+	if !errors.Is(e, ErrInvalid) || !strings.Contains(e.Error(), "object changed during capture") || !strings.Contains(e.Error(), `path="opt"`) {
+		t.Fatalf("missing directory-change diagnostics: %v", e)
+	}
 }
 func TestExternalHardlinkFails(t *testing.T) {
 	p, f := root(t)
@@ -152,8 +156,9 @@ func TestExternalHardlinkFails(t *testing.T) {
 		t.Fatal(e)
 	}
 	var out bytes.Buffer
-	if _, e := Capture(context.Background(), f, &out, Options{Budget: budget()}); e == nil {
-		t.Fatal("external hardlink accepted")
+	_, e := Capture(context.Background(), f, &out, Options{Budget: budget()})
+	if !errors.Is(e, ErrInvalid) || !strings.Contains(e.Error(), "hardlink scope") || !strings.Contains(e.Error(), `path="opt/hard"`) || !strings.Contains(e.Error(), "nlink=2") {
+		t.Fatalf("missing hardlink diagnostics: %v", e)
 	}
 }
 func TestCorruptionAndTrailing(t *testing.T) {

@@ -99,3 +99,67 @@ func TestUniversalFullBackupHTTP(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 }
+
+func TestUniversalFullBackupHTTPReportsCaptureDiagnostics(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "outside")
+	if e := os.WriteFile(outside, []byte("x"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.Link(outside, filepath.Join(root, "app")); e != nil {
+		t.Fatal(e)
+	}
+	storeDir := filepath.Join(root, "store")
+	if e := os.Mkdir(storeDir, 0700); e != nil {
+		t.Fatal(e)
+	}
+	s := &universalBackupService{
+		store:      ub.Store{Root: root, Dir: storeDir},
+		nativeRead: func(context.Context) ([]byte, error) { return []byte("hostname fixture\n"), nil },
+	}
+	mux := http.NewServeMux()
+	s.register(mux)
+	key := strings.Repeat("cd", 32)
+	request := func(method, path, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, universalBackupAPI+path, strings.NewReader(body))
+		r.Header.Set(adminMutationAuthorizationHeader, adminMutationAuthorizationValue)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		return w
+	}
+	body := `{"confirm":"CAPTURE_LIVE_ENTWARE","key":"` + key + `"}`
+	if w := request("POST", "/full-capture", body); w.Code != 202 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	var job universalBackupJob
+	for {
+		w := request("GET", "/status", "")
+		var state struct {
+			Job  universalBackupJob `json:"job"`
+			Busy bool               `json:"busy"`
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &state) != nil {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		if !state.Busy {
+			job = state.Job
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timeout waiting for failed capture")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if job.State != "failed" || job.Error != "FULL_BACKUP_INVALID_OR_CHANGED" {
+		t.Fatal(job)
+	}
+	for _, want := range []string{"phase=capture", "hardlink scope", `path="opt/app"`, "nlink=2"} {
+		if !strings.Contains(job.ErrorDetail, want) {
+			t.Fatalf("missing %q in error detail: %q", want, job.ErrorDetail)
+		}
+	}
+	if strings.Contains(job.ErrorDetail, key) {
+		t.Fatal("recovery key leaked into error detail")
+	}
+}

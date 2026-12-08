@@ -3,8 +3,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -25,12 +27,47 @@ func TestNativeConfigBufferBound(t *testing.T) {
 		t.Fatal(n, e, b.overflow)
 	}
 }
+func TestNormalizeNativeCLI(t *testing.T) {
+	for _, tc := range []struct{ name, raw, want string }{
+		{"plain", "hostname Test\n", "hostname Test\n"},
+		{"no final LF", "hostname Test", "hostname Test\n"},
+		{"SGR reset", "hostname Test\n\x1b[m", "hostname Test\n"},
+		{"erase line", "hostname Test\ninterface Home\x1b[K", "hostname Test\ninterface Home\n"},
+		{"CRLF", "hostname Test\r\n\x1b[K", "hostname Test\r\n"},
+		{"empty", "", ""},
+		{"suffix only", "\x1b[m", ""},
+		{"unknown suffix", "hostname Test\x1b[H", ""},
+		{"interior ESC", "hostname Test\x1b[K\ninterface Home\n", ""},
+		{"repeated suffix", "hostname Test\x1b[m\x1b[K", ""},
+		{"parameterized suffix", "hostname Test\x1b[0m", ""},
+		{"truncated suffix", "hostname Test\x1b[", ""},
+		{"NUL", "hostname Test\x00\x1b[K", ""},
+		{"DEL", "hostname Test\x7f", ""},
+		{"no room for LF", strings.Repeat("a", ub.MaxNativeConfigBytes), ""},
+		{"oversized", strings.Repeat("a", ub.MaxNativeConfigBytes+1), ""},
+		{"limit with LF", strings.Repeat("a", ub.MaxNativeConfigBytes-1) + "\n", strings.Repeat("a", ub.MaxNativeConfigBytes-1) + "\n"},
+		{"limit with suffix", strings.Repeat("a", ub.MaxNativeConfigBytes-3) + "\x1b[K", strings.Repeat("a", ub.MaxNativeConfigBytes-3) + "\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte(tc.raw)
+			got, err := normalizeNativeCLI(raw)
+			if tc.want == "" {
+				if !errors.Is(err, ub.ErrNativeConfig) || got != nil || !bytes.Equal(raw, make([]byte, len(raw))) {
+					t.Fatal("invalid native output not rejected and cleared")
+				}
+			} else if err != nil || string(got) != tc.want {
+				t.Fatal("normalized output mismatch", err)
+			}
+		})
+	}
+}
+
 func TestNativeBackupHTTP(t *testing.T) {
 	root := t.TempDir()
 	key := strings.Repeat("ab", 32)
 	secret := "native-secret-unique"
 	s := &universalBackupService{store: ub.Store{Root: root, Dir: filepath.Join(root, "store")}, nativeRead: func(context.Context) ([]byte, error) {
-		return []byte("hostname Test\n!\n description " + secret + "\n"), nil
+		return normalizeNativeCLI([]byte("hostname Test\n!\n description " + secret + "\x1b[K"))
 	}}
 	mux := http.NewServeMux()
 	s.register(mux)

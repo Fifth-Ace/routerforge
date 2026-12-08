@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"time"
 
@@ -35,6 +36,39 @@ func (s *nativeStderr) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// normalizeNativeCLI removes at most one known, parameterless terminal
+// formatting suffix (SGR reset or erase to end of line). Never normalize a
+// supplied startup-config or imported archive. Unknown controls fail closed.
+func normalizeNativeCLI(data []byte) ([]byte, error) {
+	if len(data) == 0 || len(data) > ub.MaxNativeConfigBytes {
+		clear(data)
+		return nil, ub.ErrNativeConfig
+	}
+	if bytes.HasSuffix(data, []byte("\x1b[m")) || bytes.HasSuffix(data, []byte("\x1b[K")) {
+		clear(data[len(data)-3:])
+		data = data[:len(data)-3]
+	}
+	if len(data) == 0 {
+		return nil, ub.ErrNativeConfig
+	}
+	for _, c := range data {
+		if (c < 32 && c != '\r' && c != '\n' && c != '\t') || c == 127 {
+			clear(data)
+			return nil, ub.ErrNativeConfig
+		}
+	}
+	if data[len(data)-1] != '\n' {
+		if len(data) == ub.MaxNativeConfigBytes {
+			clear(data)
+			return nil, ub.ErrNativeConfig
+		}
+		// The production CLI buffer has the full bounded capacity, so this
+		// does not allocate another plaintext buffer on the router.
+		data = append(data, '\n')
+	}
+	return data, nil
+}
+
 func readKeeneticRunningConfig(parent context.Context) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
@@ -56,5 +90,5 @@ func readKeeneticRunningConfig(parent context.Context) ([]byte, error) {
 		clear(out.data)
 		return nil, ub.ErrNativeConfig
 	}
-	return out.data, nil
+	return normalizeNativeCLI(out.data)
 }

@@ -5,6 +5,7 @@ package universalbackup
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -117,6 +118,75 @@ func TestMigrationParserBounds(t *testing.T) {
 	for _, data := range []string{"", "Package: x\nStatus: install user installed\n", "Package: x\nVersion: 1\nStatus: install user surprise\n", migrationRecord("bad/name", "1", "all", "installed"), migrationRecord("x", "1\x00", "all", "installed"), migrationRecord("x", "1", "all", "installed") + "Package: y\nPackage: z\nStatus: install user installed\n"} {
 		if _, e := parseMigrationStatus(strings.NewReader(data)); e == nil {
 			t.Fatal("accepted invalid metadata")
+		}
+	}
+}
+
+// Regression for an Entware database with 100 stanzas, 97 installed and
+// three historical entries. Names and values are synthetic; no live DB used.
+func TestMigrationHistoricalDuplicateInventory(t *testing.T) {
+	ctx := context.Background()
+	s, _ := fixture(t)
+	var data strings.Builder
+	data.WriteString(migrationRecord("routerforge-dns", "0.9", "all", "config-files"))
+	data.WriteString(migrationRecord("routerforge-dns", "1.0", "all", "installed"))
+	data.WriteString(migrationRecord("routerforge-dns", "0.8", "all", "not-installed"))
+	data.WriteString(migrationRecord("routerforge-profiling", "1.0", "all", "installed"))
+	data.WriteString(migrationRecord("routerforge-profiling", "0.9", "all", "config-files"))
+	for i := 0; i < 95; i++ {
+		data.WriteString(migrationRecord(fmt.Sprintf("test-%03d", i), "1.0", "all", "installed"))
+	}
+	db := migrationDB(t, s, data.String())
+	inv, e := parseMigrationStatus(strings.NewReader(data.String()))
+	if e != nil || len(inv.packages) != 97 || inv.pending != 0 {
+		t.Fatal(inv, e)
+	}
+	r, e := s.CaptureRouterEncrypted(ctx, []string{db}, testKey, func(context.Context) ([]byte, error) { return []byte(nativeFixture), nil }, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	verified, _, report, e := s.InspectMigration(ctx, r.Archive.Name, testKey)
+	m := report.Summary
+	if e != nil || verified.SHA256 != r.SHA256 || m.SourceInventory != "available" || m.TargetInventory != "available" || m.SourcePackages != 97 || m.TargetPackages != 97 || m.Matched != 97 || m.SourcePending != 0 || m.TargetPending != 0 || m.Missing != 0 || m.TargetOnly != 0 || !m.RunningConfig {
+		t.Fatal(m, e)
+	}
+}
+
+func TestMigrationDuplicateActiveRejected(t *testing.T) {
+	for _, pair := range [][2]string{{"installed", "installed"}, {"installed", "unpacked"}, {"half-installed", "installed"}, {"unpacked", "half-configured"}} {
+		t.Run(pair[0]+"-"+pair[1], func(t *testing.T) {
+			for _, v := range []string{"1", "2"} {
+				data := migrationRecord("x", "1", "all", pair[0]) + migrationRecord("x", v, "all", pair[1])
+				if _, e := parseMigrationStatus(strings.NewReader(data)); e == nil {
+					t.Fatal("ambiguous active records accepted")
+				}
+			}
+		})
+	}
+}
+
+func TestMigrationHistoricalRecordsBound(t *testing.T) {
+	row := migrationRecord("x", "1", "all", "config-files")
+	for _, n := range []int{migrationPackageLimit, migrationPackageLimit + 1} {
+		inv, e := parseMigrationStatus(strings.NewReader(strings.Repeat(row, n)))
+		if n == migrationPackageLimit {
+			if e != nil || len(inv.packages) != 0 || inv.pending != 0 {
+				t.Fatal(inv, e)
+			}
+		} else if e == nil {
+			t.Fatal("record bound bypassed")
+		}
+	}
+}
+
+func TestMigrationHistoricalAndPending(t *testing.T) {
+	for _, data := range []string{
+		migrationRecord("x", "1", "all", "config-files") + migrationRecord("x", "2", "all", "unpacked"),
+		migrationRecord("x", "2", "all", "unpacked") + migrationRecord("x", "1", "all", "not-installed"),
+	} {
+		inv, e := parseMigrationStatus(strings.NewReader(data))
+		if e != nil || inv.pending != 1 || len(inv.packages) != 0 {
+			t.Fatal(inv, e)
 		}
 	}
 }

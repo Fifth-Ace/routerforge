@@ -31,7 +31,10 @@ type migrationInventory struct {
 // A valid inventory may contain non-installed records and unknown architecture.
 func parseMigrationStatus(r io.Reader) (migrationInventory, error) {
 	var out migrationInventory
-	seen := map[string]bool{}
+	// Historical non-installed stanzas can coexist with a current package.
+	// Count every stanza against the bound, but reject ambiguous active states.
+	active := map[string]bool{}
+	records := 0
 	fields := map[string]string{}
 	stanza := false
 	flush := func() error {
@@ -40,10 +43,16 @@ func parseMigrationStatus(r io.Reader) (migrationInventory, error) {
 		}
 		name, version, arch := fields["Package"], fields["Version"], fields["Architecture"]
 		status := strings.Fields(fields["Status"])
-		if !packageName.MatchString(name) || seen[name] || len(status) != 3 || len(seen) >= migrationPackageLimit {
+		if !packageName.MatchString(name) || len(status) != 3 || records >= migrationPackageLimit {
 			return ErrSource
 		}
-		seen[name] = true
+		records++
+		if status[2] != "not-installed" && status[2] != "config-files" {
+			if active[name] {
+				return ErrSource
+			}
+			active[name] = true
+		}
 		switch status[2] {
 		case "installed":
 			if !migrationToken.MatchString(version) || (arch != "" && !migrationToken.MatchString(arch)) {
@@ -95,7 +104,7 @@ func parseMigrationStatus(r io.Reader) (migrationInventory, error) {
 	if e := flush(); e != nil {
 		return migrationInventory{}, e
 	}
-	if len(seen) == 0 {
+	if records == 0 {
 		return migrationInventory{}, ErrSource
 	}
 	sort.Slice(out.packages, func(i, j int) bool { return out.packages[i].name < out.packages[j].name })

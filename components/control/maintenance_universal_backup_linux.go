@@ -33,6 +33,9 @@ type universalBackupJob struct {
 	Bytes                int64                    `json:"bytes"`
 	Error                string                   `json:"error,omitempty"`
 	Result               *ub.Result               `json:"result,omitempty"`
+	Full                 *ub.FullArchiveResult    `json:"full,omitempty"`
+	Phase                string                   `json:"phase,omitempty"`
+	BytesPerSecond       int64                    `json:"bytes_per_second,omitempty"`
 	Recovery             *ub.RecoveryResult       `json:"recovery,omitempty"`
 	ApplyPlan            *ub.ApplyPlan            `json:"apply_plan,omitempty"`
 	DirectoryPreparation *ub.DirectoryPreparation `json:"directory_preparation,omitempty"`
@@ -79,6 +82,10 @@ func (s *universalBackupService) register(mux *http.ServeMux) {
 	mux.HandleFunc(universalBackupAPI+"/preview", adminFileAccessOnly(false, s.previewPage))
 	mux.HandleFunc(universalBackupAPI+"/migration", adminFileAccessOnly(false, s.migrationPage))
 	mux.HandleFunc(universalBackupAPI+"/upload", mutationOnly(s.upload))
+	for _, op := range []string{"full-capture", "full-verify", "full-delete"} {
+		op := op
+		mux.HandleFunc(universalBackupAPI+"/"+op, mutationOnly(func(w http.ResponseWriter, r *http.Request) { s.fullAction(w, r, op) }))
+	}
 	for _, op := range []string{"capture", "verify", "cancel", "save-profile", "delete-profile", "delete", "export", "import", "inspect", "restore-stage", "apply-preview", "apply", "apply-prepare-dirs", "apply-rollback", "apply-forget"} {
 		op := op
 		mux.HandleFunc(universalBackupAPI+"/"+op, mutationOnly(func(w http.ResponseWriter, r *http.Request) { s.action(w, r, op) }))
@@ -128,6 +135,7 @@ func (s *universalBackupService) status(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, 200, map[string]any{"job": job, "busy": true})
 		return
 	}
+	full, fe := s.store.FullList()
 	rows, e := s.store.List()
 	profiles, pe := s.store.Profiles()
 	if e != nil || pe != nil {
@@ -136,7 +144,7 @@ func (s *universalBackupService) status(w http.ResponseWriter, r *http.Request) 
 	}
 	journals, je := s.store.ApplyJournals()
 	stages, se := s.store.RecoveryStages()
-	writeJSON(w, 200, map[string]any{"job": job, "busy": false, "archives": rows, "profiles": profiles, "apply_journals": journals, "apply_journals_error": je != nil, "recovery_stages": stages, "recovery_stages_error": se != nil})
+	writeJSON(w, 200, map[string]any{"job": job, "busy": false, "archives": rows, "profiles": profiles, "apply_journals": journals, "apply_journals_error": je != nil, "recovery_stages": stages, "recovery_stages_error": se != nil, "full_archives": full, "full_storage_error": fe != nil})
 }
 func (s *universalBackupService) discover(w http.ResponseWriter, r *http.Request) {
 	if r.URL.RawQuery != "" {
@@ -171,7 +179,13 @@ func (s *universalBackupService) download(w http.ResponseWriter, r *http.Request
 		return
 	}
 	name := q.Get("name")
-	f, e := s.store.Open(name)
+	var f *os.File
+	var e error
+	if ub.IsFullArchive(name) {
+		f, e = s.store.FullOpen(name)
+	} else {
+		f, e = s.store.Open(name)
+	}
 	if e != nil {
 		writeJSON(w, 404, map[string]string{"error": "BACKUP_NOT_FOUND"})
 		return
@@ -182,7 +196,7 @@ func (s *universalBackupService) download(w http.ResponseWriter, r *http.Request
 		writeJSON(w, 409, map[string]string{"error": "BACKUP_STORAGE_UNAVAILABLE"})
 		return
 	}
-	if ub.Encrypted(name) {
+	if ub.Encrypted(name) || ub.IsFullArchive(name) {
 		w.Header().Set("Content-Type", "application/octet-stream")
 	} else {
 		w.Header().Set("Content-Type", "application/gzip")

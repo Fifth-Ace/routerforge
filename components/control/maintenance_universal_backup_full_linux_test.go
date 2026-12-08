@@ -1,0 +1,101 @@
+//go:build linux
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	ub "github.com/Fifth-Ace/routerforge/internal/platform/universalbackup"
+)
+
+func TestUniversalFullBackupHTTP(t *testing.T) {
+	root := t.TempDir()
+	if e := os.WriteFile(filepath.Join(root, "app"), []byte("data"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	s := &universalBackupService{store: ub.Store{Root: root, Dir: filepath.Join(root, "store")}, nativeRead: func(context.Context) ([]byte, error) { return []byte("hostname fixture\n"), nil }}
+	mux := http.NewServeMux()
+	s.register(mux)
+	key := strings.Repeat("ab", 32)
+	request := func(method, path, body string, auth bool, rng string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, universalBackupAPI+path, strings.NewReader(body))
+		if auth {
+			r.Header.Set(adminMutationAuthorizationHeader, adminMutationAuthorizationValue)
+		}
+		if rng != "" {
+			r.Header.Set("Range", rng)
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		return w
+	}
+	body := `{"confirm":"CAPTURE_LIVE_ENTWARE","key":"` + key + `"}`
+	if w := request("POST", "/full-capture", body, false, ""); w.Code != 403 {
+		t.Fatal(w.Code)
+	}
+	if w := request("GET", "/full-capture", "", true, ""); w.Code != 405 {
+		t.Fatal(w.Code)
+	}
+	if w := request("POST", "/full-capture", `{"confirm":"CAPTURE_LIVE_ENTWARE"}`, true, ""); w.Code != 400 {
+		t.Fatal(w.Code)
+	}
+	if w := request("POST", "/full-capture", body, true, ""); w.Code != 202 || strings.Contains(w.Body.String(), key) {
+		t.Fatal(w.Code)
+	}
+	wait := func() universalBackupJob {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			w := request("GET", "/status", "", true, "")
+			var state struct {
+				Job  universalBackupJob `json:"job"`
+				Busy bool               `json:"busy"`
+			}
+			if w.Code != 200 || strings.Contains(w.Body.String(), key) || json.Unmarshal(w.Body.Bytes(), &state) != nil {
+				t.Fatal(w.Code)
+			}
+			if !state.Busy {
+				return state.Job
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("timeout")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	job := wait()
+	if job.State != "full_verified" || job.Full == nil || job.Result != nil || !job.Full.Native || job.Full.Consistency != "live-filewise-not-snapshot" {
+		t.Fatal(job)
+	}
+	name := job.Full.Archive.Name
+	if w := request("GET", "/download?name="+name, "", false, ""); w.Code != 403 {
+		t.Fatal(w.Code)
+	}
+	w := request("GET", "/download?name="+name, "", true, "bytes=0-10")
+	if w.Code != 206 || w.Body.Len() != 11 || w.Header().Get("Content-Type") != "application/octet-stream" {
+		t.Fatal(w.Code, w.Header())
+	}
+	if w = request("POST", "/inspect", `{"confirm":"INSPECT_BACKUP","name":"`+name+`","key":"`+key+`"}`, true, ""); w.Code != 400 {
+		t.Fatal("legacy inspect accepted", w.Code)
+	}
+	if w = request("POST", "/full-verify", `{"confirm":"VERIFY_FULL_BACKUP","name":"`+name+`","key":"`+key+`"}`, true, ""); w.Code != 202 {
+		t.Fatal(w.Code)
+	}
+	if verify := wait(); verify.State != "full_verified" || verify.Full == nil || verify.Full.SHA256 != job.Full.SHA256 {
+		t.Fatal(verify)
+	}
+	if w = request("POST", "/full-delete", `{"confirm":"DELETE_FULL_BACKUP","name":"`+name+`"}`, true, ""); w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+	if w = request("GET", "/download?name="+name, "", true, ""); w.Code != 404 {
+		t.Fatal(w.Code)
+	}
+}

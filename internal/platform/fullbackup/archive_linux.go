@@ -385,7 +385,13 @@ func (c *capture) visit(f, parent *os.File, name, leaf string) error {
 				return ErrInvalid
 			}
 			n, e := io.CopyN(&fileProgress{w: c.tw, base: c.r.Bytes, entries: c.r.Entries, progress: c.opt.Progress}, reader{c.ctx, d}, h.Size)
-			if e != nil || n != h.Size {
+			if e != nil {
+				if errors.Is(e, io.EOF) || errors.Is(e, io.ErrUnexpectedEOF) {
+					return ErrInvalid
+				}
+				return e
+			}
+			if n != h.Size {
 				return ErrInvalid
 			}
 			var b [1]byte
@@ -718,8 +724,14 @@ func Verify(ctx context.Context, src io.Reader, b Budget, progress Progress) (Re
 			}
 			seen[h.Name] = m
 		}
-		n, e := io.Copy(io.Discard, reader{ctx, tr})
-		if e != nil || n != h.Size {
+		n, e := io.Copy(&fileProgress{w: io.Discard, base: r.Bytes, entries: r.Entries, progress: progress}, reader{ctx, tr})
+		if e != nil {
+			if ctx.Err() != nil {
+				return zero, ctx.Err()
+			}
+			return zero, ErrInvalid
+		}
+		if n != h.Size {
 			return zero, ErrInvalid
 		}
 		r.Entries++

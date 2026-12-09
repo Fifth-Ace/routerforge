@@ -43,7 +43,7 @@ func TestFullStoreExcludesVolatileEntwareTmp(t *testing.T) {
 	if e := os.WriteFile(filepath.Join(tmp, "transient"), []byte("volatile"), 0600); e != nil {
 		t.Fatal(e)
 	}
-	excludes, e := s.fullExclusions()
+	excludes, e := s.fullExclusions(true)
 	if e != nil {
 		t.Fatal(e)
 	}

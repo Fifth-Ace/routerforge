@@ -19,3 +19,42 @@ This is live-filewise-not-snapshot; consistency across files, SQLite/WAL, third-
 
 ## Acceptance
 Local isolated Go fixture uses actual full codec/adapter, exact r1598 AES-GCM code and a subset helper fixture. 4 new storage tests plus 9 codec regressions; full repo Go tests, HTTP Range/auth tests and mocked Chromium RU/EN are required gates on checkout/CI. No hardware capture has run. The same V4 runner uses exact source allowlist and CI watch; direct HTTPS asset download fallback with metadata digests (only on transport failure). No new dependencies.
+
+
+## RFF V2 — RouterForge Full Backup
+
+RFF is RouterForge's versioned full file-wise backup format. Preview and private extraction work on local copies of RFF. A private extraction is not an Entware installation or a firmware/configuration restore.
+
+### Container
+
+| Field | Representation |
+|---|---|
+| Signature | ASCII RFRFF followed by LF (six bytes total) |
+| Version | One byte, 2 |
+| Compression | One byte, 1 for Zstandard |
+| Compression preset | One byte, 2 for Fast, 6 for Balanced, 17 for Maximum |
+| Protection | One byte, 0 for SHA-256 integrity, 1 for AES-256-GCM |
+| Record envelope | RFUB-ENC-1 followed by LF and 32 random salt bytes |
+| Payload | Zstd-compressed full-backup TAR records with a format marker, validated metadata, omission records, optional KeeneticOS config and a final manifest summary |
+
+The signature field is exactly six bytes including the LF. The four one-byte fields are immediately after the signature. Unknown versions and algorithm values are rejected. The header is readable without a key. The header and record sequence are bound to each protection mode. In encrypted mode the outer header is included in key derivation; in unencrypted mode it is included in each checksum.
+
+An envelope record starts with a big-endian uint32 plaintext length, followed by up to 64 KiB of payload and its protection bytes. The nonce uses the implicit uint64 record index. All records except the last nonempty record must be full size. The empty terminal record is mandatory and must be followed by physical EOF. The AAD contains the envelope header, index and length. AES-GCM records carry a 16-byte tag. Unencrypted records carry SHA-256 over the outer header, record AAD and payload. The archive digest displayed in Admin is SHA-256 over the entire container.
+
+### Compression and key
+
+The pure-Go klauspost/compress encoder maps the numeric presets to SpeedFastest, SpeedBetterCompression and SpeedBestCompression, respectively. They are encoder presets rather than exact reference libzstd tuning. Balanced is the default. One encoder or decoder worker is used and the Zstd window is at most 1 MiB. The encoder can emit raw Zstd blocks for incompressible data instead of expanding those blocks. An archive as a whole can still be larger because of metadata and record overhead.
+
+Maximum requires at least 64 MiB of available memory. Unencrypted full captures omit the schedule store because it can contain existing recovery keys.
+
+Encrypted archives use the existing randomly generated 256-bit recovery key (64 hex characters). HKDF-SHA256 with a fresh 32-byte archive salt derives an AES-256 key, with the V2 header included in the expand input. The first encrypted record is authenticated before Zstd sees the payload. Keep the key separately from the archive. Encryption is enabled by default and can be turned off explicitly.
+
+A checksum detects accidental damage. With no secret, a party that can replace the archive can also recompute its checksums. Authentication uses a secret to establish that records and critical header fields have not been tampered with. Encryption also hides the contents, including configuration data. An unencrypted RFF exposes that data to anyone with the file.
+
+### Import and recovery
+
+Browser upload recognises RFF V2, legacy RFF, RFUB and TAR.GZ by content and is limited to 2 GiB + 64 MiB. Legacy RFF and RFUB share an outer signature and are distinguished by a bounded authenticated probe of the inner payload. A file already on the authorized Entware mount also uses content-based detection and can exceed the browser upload limit within the full-backup budget. The existing external USB/SMB workflow retains its RFUB contract. Independently of the filename, an encrypted upload requires its key. The upload key prefix is kept outside the stored archive. A full upload is verified before it becomes visible in the list. An archive stored as RFF can be exported through the standard full download endpoint.
+
+Preview verifies the entire RFF and shows the first 100 paths, their sizes and whether /opt/tmp has an explicit omission record. Extract to private staging is a separate action bound to the preview's archive digest. It revalidates the archive and extracts only ordinary files and directories under the backup store, using private permissions. Links, special files, native configuration, ownership, saved permissions and xattrs are never applied. There is no live recovery action for an RFF. Staging is limited to four retained directories. Manage those directories separately from the original archives.
+
+Legacy RFF uses the RFUB-ENC-1 envelope with a gzip-compressed full payload. Its header and key contract remain readable. The backend retains archive size, entry and metadata budgets, rejects duplicate or unsafe paths and bounds decoded volume. Cancelled or rejected work does not publish an archive or a staging directory.

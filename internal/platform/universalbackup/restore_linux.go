@@ -87,6 +87,49 @@ func (s Store) ImportLocal(ctx context.Context, source, key string, progress Pro
 	}, progress)
 }
 
+// ImportLocalDetected imports by content from the authorized Entware mount.
+func (s Store) ImportLocalDetected(ctx context.Context, source, key string, progress Progress, fullProgress FullProgress) (Result, FullArchiveResult, error) {
+	var zero Result
+	var full FullArchiveResult
+	if _, err := Normalize(s.Root, []string{source}, s.Dir); err != nil {
+		return zero, full, err
+	}
+	f, err := selected(s.Root, source)
+	if err != nil {
+		return zero, full, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() || st.Size() <= 0 {
+		return zero, full, ErrSource
+	}
+	r, err := os.Open(fdPath(f))
+	if err != nil {
+		return zero, full, err
+	}
+	defer r.Close()
+	check := func() error {
+		after, err := f.Stat()
+		if err != nil || !same(st, after) {
+			return ErrSource
+		}
+		return nil
+	}
+	format, stream, err := DetectBackupUpload(contextReader{ctx, r}, key)
+	if err != nil {
+		return zero, full, err
+	}
+	if format == "rff" {
+		full, err = s.importFull(ctx, stream, key, st.Size(), check, fullProgress)
+		return zero, full, err
+	}
+	if st.Size() > MaxArchiveBytes {
+		return zero, full, ErrLimit
+	}
+	result, err := s.importReader(ctx, "local."+format, key, stream, st.Size(), check, progress)
+	return result, full, err
+}
+
 // ImportReader accepts an already authorized, bounded input. The caller must
 // propagate any source/transport failure before EOF. No partial is published.
 func (s Store) ImportReader(ctx context.Context, name, key string, reader io.Reader, progress Progress) (Result, error) {

@@ -508,6 +508,16 @@ func record(t *tar.Writer, n string, v []byte) error {
 // Capture takes a pinned, already inspected directory descriptor. It never follows
 // symlinks or traverses nested mount IDs. On error there is no final receipt.
 func Capture(ctx context.Context, root *os.File, dst io.Writer, opt Options) (Result, error) {
+	gz, _ := gzip.NewWriterLevel(dst, gzip.BestSpeed)
+	result, err := CaptureTar(ctx, root, gz, opt)
+	if err != nil {
+		return Result{}, err
+	}
+	return result, gz.Close()
+}
+
+// CaptureTar writes the validated full-backup payload independent of compression.
+func CaptureTar(ctx context.Context, root *os.File, dst io.Writer, opt Options) (Result, error) {
 	var zero Result
 	if !opt.Budget.valid() || len(opt.Exclude) > 1024 || len(opt.Native) > 1<<20 {
 		return zero, ErrBudget
@@ -527,11 +537,7 @@ func Capture(ctx context.Context, root *os.File, dst io.Writer, opt Options) (Re
 	if e != nil {
 		return zero, e
 	}
-	gz, e := gzip.NewWriterLevel(dst, gzip.BestSpeed)
-	if e != nil {
-		return zero, e
-	}
-	tw := tar.NewWriter(gz)
+	tw := tar.NewWriter(dst)
 	if e = record(tw, marker, []byte(consistency)); e != nil {
 		return zero, e
 	}
@@ -571,9 +577,6 @@ func Capture(ctx context.Context, root *os.File, dst io.Writer, opt Options) (Re
 		return zero, e
 	}
 	if e = tw.Close(); e != nil {
-		return zero, e
-	}
-	if e = gz.Close(); e != nil {
 		return zero, e
 	}
 	return c.r, nil
@@ -660,9 +663,32 @@ func readRecord(tr *tar.Reader, h *tar.Header, n string, max int64) ([]byte, err
 	return io.ReadAll(tr)
 }
 
+// HasLegacyMarker distinguishes full captures from RFUB archives sharing
+// the legacy encryption envelope. It is only a routing hint.
+func HasLegacyMarker(src io.Reader) (bool, error) {
+	gz, err := gzip.NewReader(src)
+	if err != nil {
+		return false, err
+	}
+	defer gz.Close()
+	h, err := tar.NewReader(gz).Next()
+	if err != nil {
+		return false, err
+	}
+	return h.Name == marker, nil
+}
+
 // Verify parses the complete stream, including gzip checksum and physical EOF.
 // A caller must also authenticate its encryption envelope to EOF.
 func Verify(ctx context.Context, src io.Reader, b Budget, progress Progress) (Result, error) {
+	return VerifyGzipEntries(ctx, src, b, progress, nil)
+}
+
+// EntryVisitor runs only after a header has passed structural checks.
+// The visitor selects a destination for file bytes. A nil writer discards them.
+type EntryVisitor func(h *tar.Header) (io.WriteCloser, error)
+
+func VerifyGzipEntries(ctx context.Context, src io.Reader, b Budget, progress Progress, visit EntryVisitor) (Result, error) {
 	var zero Result
 	if !b.valid() {
 		return zero, ErrBudget
@@ -674,12 +700,32 @@ func Verify(ctx context.Context, src io.Reader, b Budget, progress Progress) (Re
 	}
 	defer gz.Close()
 	gz.Multistream(false)
+	result, e := VerifyTarEntries(ctx, gz, b, progress, visit)
+	if e != nil {
+		return zero, e
+	}
+	if _, e = br.ReadByte(); e != io.EOF {
+		return zero, ErrInvalid
+	}
+	return result, nil
+}
+
+// VerifyTar validates every entry and consumes the complete decompressed stream.
+func VerifyTar(ctx context.Context, src io.Reader, b Budget, progress Progress) (Result, error) {
+	return VerifyTarEntries(ctx, src, b, progress, nil)
+}
+
+func VerifyTarEntries(ctx context.Context, src io.Reader, b Budget, progress Progress, visit EntryVisitor) (Result, error) {
+	var zero Result
+	if !b.valid() {
+		return zero, ErrBudget
+	}
 	// Bound decompressed framing overhead as well as payload. Budget values cannot overflow.
 	max := b.Bytes + b.Metadata*4 + int64(b.Entries)*4096 + 1<<20
 	if max < b.Bytes {
 		return zero, ErrBudget
 	}
-	lr := &io.LimitedReader{R: reader{ctx, gz}, N: max}
+	lr := &io.LimitedReader{R: reader{ctx, src}, N: max}
 	tr := tar.NewReader(lr)
 	h, e := tr.Next()
 	if e != nil {
@@ -769,7 +815,26 @@ func Verify(ctx context.Context, src io.Reader, b Budget, progress Progress) (Re
 			}
 			seen[h.Name] = m
 		}
-		n, e := io.Copy(&fileProgress{w: io.Discard, base: r.Bytes, entries: r.Entries, progress: progress}, reader{ctx, tr})
+		var dst io.WriteCloser
+		var output io.Writer = io.Discard
+		if visit != nil && h.Name != nativeName {
+			dst, e = visit(h)
+			if e != nil {
+				return zero, e
+			}
+			if dst != nil {
+				output = dst
+			}
+		}
+		n, e := io.Copy(&fileProgress{w: output, base: r.Bytes, entries: r.Entries, progress: progress}, reader{ctx, tr})
+		if dst != nil {
+			if closeErr := dst.Close(); e == nil {
+				e = closeErr
+			}
+			if e != nil {
+				return zero, e
+			}
+		}
 		if e != nil {
 			if ctx.Err() != nil {
 				return zero, ctx.Err()
@@ -790,9 +855,6 @@ func Verify(ctx context.Context, src io.Reader, b Budget, progress Progress) (Re
 	}
 	var x [1]byte
 	if n, e := lr.Read(x[:]); n != 0 || e != io.EOF || lr.N == 0 {
-		return zero, ErrInvalid
-	}
-	if _, e = br.ReadByte(); e != io.EOF {
 		return zero, ErrInvalid
 	}
 	if e = ctx.Err(); e != nil {

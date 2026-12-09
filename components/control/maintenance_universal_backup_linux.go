@@ -35,6 +35,8 @@ type universalBackupJob struct {
 	ErrorDetail          string                   `json:"error_detail,omitempty"`
 	Result               *ub.Result               `json:"result,omitempty"`
 	Full                 *ub.FullArchiveResult    `json:"full,omitempty"`
+	FullPreview          *ub.RFFPreview           `json:"full_preview,omitempty"`
+	FullStage            string                   `json:"full_stage,omitempty"`
 	Phase                string                   `json:"phase,omitempty"`
 	BytesPerSecond       int64                    `json:"bytes_per_second,omitempty"`
 	Recovery             *ub.RecoveryResult       `json:"recovery,omitempty"`
@@ -83,7 +85,7 @@ func (s *universalBackupService) register(mux *http.ServeMux) {
 	mux.HandleFunc(universalBackupAPI+"/preview", adminFileAccessOnly(false, s.previewPage))
 	mux.HandleFunc(universalBackupAPI+"/migration", adminFileAccessOnly(false, s.migrationPage))
 	mux.HandleFunc(universalBackupAPI+"/upload", mutationOnly(s.upload))
-	for _, op := range []string{"full-capture", "full-verify", "full-delete"} {
+	for _, op := range []string{"full-capture", "full-verify", "full-preview", "full-stage", "full-delete"} {
 		op := op
 		mux.HandleFunc(universalBackupAPI+"/"+op, mutationOnly(func(w http.ResponseWriter, r *http.Request) { s.fullAction(w, r, op) }))
 	}
@@ -251,8 +253,9 @@ func (s *universalBackupService) action(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	// Keys are accepted only in the POST body for encrypted capture/verify/export.
-	requiresKey := op == "capture" && expected == "BACKUP_ENCRYPTED_LOCAL" || (op == "verify" || op == "export" || op == "inspect" || op == "restore-stage") && ub.Encrypted(q.Name) || op == "import" && (strings.HasSuffix(q.Source, ".rfub") || ub.Encrypted(q.Name))
-	if requiresKey && !ub.ValidKey(q.Key) || !requiresKey && q.Key != "" || op != "export" && op != "import" && q.MountID != "" || op == "export" && (!ub.Encrypted(q.Name) || !recoveryMountRE.MatchString(q.MountID)) || op != "import" && q.Source != "" || op != "restore-stage" && op != "apply" && op != "apply-prepare-dirs" && q.Digest != "" || op != "restore-stage" && q.All {
+	requiresKey := op == "capture" && expected == "BACKUP_ENCRYPTED_LOCAL" || (op == "verify" || op == "export" || op == "inspect" || op == "restore-stage") && ub.Encrypted(q.Name) || op == "import" && q.MountID != ""
+	allowsKey := op == "import" && q.MountID == ""
+	if requiresKey && !ub.ValidKey(q.Key) || !requiresKey && q.Key != "" && (!allowsKey || !ub.ValidKey(q.Key)) || op != "export" && op != "import" && q.MountID != "" || op == "export" && (!ub.Encrypted(q.Name) || !recoveryMountRE.MatchString(q.MountID)) || op != "import" && q.Source != "" || op != "restore-stage" && op != "apply" && op != "apply-prepare-dirs" && q.Digest != "" || op != "restore-stage" && q.All {
 		writeJSON(w, 400, map[string]string{"error": "INVALID_ENCRYPTION_KEY_OR_DESTINATION"})
 		return
 	}
@@ -301,7 +304,7 @@ func (s *universalBackupService) action(w http.ResponseWriter, r *http.Request, 
 				writeJSON(w, 400, map[string]string{"error": "INVALID_IMPORT_SOURCE"})
 				return
 			}
-		} else if q.Name != "" || q.Source == "" || !(strings.HasSuffix(q.Source, ".tar.gz") || strings.HasSuffix(q.Source, ".rfub")) {
+		} else if q.Name != "" || q.Source == "" {
 			writeJSON(w, 400, map[string]string{"error": "INVALID_IMPORT_SOURCE"})
 			return
 		}
@@ -356,6 +359,7 @@ func (s *universalBackupService) action(w http.ResponseWriter, r *http.Request, 
 func (s *universalBackupService) work(ctx context.Context, cancel context.CancelFunc, op string, q universalBackupRequest) {
 	defer cancel()
 	var result ub.Result
+	var full ub.FullArchiveResult
 	var manifest ub.Manifest
 	var migration ub.MigrationReport
 	var recovery ub.RecoveryResult
@@ -387,7 +391,12 @@ func (s *universalBackupService) work(ctx context.Context, cancel context.Cancel
 		if q.MountID != "" {
 			result, e = s.importExternal(ctx, q, progress)
 		} else {
-			result, e = s.store.ImportLocal(ctx, q.Source, q.Key, progress)
+			result, full, e = s.store.ImportLocalDetected(ctx, q.Source, q.Key, progress, func(phase string, n int, b int64) {
+				s.mu.Lock()
+				s.job.Kind, s.job.Phase = "full-import", phase
+				s.job.Entries, s.job.Bytes = n, b
+				s.mu.Unlock()
+			})
 		}
 	} else if op == "inspect" {
 		result, manifest, migration, e = s.store.InspectMigration(ctx, q.Name, q.Key)
@@ -445,6 +454,8 @@ func (s *universalBackupService) work(ctx context.Context, cancel context.Cancel
 			s.job.Error = "BACKUP_PUBLICATION_UNCERTAIN"
 		case errors.Is(e, ub.ErrNativeConfig):
 			s.job.Error = "BACKUP_KEENETICOS_CONFIG_UNAVAILABLE"
+		case errors.Is(e, ub.ErrRFFFormat), errors.Is(e, ub.ErrRFFVersion), errors.Is(e, ub.ErrRFFIntegrity), errors.Is(e, ub.ErrFullSpace), errors.Is(e, ub.ErrFullMemory):
+			s.job.Error = ub.FullErrorCode(e)
 		case errors.Is(e, ub.ErrEncryption):
 			s.job.Error = "BACKUP_INVALID_KEY_OR_ENCRYPTED_ARCHIVE"
 		case errors.Is(e, ub.ErrLimit):
@@ -482,6 +493,12 @@ func (s *universalBackupService) work(ctx context.Context, cancel context.Cancel
 		s.preview = manifest.Entries
 		s.migration = migration.Rows
 		s.job.Migration = &migration.Summary
+	}
+	if full.Archive.Name != "" {
+		s.job.Kind, s.job.State, s.job.Phase = "full-import", "full_verified", "complete"
+		s.job.Full = &full
+		s.job.Entries, s.job.Bytes = full.Entries, full.Bytes
+		return
 	}
 	s.job.State = "verified"
 	if result.Skipped > 0 {

@@ -50,9 +50,11 @@ func (s *universalBackupService) upload(w http.ResponseWriter, r *http.Request) 
 	s.mu.Unlock()
 
 	var result ub.Result
+	var full ub.FullArchiveResult
+	var format string
 	var key string
 	// No key in a URL, header, journal or log. The RFUB prefix is not stored.
-	if in.Format == "rfub" {
+	if in.Format == "rfub" || in.Format == "auto-key" {
 		var prefix [backupupload.KeyBytes]byte
 		_, e = io.ReadFull(stream.Body, prefix[:])
 		if e == nil {
@@ -64,7 +66,26 @@ func (s *universalBackupService) upload(w http.ResponseWriter, r *http.Request) 
 		clear(prefix[:])
 	}
 	if e == nil {
-		result, e = s.store.ImportReaderExact(stream.Context(), "upload."+in.Format, key, stream.Body, in.ArchiveBytes, func(n int, b int64) { s.mu.Lock(); s.job.Entries = n; s.job.Bytes = b; s.mu.Unlock() })
+		var archive io.Reader
+		format, archive, e = ub.DetectBackupUpload(stream.Body, key)
+		if e == nil {
+			if format == "rff" {
+				s.mu.Lock()
+				s.job.Kind = "full-import"
+				s.mu.Unlock()
+				full, e = s.store.FullImportExact(stream.Context(), archive, key, in.ArchiveBytes, func(phase string, n int, b int64) {
+					s.mu.Lock()
+					s.job.Phase, s.job.Entries, s.job.Bytes = phase, n, b
+					s.mu.Unlock()
+				})
+			} else {
+				result, e = s.store.ImportReaderExact(stream.Context(), "upload."+format, key, archive, in.ArchiveBytes, func(n int, b int64) {
+					s.mu.Lock()
+					s.job.Entries, s.job.Bytes = n, b
+					s.mu.Unlock()
+				})
+			}
+		}
 	}
 	key = ""
 	s.mu.Lock()
@@ -77,6 +98,8 @@ func (s *universalBackupService) upload(w http.ResponseWriter, r *http.Request) 
 			s.job.Error = "BACKUP_CANCELLED"
 		case errors.Is(stream.Context().Err(), context.DeadlineExceeded):
 			s.job.Error = "BACKUP_TIMEOUT"
+		case errors.Is(e, ub.ErrRFFFormat), errors.Is(e, ub.ErrRFFVersion), errors.Is(e, ub.ErrRFFIntegrity), errors.Is(e, ub.ErrFullSpace), errors.Is(e, ub.ErrFullMemory):
+			s.job.Error = ub.FullErrorCode(e)
 		case errors.Is(e, ub.ErrEncryption):
 			s.job.Error = "BACKUP_INVALID_KEY_OR_ENCRYPTED_ARCHIVE"
 		case errors.Is(e, ub.ErrLimit):
@@ -89,6 +112,15 @@ func (s *universalBackupService) upload(w http.ResponseWriter, r *http.Request) 
 		job := s.job
 		s.mu.Unlock()
 		writeJSON(w, 409, job)
+		return
+	}
+	if format == "rff" {
+		s.job.State, s.job.Phase = "full_verified", "complete"
+		s.job.Full = &full
+		s.job.Entries, s.job.Bytes = full.Entries, full.Bytes
+		job := s.job
+		s.mu.Unlock()
+		writeJSON(w, 200, job)
 		return
 	}
 	s.job.State = "verified"

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	fb "github.com/Fifth-Ace/routerforge/internal/platform/fullbackup"
 )
@@ -29,9 +30,15 @@ const fullReserve int64 = 64 << 20
 const fullListingLimit = 256
 
 type FullArchiveResult struct {
-	Archive Archive `json:"archive"`
+	DurationMS int64   `json:"duration_ms,omitempty"`
+	Archive    Archive `json:"archive"`
 	FullResult
 }
+type FullArchiveInfo struct {
+	Archive
+	Format *RFFFormat `json:"format,omitempty"`
+}
+
 type FullProgress func(phase string, entries int, bytes int64)
 
 func IsFullArchive(name string) bool { return fullArchiveName.MatchString(name) }
@@ -160,7 +167,7 @@ func (w *fullSpaceWriter) Write(p []byte) (int, error) {
 	w.since += int64(n)
 	return n, e
 }
-func (s Store) fullExclusions() ([]string, error) {
+func (s Store) fullExclusions(encrypted bool) ([]string, error) {
 	d, e := s.dir(false)
 	if e != nil {
 		return nil, e
@@ -178,7 +185,7 @@ func (s Store) fullExclusions() ([]string, error) {
 	for {
 		names, er := d.Readdirnames(128)
 		for _, name := range names {
-			if name == "profiles.json" || name == "schedules.json" {
+			if name == "profiles.json" || (name == "schedules.json" && encrypted) {
 				continue
 			}
 			out = append(out, prefix+name)
@@ -199,10 +206,10 @@ func (s Store) fullExclusions() ([]string, error) {
 	sort.Strings(out)
 	return out, nil
 }
-func (s Store) FullList() ([]Archive, error) {
+func (s Store) FullList() ([]FullArchiveInfo, error) {
 	d, e := s.fullDir(false)
 	if os.IsNotExist(e) {
-		return []Archive{}, nil
+		return []FullArchiveInfo{}, nil
 	}
 	if e != nil {
 		return nil, e
@@ -210,11 +217,11 @@ func (s Store) FullList() ([]Archive, error) {
 	defer d.Close()
 	return fullList(d)
 }
-func fullList(d *os.File) ([]Archive, error) {
+func fullList(d *os.File) ([]FullArchiveInfo, error) {
 	if _, e := d.Seek(0, 0); e != nil {
 		return nil, e
 	}
-	out := []Archive{}
+	out := []FullArchiveInfo{}
 	for {
 		names, er := d.Readdirnames(128)
 		for _, name := range names {
@@ -229,11 +236,16 @@ func fullList(d *os.File) ([]Archive, error) {
 				return nil, e
 			}
 			st, e := f.Stat()
+			format, _, formatErr := readRFFHeader(bufio.NewReader(f))
 			f.Close()
 			if e != nil || st.Size() <= 0 {
 				return nil, ErrStorage
 			}
-			out = append(out, Archive{name, st.Size(), st.ModTime()})
+			entry := FullArchiveInfo{Archive: Archive{name, st.Size(), st.ModTime()}}
+			if formatErr == nil {
+				entry.Format = &format
+			}
+			out = append(out, entry)
 		}
 		if er == io.EOF {
 			break
@@ -287,15 +299,28 @@ func fullNotify(p FullProgress, phase string) fb.Progress {
 	}
 }
 func (s Store) FullCaptureLocal(ctx context.Context, key string, native []byte, p FullProgress) (FullArchiveResult, error) {
+	return s.FullCaptureRFF(ctx, key, native, p, RFFOptions{Encrypted: true})
+}
+
+func (s Store) FullCaptureRFF(ctx context.Context, key string, native []byte, p FullProgress, options RFFOptions) (FullArchiveResult, error) {
 	b, e := fullBudget()
 	if e != nil {
 		return FullArchiveResult{}, e
 	}
-	return s.captureFullLocal(ctx, key, native, b, p)
+	// The Maximum preset needs substantially more workspace than Balanced.
+	// A metadata budget of 8 MiB corresponds to at least 64 MiB available.
+	if options.Profile == "maximum" && b.Metadata < 8<<20 {
+		return FullArchiveResult{}, ErrFullMemory
+	}
+	return s.captureFullRFF(ctx, key, native, b, p, options)
 }
 func (s Store) captureFullLocal(ctx context.Context, key string, native []byte, b fb.Budget, p FullProgress) (FullArchiveResult, error) {
+	return s.captureFullRFF(ctx, key, native, b, p, RFFOptions{Encrypted: true})
+}
+
+func (s Store) captureFullRFF(ctx context.Context, key string, native []byte, b fb.Budget, p FullProgress, options RFFOptions) (FullArchiveResult, error) {
 	var zero FullArchiveResult
-	if !ValidKey(key) {
+	if (options.Encrypted && !ValidKey(key)) || (!options.Encrypted && key != "") {
 		return zero, ErrEncryption
 	}
 	if len(native) == 0 || !validNativeConfig(native) {
@@ -327,7 +352,7 @@ func (s Store) captureFullLocal(ctx context.Context, key string, native []byte, 
 		return zero, ErrFullSpace
 	}
 	// Prepare destination and exclusion inventory before opening the source.
-	excludes, e := s.fullExclusions()
+	excludes, e := s.fullExclusions(options.Encrypted)
 	if e != nil {
 		return zero, e
 	}
@@ -373,9 +398,10 @@ func (s Store) captureFullLocal(ctx context.Context, key string, native []byte, 
 	}
 	defer f.Close()
 	defer os.Remove(f.Name())
+	started := time.Now()
 	capture := fullNotify(p, "capture")
 	capture(0, 0)
-	r, e := captureFullRoot(ctx, root, &fullSpaceWriter{f: f, d: d}, key, fb.Options{Budget: b, Exclude: excludes, Native: native, Progress: capture}, sameRoot)
+	r, e := captureRFF(ctx, root, &fullSpaceWriter{f: f, d: d}, key, fb.Options{Budget: b, Exclude: excludes, Native: native, Progress: capture}, sameRoot, options)
 	if e != nil {
 		return zero, e
 	}
@@ -427,11 +453,15 @@ func (s Store) captureFullLocal(ctx context.Context, key string, native []byte, 
 	if e = d.Sync(); e != nil {
 		return zero, ErrPublishUncertain
 	}
-	return FullArchiveResult{Archive: Archive{name, st.Size(), st.ModTime()}, FullResult: checked}, nil
+	return FullArchiveResult{Archive: Archive{name, st.Size(), st.ModTime()}, FullResult: checked, DurationMS: time.Since(started).Milliseconds()}, nil
 }
 func (s Store) FullVerifyLocal(ctx context.Context, name, key string, p FullProgress) (FullArchiveResult, error) {
+	return s.inspectLocalRFF(ctx, name, key, p, nil)
+}
+
+func (s Store) inspectLocalRFF(ctx context.Context, name, key string, p FullProgress, visit fb.EntryVisitor) (FullArchiveResult, error) {
 	var zero FullArchiveResult
-	if !ValidKey(key) {
+	if key != "" && !ValidKey(key) {
 		return zero, ErrEncryption
 	}
 	b, e := fullBudget()
@@ -449,7 +479,7 @@ func (s Store) FullVerifyLocal(ctx context.Context, name, key string, p FullProg
 	}
 	verify := fullNotify(p, "verify")
 	verify(0, 0)
-	r, e := FullVerify(ctx, f, key, b, verify)
+	r, e := inspectRFF(ctx, f, key, b, verify, visit)
 	if e != nil {
 		return zero, e
 	}
@@ -469,6 +499,110 @@ func (s Store) FullVerifyLocal(ctx context.Context, name, key string, p FullProg
 	}
 	return FullArchiveResult{Archive: Archive{name, before.Size(), before.ModTime()}, FullResult: r}, nil
 }
+
+// FullImportExact stages only original archive bytes in private storage and
+// publishes them after complete verification and an exact length check.
+func (s Store) FullImportExact(ctx context.Context, src io.Reader, key string, expected int64, progress FullProgress) (FullArchiveResult, error) {
+	if expected > MaxArchiveBytes {
+		return FullArchiveResult{}, ErrLimit
+	}
+	return s.importFull(ctx, src, key, expected, nil, progress)
+}
+
+func (s Store) importFull(ctx context.Context, src io.Reader, key string, expected int64, sourceCheck func() error, progress FullProgress) (FullArchiveResult, error) {
+	var zero FullArchiveResult
+	if expected <= 0 {
+		return zero, ErrLimit
+	}
+	b, err := fullBudget()
+	if err != nil {
+		return zero, err
+	}
+	limit, err := b.EnvelopeLimit()
+	if err != nil {
+		return zero, err
+	}
+	if expected > limit+(limit/envelopeChunk+2)*36+128 {
+		return zero, ErrLimit
+	}
+	d, err := s.fullDir(true)
+	if err != nil {
+		return zero, err
+	}
+	defer d.Close()
+	list, err := fullList(d)
+	if err != nil {
+		return zero, err
+	}
+	if len(list) >= fullListingLimit {
+		return zero, ErrLimit
+	}
+	name, err := randomName("full-", ".rff")
+	if err != nil {
+		return zero, err
+	}
+	f, err := os.CreateTemp(fdPath(d), ".part-")
+	if err != nil {
+		return zero, err
+	}
+	defer f.Close()
+	defer os.Remove(f.Name())
+	n, err := io.Copy(&fullSpaceWriter{f: f, d: d}, io.LimitReader(contextReader{ctx, src}, expected+1))
+	if err != nil {
+		return zero, err
+	}
+	if n != expected {
+		return zero, ErrSource
+	}
+	if _, err = f.Seek(0, io.SeekStart); err != nil {
+		return zero, err
+	}
+	verify := fullNotify(progress, "verify")
+	verify(0, 0)
+	result, err := FullVerify(ctx, f, key, b, verify)
+	if err != nil {
+		return zero, err
+	}
+	if err = f.Sync(); err != nil {
+		return zero, err
+	}
+	st, err := f.Stat()
+	if err != nil {
+		return zero, err
+	}
+	current, err := s.fullDir(false)
+	if err != nil {
+		return zero, err
+	}
+	defer current.Close()
+	old, err := d.Stat()
+	if err != nil {
+		return zero, err
+	}
+	now, err := current.Stat()
+	if err != nil || !os.SameFile(old, now) {
+		return zero, ErrStorage
+	}
+	if sourceCheck != nil {
+		if err = sourceCheck(); err != nil {
+			return zero, err
+		}
+	}
+	if err = ctx.Err(); err != nil {
+		return zero, err
+	}
+	if err = os.Link(f.Name(), filepath.Join(fdPath(d), name)); err != nil {
+		return zero, err
+	}
+	if err = os.Remove(f.Name()); err != nil {
+		return zero, ErrPublishUncertain
+	}
+	if err = d.Sync(); err != nil {
+		return zero, ErrPublishUncertain
+	}
+	return FullArchiveResult{Archive: Archive{name, n, st.ModTime()}, FullResult: result}, nil
+}
+
 func FullErrorCode(e error) string {
 	switch {
 	case errors.Is(e, context.Canceled):
@@ -483,6 +617,8 @@ func FullErrorCode(e error) string {
 		return "FULL_BACKUP_RESOURCE_BUDGET"
 	case errors.Is(e, ErrEncryption):
 		return "BACKUP_INVALID_KEY_OR_ENCRYPTED_ARCHIVE"
+	case errors.Is(e, ErrRFFFormat), errors.Is(e, ErrRFFVersion), errors.Is(e, ErrRFFIntegrity):
+		return e.Error()
 	case errors.Is(e, ErrNativeConfig):
 		return "BACKUP_KEENETICOS_CONFIG_UNAVAILABLE"
 	case errors.Is(e, ErrPublishUncertain):

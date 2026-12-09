@@ -16,6 +16,9 @@ import (
 )
 
 type fullBackupRequest struct {
+	Digest  string `json:"digest,omitempty"`
+	Profile string `json:"profile,omitempty"`
+	Encrypt *bool  `json:"encrypt,omitempty"`
 	Confirm string `json:"confirm"`
 	Key     string `json:"key,omitempty"`
 	Name    string `json:"name,omitempty"`
@@ -48,16 +51,21 @@ func (s *universalBackupService) fullAction(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, 400, map[string]string{"error": "INVALID_REQUEST"})
 		return
 	}
+	encrypted := q.Encrypt == nil || *q.Encrypt
 	valid := false
 	switch op {
 	case "full-capture":
-		valid = q.Confirm == "CAPTURE_LIVE_ENTWARE" && q.Name == "" && ub.ValidKey(q.Key)
+		valid = q.Confirm == "CAPTURE_LIVE_ENTWARE" && q.Name == "" && ((encrypted && ub.ValidKey(q.Key)) || (!encrypted && q.Key == "")) && (q.Profile == "" || q.Profile == "fast" || q.Profile == "balanced" || q.Profile == "maximum")
 	case "full-verify":
-		valid = q.Confirm == "VERIFY_FULL_BACKUP" && ub.IsFullArchive(q.Name) && ub.ValidKey(q.Key)
+		valid = q.Confirm == "VERIFY_FULL_BACKUP" && ub.IsFullArchive(q.Name) && (q.Key == "" || ub.ValidKey(q.Key)) && q.Profile == "" && q.Encrypt == nil
+	case "full-preview":
+		valid = q.Confirm == "PREVIEW_FULL_BACKUP" && ub.IsFullArchive(q.Name) && (q.Key == "" || ub.ValidKey(q.Key)) && q.Profile == "" && q.Encrypt == nil
+	case "full-stage":
+		valid = q.Confirm == "STAGE_FULL_BACKUP" && ub.IsFullArchive(q.Name) && (q.Key == "" || ub.ValidKey(q.Key)) && ub.ValidKey(q.Digest) && q.Profile == "" && q.Encrypt == nil
 	case "full-delete":
-		valid = q.Confirm == "DELETE_FULL_BACKUP" && ub.IsFullArchive(q.Name) && q.Key == ""
+		valid = q.Confirm == "DELETE_FULL_BACKUP" && ub.IsFullArchive(q.Name) && q.Key == "" && q.Profile == "" && q.Encrypt == nil
 	}
-	if !valid {
+	if !valid || (op != "full-stage" && q.Digest != "") {
 		writeJSON(w, 400, map[string]string{"error": "INVALID_FULL_BACKUP_REQUEST"})
 		return
 	}
@@ -65,6 +73,10 @@ func (s *universalBackupService) fullAction(w http.ResponseWriter, r *http.Reque
 	defer s.mu.Unlock()
 	if s.cancel != nil {
 		writeJSON(w, 409, map[string]string{"error": "BACKUP_BUSY"})
+		return
+	}
+	if op == "full-stage" && (s.job.Kind != "full-preview" || s.job.FullPreview == nil || s.job.Full == nil || s.job.Full.Archive.Name != q.Name || s.job.Full.SHA256 != q.Digest) {
+		writeJSON(w, 409, map[string]string{"error": "BACKUP_FULL_PREVIEW_REQUIRED"})
 		return
 	}
 	if op == "full-delete" {
@@ -112,6 +124,8 @@ func (s *universalBackupService) fullWork(ctx context.Context, cancel context.Ca
 		s.mu.Unlock()
 	}
 	var result ub.FullArchiveResult
+	var preview ub.RFFPreview
+	var stage string
 	var e error
 	if op == "full-capture" {
 		read := s.nativeRead
@@ -121,9 +135,13 @@ func (s *universalBackupService) fullWork(ctx context.Context, cancel context.Ca
 		var native []byte
 		native, e = read(ctx)
 		if e == nil {
-			result, e = s.store.FullCaptureLocal(ctx, q.Key, native, progress)
+			result, e = s.store.FullCaptureRFF(ctx, q.Key, native, progress, ub.RFFOptions{Profile: q.Profile, Encrypted: q.Encrypt == nil || *q.Encrypt})
 		}
 		clear(native)
+	} else if op == "full-preview" {
+		result, preview, e = s.store.FullPreview(ctx, q.Name, q.Key, progress)
+	} else if op == "full-stage" {
+		result, stage, e = s.store.FullStage(ctx, q.Name, q.Key, q.Digest, progress)
 	} else {
 		result, e = s.store.FullVerifyLocal(ctx, q.Name, q.Key, progress)
 	}
@@ -148,6 +166,12 @@ func (s *universalBackupService) fullWork(ctx context.Context, cancel context.Ca
 	s.job.State = "full_verified"
 	s.job.Phase = "complete"
 	s.job.Full = &result
+	if op == "full-preview" {
+		s.job.FullPreview = &preview
+	} else if op == "full-stage" {
+		s.job.State = "staged"
+		s.job.FullStage = stage
+	}
 	s.job.Entries = result.Entries
 	s.job.Bytes = result.Bytes
 }

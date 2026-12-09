@@ -3,6 +3,7 @@
 package universalbackup
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,13 +11,15 @@ import (
 	"os"
 
 	fb "github.com/Fifth-Ace/routerforge/internal/platform/fullbackup"
+	"github.com/klauspost/compress/zstd"
 )
 
 // FullResult describes an authenticated, file-wise capture, not a bootable or
 // application-consistent recovery point. Omitted nodes are explicitly recorded.
 type FullResult struct {
 	fb.Result
-	SHA256 string `json:"sha256"`
+	Format RFFFormat `json:"format"`
+	SHA256 string    `json:"sha256"`
 }
 
 // FullCapture is an internal engine entry point, not an HTTP endpoint. The
@@ -54,6 +57,10 @@ func FullCapture(ctx context.Context, dst io.Writer, key string, opt fb.Options)
 	})
 }
 func captureFullRoot(ctx context.Context, root *os.File, dst io.Writer, key string, opt fb.Options, final func() error) (FullResult, error) {
+	return captureRFF(ctx, root, dst, key, opt, final, RFFOptions{Encrypted: true})
+}
+
+func captureRFF(ctx context.Context, root *os.File, dst io.Writer, key string, opt fb.Options, final func() error, options RFFOptions) (FullResult, error) {
 	var zero FullResult
 	limit, e := opt.Budget.EnvelopeLimit()
 	if e != nil {
@@ -62,14 +69,35 @@ func captureFullRoot(ctx context.Context, root *os.File, dst io.Writer, key stri
 	if len(opt.Native) > 0 && !validNativeConfig(opt.Native) {
 		return zero, ErrNativeConfig
 	}
+	format, header, e := options.header()
+	if e != nil {
+		return zero, e
+	}
+	if options.Encrypted != ValidKey(key) || (!options.Encrypted && key != "") {
+		return zero, ErrEncryption
+	}
 	hash := sha256.New()
-	enc, e := newEnvelopeWriter(io.MultiWriter(dst, hash), key)
+	out := io.MultiWriter(dst, hash)
+	if e = writeFull(out, header); e != nil {
+		return zero, e
+	}
+	enc, e := newBoundEnvelopeWriter(out, key, header, options.Encrypted)
 	if e != nil {
 		return zero, e
 	}
 	enc.limit = limit
-	r, e := fb.Capture(ctx, root, enc, opt)
+	defer func() { clear(enc.buf) }()
+	compressed, e := zstd.NewWriter(enc, zstd.WithEncoderConcurrency(1), zstd.WithWindowSize(rffWindow), zstd.WithEncoderLevel(zstd.EncoderLevelFromZstd(format.Level)))
 	if e != nil {
+		return zero, e
+	}
+	r, e := fb.CaptureTar(ctx, root, compressed, opt)
+	if e != nil {
+		// Reset discards buffered data without finalizing an invalid archive.
+		compressed.Reset(io.Discard)
+		return zero, e
+	}
+	if e = compressed.Close(); e != nil {
 		return zero, e
 	}
 	if final != nil {
@@ -83,26 +111,51 @@ func captureFullRoot(ctx context.Context, root *os.File, dst io.Writer, key stri
 	if e = enc.Close(); e != nil {
 		return zero, e
 	}
-	return FullResult{r, hex.EncodeToString(hash.Sum(nil))}, nil
+	return FullResult{Result: r, Format: format, SHA256: hex.EncodeToString(hash.Sum(nil))}, nil
 }
 
-// FullVerify rejects legacy RFUB and RFOM and checks the authenticated EOF,
-// framing, object metadata and resource budget without writing any files.
+// FullVerify checks legacy RFF and version 2 without writing any files.
 func FullVerify(ctx context.Context, src io.Reader, key string, b fb.Budget, progress fb.Progress) (FullResult, error) {
+	return inspectRFF(ctx, src, key, b, progress, nil)
+}
+
+func inspectRFF(ctx context.Context, src io.Reader, key string, b fb.Budget, progress fb.Progress, visit fb.EntryVisitor) (FullResult, error) {
 	var zero FullResult
 	limit, e := b.EnvelopeLimit()
 	if e != nil {
 		return zero, e
 	}
 	hash := sha256.New()
-	enc, e := newEnvelopeReader(io.TeeReader(contextReader{ctx, src}, hash), key)
+	br := bufio.NewReader(io.TeeReader(contextReader{ctx, src}, hash))
+	format, binding, e := readRFFHeader(br)
+	if e != nil {
+		return zero, e
+	}
+	enc, e := newBoundEnvelopeReader(br, key, binding, format.Encrypted)
 	if e != nil {
 		return zero, e
 	}
 	enc.limit = limit
-	r, e := fb.Verify(ctx, enc, b, progress)
+	var r fb.Result
+	if format.Version == 1 {
+		r, e = fb.VerifyGzipEntries(ctx, enc, b, progress, visit)
+	} else {
+		// Authenticate the first record before a decoder can see any compressed data.
+		if e = enc.next(); e != nil {
+			return zero, e
+		}
+		zr, err := zstd.NewReader(enc, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxWindow(rffWindow), zstd.WithDecoderMaxMemory(16<<20))
+		if err != nil {
+			return zero, err
+		}
+		defer zr.Close()
+		r, e = fb.VerifyTarEntries(ctx, zr, b, progress, visit)
+	}
 	if e != nil {
 		return zero, e
 	}
-	return FullResult{r, hex.EncodeToString(hash.Sum(nil))}, nil
+	if !enc.done {
+		return zero, ErrRFFIntegrity
+	}
+	return FullResult{Result: r, Format: format, SHA256: hex.EncodeToString(hash.Sum(nil))}, nil
 }

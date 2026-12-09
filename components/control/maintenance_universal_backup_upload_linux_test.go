@@ -145,6 +145,48 @@ func TestUniversalBackupBrowserUpload(t *testing.T) {
 			t.Fatal("RFUB bytes changed")
 		}
 	}
+
+	for _, protected := range []bool{false, true} {
+		activeKey := ""
+		mode := "auto"
+		if protected {
+			activeKey = key
+			mode = "auto-key"
+		}
+		full, err := producer.FullCaptureRFF(context.Background(), activeKey, []byte("hostname fixture\n"), nil, ub.RFFOptions{Encrypted: protected})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := producer.FullOpen(full.Archive.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		archive, err := io.ReadAll(f)
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if protected {
+			if status, _ := send("auto", archive, true); status != 409 {
+				t.Fatalf("encrypted RFF without recovery key: %d", status)
+			}
+			if status, _ := send(mode, append([]byte(strings.Repeat("cd", 32)), archive...), true); status != 409 {
+				t.Fatalf("encrypted RFF with invalid recovery key: %d", status)
+			}
+		}
+		if status, _ := send(mode, append([]byte(activeKey), archive[:len(archive)-1]...), true); status != 409 {
+			t.Fatalf("truncated RFF accepted: %d", status)
+		}
+		status, body := send(mode, append([]byte(activeKey), archive...), true)
+		var job universalBackupJob
+		if status != 200 || json.Unmarshal([]byte(body), &job) != nil || job.Full == nil || job.State != "full_verified" || job.Full.SHA256 != full.SHA256 || job.Full.Format.Encrypted != protected {
+			t.Fatal(status, body)
+		}
+	}
+	fullRows, err := s.store.FullList()
+	if err != nil || len(fullRows) != 2 {
+		t.Fatalf("expected only verified uploads: %v, %v", fullRows, err)
+	}
 	// Stalled client, busy exclusion, explicit cancellation; no partial publish.
 	pr, pw := io.Pipe()
 	defer pw.Close()

@@ -28,7 +28,7 @@ type Input struct {
 }
 
 // Validate checks framing before consuming any bytes. Content-Length is
-// mandatory; the binary body is [64 ASCII hex key bytes for RFUB] + archive.
+// mandatory; the binary body is [64 ASCII hex key bytes for RFUB or auto-key] + archive.
 func Validate(r *http.Request) (Input, int) {
 	var in Input
 	if r.Method != http.MethodPost {
@@ -46,9 +46,9 @@ func Validate(r *http.Request) (Input, int) {
 	in.Format = r.Header.Get(FormatHeader)
 	var prefix int64
 	switch in.Format {
-	case "rfub":
+	case "rfub", "auto-key":
 		prefix = KeyBytes
-	case "tar.gz":
+	case "tar.gz", "auto":
 	default:
 		return Input{}, http.StatusBadRequest
 	}

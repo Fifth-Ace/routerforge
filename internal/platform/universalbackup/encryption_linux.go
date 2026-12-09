@@ -36,7 +36,7 @@ func ValidKey(key string) bool {
 	return e == nil
 }
 
-func envelopeAEAD(key string, header []byte) (cipher.AEAD, error) {
+func envelopeAEAD(key string, header, binding []byte) (cipher.AEAD, error) {
 	if !ValidKey(key) || len(header) != envelopeHeader || !bytes.Equal(header[:len(envelopeMagic)], []byte(envelopeMagic)) {
 		return nil, ErrEncryption
 	}
@@ -52,6 +52,7 @@ func envelopeAEAD(key string, header []byte) (cipher.AEAD, error) {
 	defer clear(prk)
 	expand := hmac.New(sha256.New, prk)
 	expand.Write([]byte("RouterForge UBR v1 AES-256-GCM\x01"))
+	expand.Write(binding)
 	derived := expand.Sum(nil)
 	defer clear(derived)
 	block, e := aes.NewCipher(derived)
@@ -59,6 +60,50 @@ func envelopeAEAD(key string, header []byte) (cipher.AEAD, error) {
 		return nil, e
 	}
 	return cipher.NewGCM(block)
+}
+
+type recordProtection interface {
+	Overhead() int
+	Seal(dst, nonce, plaintext, additionalData []byte) []byte
+	Open(dst, nonce, ciphertext, additionalData []byte) ([]byte, error)
+}
+
+func envelopeProtection(key string, header, binding []byte, encrypted bool) (recordProtection, error) {
+	if encrypted {
+		return envelopeAEAD(key, header, binding)
+	}
+	if key != "" || !bytes.HasPrefix(header, []byte(envelopeMagic)) {
+		return nil, ErrEncryption
+	}
+	return checksumRecords{binding: binding}, nil
+}
+
+// checksumRecords detects corruption of unencrypted archives. Since the digest
+// has no secret key, it provides no authentication against deliberate rewriting.
+type checksumRecords struct {
+	binding []byte
+}
+
+func (c checksumRecords) Overhead() int { return sha256.Size }
+
+func (c checksumRecords) digest(ad, p []byte) []byte {
+	h := sha256.New()
+	h.Write(c.binding)
+	h.Write(ad)
+	h.Write(p)
+	return h.Sum(nil)
+}
+
+func (c checksumRecords) Seal(dst, _, p, ad []byte) []byte {
+	return append(append(dst, p...), c.digest(ad, p)...)
+}
+
+func (c checksumRecords) Open(dst, _, sealed, ad []byte) ([]byte, error) {
+	n := len(sealed) - c.Overhead()
+	if n < 0 || !bytes.Equal(sealed[n:], c.digest(ad, sealed[:n])) {
+		return nil, ErrRFFIntegrity
+	}
+	return append(dst, sealed[:n]...), nil
 }
 
 func recordParams(header []byte, seq uint64, size uint32) ([12]byte, [envelopeHeader + 12]byte) {
@@ -80,7 +125,7 @@ func writeFull(w io.Writer, b []byte) error {
 
 type envelopeWriter struct {
 	dst    io.Writer
-	aead   cipher.AEAD
+	aead   recordProtection
 	header [envelopeHeader]byte
 	buf    []byte
 	sealed []byte
@@ -92,13 +137,17 @@ type envelopeWriter struct {
 }
 
 func newEnvelopeWriter(dst io.Writer, key string) (*envelopeWriter, error) {
-	w := &envelopeWriter{limit: MaxArchiveBytes, dst: dst, buf: make([]byte, 0, envelopeChunk), sealed: make([]byte, 0, envelopeChunk+16)}
+	return newBoundEnvelopeWriter(dst, key, nil, true)
+}
+
+func newBoundEnvelopeWriter(dst io.Writer, key string, binding []byte, encrypted bool) (*envelopeWriter, error) {
+	w := &envelopeWriter{limit: MaxArchiveBytes, dst: dst, buf: make([]byte, 0, envelopeChunk), sealed: make([]byte, 0, envelopeChunk+sha256.Size)}
 	copy(w.header[:], envelopeMagic)
 	if _, e := rand.Read(w.header[len(envelopeMagic):]); e != nil {
 		return nil, e
 	}
 	var e error
-	w.aead, e = envelopeAEAD(key, w.header[:])
+	w.aead, e = envelopeProtection(key, w.header[:], binding, encrypted)
 	if e != nil {
 		return nil, e
 	}
@@ -173,7 +222,7 @@ func (w *envelopeWriter) Close() error {
 
 type envelopeReader struct {
 	src       io.Reader
-	aead      cipher.AEAD
+	aead      recordProtection
 	header    [envelopeHeader]byte
 	cipherbuf []byte
 	plain     []byte
@@ -186,12 +235,16 @@ type envelopeReader struct {
 }
 
 func newEnvelopeReader(src io.Reader, key string) (*envelopeReader, error) {
-	r := &envelopeReader{limit: MaxArchiveBytes, src: src, cipherbuf: make([]byte, envelopeChunk+16)}
+	return newBoundEnvelopeReader(src, key, nil, true)
+}
+
+func newBoundEnvelopeReader(src io.Reader, key string, binding []byte, encrypted bool) (*envelopeReader, error) {
+	r := &envelopeReader{limit: MaxArchiveBytes, src: src, cipherbuf: make([]byte, envelopeChunk+sha256.Size)}
 	if _, e := io.ReadFull(src, r.header[:]); e != nil {
 		return nil, ErrEncryption
 	}
 	var e error
-	r.aead, e = envelopeAEAD(key, r.header[:])
+	r.aead, e = envelopeProtection(key, r.header[:], binding, encrypted)
 	if e != nil {
 		return nil, e
 	}
@@ -213,6 +266,9 @@ func (r *envelopeReader) next() error {
 	nonce, aad := recordParams(r.header[:], r.seq, n)
 	p, e := r.aead.Open(b[:0], nonce[:], b, aad[:])
 	if e != nil {
+		if errors.Is(e, ErrRFFIntegrity) {
+			return e
+		}
 		return ErrEncryption
 	}
 	r.seq++

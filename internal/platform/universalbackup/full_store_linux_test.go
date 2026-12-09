@@ -34,6 +34,52 @@ func fullFixture(t *testing.T) (Store, fb.Budget, string, []byte) {
 	}
 	return s, fb.Budget{Bytes: 64 << 20, Entries: 10000, Metadata: 8 << 20}, strings.Repeat("ab", 32), []byte("hostname fixture\n")
 }
+func TestFullStoreExcludesVolatileEntwareTmp(t *testing.T) {
+	s, b, key, native := fullFixture(t)
+	tmp := filepath.Join(s.Root, "tmp")
+	if e := os.Mkdir(tmp, 0700); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(filepath.Join(tmp, "transient"), []byte("volatile"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	excludes, e := s.fullExclusions()
+	if e != nil {
+		t.Fatal(e)
+	}
+	found := false
+	for _, name := range excludes {
+		if name == "opt/tmp" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("volatile Entware tmp is not excluded")
+	}
+	mutated := false
+	r, e := s.captureFullLocal(context.Background(), key, native, b, func(phase string, entries int, _ int64) {
+		if phase == "capture" && entries > 0 && !mutated {
+			if e := os.WriteFile(filepath.Join(tmp, "during-capture"), []byte("volatile"), 0600); e != nil {
+				t.Fatal(e)
+			}
+			mutated = true
+		}
+	})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !mutated {
+		t.Fatal("capture did not mutate volatile tmp fixture")
+	}
+	if r.Omitted != 3 {
+		t.Fatalf("expected 3 omissions (backup tree + opt/tmp), got %+v", r)
+	}
+	if _, e = s.FullVerifyLocal(context.Background(), r.Archive.Name, key, nil); e != nil {
+		t.Fatal(e)
+	}
+}
+
 func TestFullStorePublishAndVerify(t *testing.T) {
 	s, b, key, native := fullFixture(t)
 	ctx := context.Background()

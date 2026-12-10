@@ -298,11 +298,11 @@ func fullNotify(p FullProgress, phase string) fb.Progress {
 		}
 	}
 }
-func (s Store) FullCaptureLocal(ctx context.Context, key string, native []byte, p FullProgress) (FullArchiveResult, error) {
-	return s.FullCaptureRFF(ctx, key, native, p, RFFOptions{Encrypted: true})
+func (s Store) FullCaptureLocal(ctx context.Context, key string, p FullProgress) (FullArchiveResult, error) {
+	return s.FullCaptureRFF(ctx, key, p, RFFOptions{Encrypted: true})
 }
 
-func (s Store) FullCaptureRFF(ctx context.Context, key string, native []byte, p FullProgress, options RFFOptions) (FullArchiveResult, error) {
+func (s Store) FullCaptureRFF(ctx context.Context, key string, p FullProgress, options RFFOptions) (FullArchiveResult, error) {
 	b, e := fullBudget()
 	if e != nil {
 		return FullArchiveResult{}, e
@@ -312,7 +312,7 @@ func (s Store) FullCaptureRFF(ctx context.Context, key string, native []byte, p 
 	if options.Profile == "maximum" && b.Metadata < 8<<20 {
 		return FullArchiveResult{}, ErrFullMemory
 	}
-	return s.captureFullRFF(ctx, key, native, b, p, options)
+	return s.captureFullRFF(ctx, key, nil, b, p, options)
 }
 func (s Store) captureFullLocal(ctx context.Context, key string, native []byte, b fb.Budget, p FullProgress) (FullArchiveResult, error) {
 	return s.captureFullRFF(ctx, key, native, b, p, RFFOptions{Encrypted: true})
@@ -323,7 +323,7 @@ func (s Store) captureFullRFF(ctx context.Context, key string, native []byte, b 
 	if (options.Encrypted && !ValidKey(key)) || (!options.Encrypted && key != "") {
 		return zero, ErrEncryption
 	}
-	if len(native) == 0 || !validNativeConfig(native) {
+	if len(native) > 0 && !validNativeConfig(native) {
 		return zero, ErrNativeConfig
 	}
 	if _, e := b.EnvelopeLimit(); e != nil {

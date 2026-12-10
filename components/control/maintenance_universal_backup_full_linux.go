@@ -128,16 +128,7 @@ func (s *universalBackupService) fullWork(ctx context.Context, cancel context.Ca
 	var stage string
 	var e error
 	if op == "full-capture" {
-		read := s.nativeRead
-		if read == nil {
-			read = readKeeneticRunningConfig
-		}
-		var native []byte
-		native, e = read(ctx)
-		if e == nil {
-			result, e = s.store.FullCaptureRFF(ctx, q.Key, native, progress, ub.RFFOptions{Profile: q.Profile, Encrypted: q.Encrypt == nil || *q.Encrypt})
-		}
-		clear(native)
+		result, e = s.store.FullCaptureRFF(ctx, q.Key, progress, ub.RFFOptions{Profile: q.Profile, Encrypted: q.Encrypt == nil || *q.Encrypt})
 	} else if op == "full-preview" {
 		result, preview, e = s.store.FullPreview(ctx, q.Name, q.Key, progress)
 	} else if op == "full-stage" {

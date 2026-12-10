@@ -99,7 +99,7 @@ func (s *universalBackupService) scheduleActionWithLease(w http.ResponseWriter, 
 		return
 	}
 	expected := map[string]string{"create": "STORE_KEY_AND_SCHEDULE_BACKUP", "disable": "DISABLE_BACKUP_SCHEDULE", "enable": "ENABLE_BACKUP_SCHEDULE", "delete": "DELETE_BACKUP_SCHEDULE", "run-now": "RUN_BACKUP_SCHEDULE_NOW"}[q.Operation]
-	if expected == "" || q.Confirm != expected || q.Operation != "create" && (q.EnableNow || q.Key != "" || q.ProfileDigest != "" || q.NativeConfig || q.Hours != 0 || q.Keep != 0 || q.MountID != "") {
+	if expected == "" || q.Confirm != expected || q.NativeConfig || q.Operation != "create" && (q.EnableNow || q.Key != "" || q.ProfileDigest != "" || q.Hours != 0 || q.Keep != 0 || q.MountID != "") {
 		writeJSON(w, 400, map[string]string{"error": "INVALID_SCHEDULE"})
 		return
 	}
@@ -158,7 +158,7 @@ func (s *universalBackupService) scheduleActionWithLease(w http.ResponseWriter, 
 				return
 			}
 		}
-		row := ub.Schedule{Profile: p, Key: q.Key, Hours: q.Hours, Keep: q.Keep, MountID: q.MountID, NativeConfig: q.NativeConfig, State: "disabled", Archives: []ub.ScheduledArchive{}}
+		row := ub.Schedule{Profile: p, Key: q.Key, Hours: q.Hours, Keep: q.Keep, MountID: q.MountID, State: "disabled", Archives: []ub.ScheduledArchive{}}
 		// Explicit opt-in; save once under the existing schedule lock. No run-now.
 		if q.EnableNow {
 			now := time.Now().UTC()
@@ -300,17 +300,8 @@ func (s *universalBackupService) runScheduled(ctx context.Context, cancel contex
 	defer release()
 	v := &rows[i]
 	progress := func(n int, b int64) { s.mu.Lock(); s.job.Entries = n; s.job.Bytes = b; s.mu.Unlock() }
-	var result ub.Result
-	var e error
-	if v.NativeConfig {
-		read := s.nativeRead
-		if read == nil {
-			read = readKeeneticRunningConfig
-		}
-		result, e = s.store.CaptureRouterEncrypted(ctx, v.Profile.Paths, v.Key, read, progress)
-	} else {
-		result, e = s.store.CaptureEncrypted(ctx, v.Profile.Paths, v.Key, progress)
-	}
+	// Old rules remain readable. All new scheduled captures use Entware data only.
+	result, e := s.store.CaptureEncrypted(ctx, v.Profile.Paths, v.Key, progress)
 	state := "failed"
 	if e == nil {
 		// Record the verified archive before export or retirement. A crash here

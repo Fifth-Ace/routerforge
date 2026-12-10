@@ -153,7 +153,7 @@ func TestUniversalBackupBrowserUpload(t *testing.T) {
 			activeKey = key
 			mode = "auto-key"
 		}
-		full, err := producer.FullCaptureRFF(context.Background(), activeKey, []byte("hostname fixture\n"), nil, ub.RFFOptions{Encrypted: protected})
+		full, err := producer.FullCaptureRFF(context.Background(), activeKey, nil, ub.RFFOptions{Encrypted: protected})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -143,6 +143,13 @@ type thermalInfo struct {
 
 func main() {
 	// Offline migration is deliberately operator-only, before any daemon setup.
+	if len(os.Args) > 1 && os.Args[1] == "--rff-recovery" {
+		if err := rffRecoveryCLI(os.Args[2:], os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "--offline-migration" {
 		if err := offlineMigrationCLI(os.Args[2:], os.Stdin, os.Stdout, os.Stderr); err != nil {
 			fmt.Fprintln(os.Stderr, err)

@@ -245,11 +245,12 @@ func TestScheduleInterruptedReservationNeverReplays(t *testing.T) {
 		t.Fatal("interrupted state not durable")
 	}
 }
-func TestScheduledNativeConfig(t *testing.T) {
+func TestLegacyScheduleCapturesOnlyEntware(t *testing.T) {
 	s, p, key := scheduleFixture(t)
 	now := time.Now().UTC()
 	s.nativeRead = func(context.Context) ([]byte, error) {
-		return []byte("hostname Test\ninterface Home\n    ip address 192.168.1.1 255.255.255.0\n!\n"), nil
+		t.Error("scheduled capture queried KeeneticOS")
+		return nil, ub.ErrNativeConfig
 	}
 	r := ub.Schedule{Profile: p, Key: key, Hours: 1, Keep: 1, Enabled: true, Next: now, State: "scheduled", NativeConfig: true}
 	if e := s.store.SaveSchedules([]ub.Schedule{r}); e != nil {
@@ -270,8 +271,8 @@ func TestScheduledNativeConfig(t *testing.T) {
 			found = true
 		}
 	}
-	if !found {
-		t.Fatal("native config omitted")
+	if found {
+		t.Fatal("scheduled capture included KeeneticOS")
 	}
 }
 

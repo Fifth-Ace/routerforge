@@ -49,6 +49,26 @@ func (s *universalBackupService) upload(w http.ResponseWriter, r *http.Request) 
 	s.job = universalBackupJob{ID: hex.EncodeToString(random[:]), Kind: "import-upload", State: "running"}
 	s.mu.Unlock()
 
+	if in.Format == "recovery-rff" {
+		format, err := s.rffUpload(stream.Context(), hex.EncodeToString(random[:]), stream.Body, in.ArchiveBytes)
+		s.mu.Lock()
+		s.cancel = nil
+		s.job.Kind = "rff-upload"
+		code := 200
+		if err != nil {
+			code = 409
+			s.job.State = "failed"
+			s.job.Error = rffJobError(err)
+		} else {
+			s.job.State = "uploaded"
+			s.job.WorkerFormat = &format
+		}
+		job := s.job
+		s.mu.Unlock()
+		writeJSON(w, code, job)
+		return
+	}
+
 	var result ub.Result
 	var full ub.FullArchiveResult
 	var format string

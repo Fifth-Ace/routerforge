@@ -34,6 +34,9 @@ type universalBackupJob struct {
 	Error                string                   `json:"error,omitempty"`
 	ErrorDetail          string                   `json:"error_detail,omitempty"`
 	Result               *ub.Result               `json:"result,omitempty"`
+	Worker               *ub.RFFWorkerResult      `json:"worker,omitempty"`
+	WorkerFormat         *ub.RFFFormat            `json:"worker_format,omitempty"`
+	WorkerTargets        []rffTarget              `json:"worker_targets,omitempty"`
 	Full                 *ub.FullArchiveResult    `json:"full,omitempty"`
 	FullPreview          *ub.RFFPreview           `json:"full_preview,omitempty"`
 	FullStage            string                   `json:"full_stage,omitempty"`
@@ -53,6 +56,7 @@ type universalBackupService struct {
 	preview        []ub.Entry
 	migration      []ub.MigrationRow
 	nativeRead     func(context.Context) ([]byte, error)
+	rffOpenSpool   func() (*os.File, error)
 	scheduleFault  bool
 	scheduleExport func(context.Context, universalBackupRequest) (ub.Result, error)
 }
@@ -79,12 +83,17 @@ func (s *universalBackupService) register(mux *http.ServeMux) {
 	mux.HandleFunc(universalBackupAPI+"/schedule", mutationOnly(s.scheduleAction))
 	mux.HandleFunc(universalBackupAPI+"/mounts", adminFileAccessOnly(false, s.mounts))
 	mux.HandleFunc(universalBackupAPI+"/status", adminFileAccessOnly(false, s.status))
+	mux.HandleFunc(universalBackupAPI+"/rff-job", adminFileAccessOnly(false, s.rffJobStatus))
 	mux.HandleFunc(universalBackupAPI+"/discover", adminFileAccessOnly(false, s.discover))
 	mux.HandleFunc(universalBackupAPI+"/package", adminFileAccessOnly(false, s.pkg))
 	mux.HandleFunc(universalBackupAPI+"/download", adminFileAccessOnly(true, s.download))
 	mux.HandleFunc(universalBackupAPI+"/preview", adminFileAccessOnly(false, s.previewPage))
 	mux.HandleFunc(universalBackupAPI+"/migration", adminFileAccessOnly(false, s.migrationPage))
 	mux.HandleFunc(universalBackupAPI+"/upload", mutationOnly(s.upload))
+	for _, op := range []string{"verify", "targets", "preflight", "stage", "promote", "status", "resume", "rollback"} {
+		op := op
+		mux.HandleFunc(universalBackupAPI+"/rff-"+op, mutationOnly(func(w http.ResponseWriter, r *http.Request) { s.rffAction(w, r, op) }))
+	}
 	for _, op := range []string{"full-capture", "full-verify", "full-preview", "full-stage", "full-delete"} {
 		op := op
 		mux.HandleFunc(universalBackupAPI+"/"+op, mutationOnly(func(w http.ResponseWriter, r *http.Request) { s.fullAction(w, r, op) }))

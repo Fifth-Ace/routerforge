@@ -48,7 +48,7 @@ func Validate(r *http.Request) (Input, int) {
 	switch in.Format {
 	case "rfub", "auto-key":
 		prefix = KeyBytes
-	case "tar.gz", "auto":
+	case "tar.gz", "auto", "recovery-rff":
 	default:
 		return Input{}, http.StatusBadRequest
 	}

@@ -21,7 +21,10 @@ func TestUniversalFullBackupHTTP(t *testing.T) {
 	if e := os.WriteFile(filepath.Join(root, "app"), []byte("data"), 0600); e != nil {
 		t.Fatal(e)
 	}
-	s := &universalBackupService{store: ub.Store{Root: root, Dir: filepath.Join(root, "store")}, nativeRead: func(context.Context) ([]byte, error) { return []byte("hostname fixture\n"), nil }}
+	s := &universalBackupService{store: ub.Store{Root: root, Dir: filepath.Join(root, "store")}, nativeRead: func(context.Context) ([]byte, error) {
+		t.Error("RFF capture queried KeeneticOS")
+		return nil, ub.ErrNativeConfig
+	}}
 	mux := http.NewServeMux()
 	s.register(mux)
 	key := strings.Repeat("ab", 32)
@@ -72,7 +75,7 @@ func TestUniversalFullBackupHTTP(t *testing.T) {
 		}
 	}
 	job := wait()
-	if job.State != "full_verified" || job.Full == nil || job.Result != nil || !job.Full.Native || job.Full.Consistency != "live-filewise-not-snapshot" {
+	if job.State != "full_verified" || job.Full == nil || job.Result != nil || job.Full.Native || job.Full.Consistency != "live-filewise-not-snapshot" {
 		t.Fatal(job)
 	}
 	name := job.Full.Archive.Name

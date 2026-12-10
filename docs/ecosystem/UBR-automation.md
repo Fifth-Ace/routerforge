@@ -1,6 +1,6 @@
 # UBR-5 — scheduled Universal Backup
 
-The same Admin UI component appears in Backup Center → Schedules and in Automation Center. It does not duplicate application discovery or modify the Core automation engine. Create a saved backup profile from any discovered application, package or selected paths, then choose its profile in Schedules. The UI presents the selected paths and a server-issued profile digest; creation rejects stale profiles. The rule stores a fixed copy of the selected paths, so later profile edits/deletion do not silently change its scope. Optionally add the existing bounded read-only running-config capture. Supplied startup-config and offline RFOM remain manual.
+The same Admin UI component appears in Backup Center → Schedules and in Automation Center. It does not duplicate application discovery or modify the Core automation engine. Create a saved backup profile from any discovered application, package or selected paths, then choose its profile in Schedules. The UI presents the selected paths and a server-issued profile digest; creation rejects stale profiles. The rule stores a fixed copy of the selected paths, so later profile edits/deletion do not silently change its scope. New profiles can be created from the schedule form. All scheduled jobs capture Entware data only, including when a stored legacy rule requested a native configuration. Existing archives remain readable.
 
 ## Explicit consent and storage
 
@@ -17,6 +17,6 @@ Mount selection is pinned to the existing exact mount ID; a reattached or remoun
 
 ## Acceptance
 
-Automated tests use temporary directories, fake time, simulated package lease failure and export outcomes, and a native CLI fixture. Verify on DSTEST: rule creation and separate activation, real scheduled capture of a generic application, key recovery, archive rotation, cancel/partial/error paths, restart behavior, USB/SMB export and remount, and coexistence with coordinated updates. No hardware test or real KeeneticOS native restore is implied by these tests. Full RFOM activation, native restore and complete disaster recovery remain pending UBR-6.
+Automated tests use temporary directories, fake time, simulated package lease failure and export outcomes, and a guard against requesting native configuration. Verify on DSTEST: rule creation and separate activation, real scheduled capture of a generic application, key recovery, archive rotation, cancel/partial/error paths, restart behavior, USB/SMB export and remount, and coexistence with coordinated updates. No hardware test or real KeeneticOS native restore is implied by these tests. Full RFOM activation, native restore and complete disaster recovery remain pending UBR-6.
 
 For rapid hardware acceptance, enable the test rule and use Run now twice, verifying each exact job and the one-copy retention ledger. This exercises the real executor and rotation without changing device time or reducing the interval. It does not certify the minute ticker triggering at a real hour boundary.

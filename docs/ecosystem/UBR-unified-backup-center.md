@@ -19,3 +19,7 @@ When the current managed file inventory fails (including >128 files), the overvi
 ## Acceptance and boundaries
 
 Verify the same installed extension identities on Home and Backup Center; select an arbitrary package, an unpackaged app, and two applications; inspect candidate paths and omissions. Browse /opt without selecting symlinks; save a profile; create a small encrypted archive, verify correct/incorrect key, download, and test copy to a separate supported mounted volume if available. Confirm that existing Config Vault snapshots remain visible with a 129-file inventory and capture is disabled. Browser and actual hardware acceptance are required; r1582 UI screenshots are not proof of working backup or restore. Universal RFUB import, restore preview, live restore, full KeeneticOS backup, schedules, persistent job history, and Home-card shortcut are not included. They are later steps. No new RAM staging, package worker, Core, router settings, firmware or Entware changes. Release dev only.
+
+## Physical Entware drive replacement
+
+The RFF import and private extraction workflow operates on the current Entware installation. For a detached ext4 volume and a replacement drive, use [RFOM offline migration](UBR-offline-migration.md). Its operator CLI runs metadata preflight, capture, verification, private restore and separately confirmed journalled promotion. Physical activation and rollback remain manual.

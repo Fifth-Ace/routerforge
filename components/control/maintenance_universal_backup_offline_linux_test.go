@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"strings"
 	"testing"
 )
@@ -15,6 +16,15 @@ func TestOfflineMigrationCLIRejectsUnsafeArguments(t *testing.T) {
 		e := offlineMigrationCLI(args, strings.NewReader(key+"\n"), &out, &diag)
 		if e == nil || out.Len() != 0 || strings.Contains(diag.String(), key) || strings.Contains(e.Error(), key) {
 			t.Fatalf("invalid operation accepted or key leaked: %v", len(args))
+		}
+	}
+}
+
+func TestOfflinePromotionRequiresSeparateConfirmation(t *testing.T) {
+	for _, action := range []string{"promote", "resume"} {
+		args := []string{action, "--archive", "/tmp/file.rfom", "--volume", "/mnt/target", "--stage", "rf-offline-recovery-0123456789abcdef0123456789abcdef", "--sha256", strings.Repeat("0", 64), "--confirm-offline"}
+		if err := offlineMigrationCLI(args, strings.NewReader(""), io.Discard, io.Discard); err == nil {
+			t.Fatalf("%s accepted capture confirmation", action)
 		}
 	}
 }

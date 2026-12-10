@@ -30,12 +30,13 @@ const offlineMarkerData = "RouterForge offline Entware tree v1\n"
 var ErrOffline = errors.New("OFFLINE_MIGRATION_UNSAFE_OR_UNSUPPORTED")
 
 type OfflineResult struct {
-	Path      string `json:"path,omitempty"`
-	SHA256    string `json:"sha256"`
-	Entries   int    `json:"entries"`
-	Bytes     int64  `json:"bytes"`
-	Symlinks  int    `json:"symlinks"`
-	Hardlinks int    `json:"hardlinks"`
+	EmptyLostFound bool   `json:"empty_lost_found,omitempty"`
+	Path           string `json:"path,omitempty"`
+	SHA256         string `json:"sha256"`
+	Entries        int    `json:"entries"`
+	Bytes          int64  `json:"bytes"`
+	Symlinks       int    `json:"symlinks"`
+	Hardlinks      int    `json:"hardlinks"`
 }
 
 type offlineMount struct{ id, device, root, point, flags, fs, super string }
@@ -221,7 +222,14 @@ type offlineCapture struct {
 	progress Progress
 }
 
-func (w *offlineCapture) visit(f *os.File, name, symlinkPath string) error {
+func (w *offlineCapture) visit(f *os.File, name, symlinkPath string) (err error) {
+	defer func() {
+		if err != nil {
+			if _, located := err.(*offlinePathError); !located {
+				err = &offlinePathError{name, err}
+			}
+		}
+	}()
 	if e := w.ctx.Err(); e != nil {
 		return e
 	}
@@ -246,7 +254,7 @@ func (w *offlineCapture) visit(f *os.File, name, symlinkPath string) error {
 		checkPath = symlinkPath
 	}
 	if e = offlineNoXattr(checkPath, symlink); e != nil {
-		return fmt.Errorf("%w: extended metadata at %s", e, name)
+		return fmt.Errorf("extended metadata: %w", e)
 	}
 	h := &tar.Header{Name: name, Mode: int64(st.Mode().Perm()), Uid: int(v.Uid), Gid: int(v.Gid), ModTime: st.ModTime(), Format: tar.FormatPAX}
 	if st.IsDir() && st.Mode()&os.ModeSticky != 0 {
@@ -260,7 +268,7 @@ func (w *offlineCapture) visit(f *os.File, name, symlinkPath string) error {
 		}
 		target, e := os.Readlink(symlinkPath)
 		if e != nil || !offlineLinkOK(name, target) {
-			return fmt.Errorf("%w: unsupported link at %s", ErrOffline, name)
+			return fmt.Errorf("unsupported link: %w", ErrOffline)
 		}
 		after, e := os.Lstat(symlinkPath)
 		if e != nil || !same(st, after) {
@@ -270,12 +278,12 @@ func (w *offlineCapture) visit(f *os.File, name, symlinkPath string) error {
 		h.Linkname = target
 		h.Mode = 0777
 		w.result.Symlinks++
-		if e = w.tw.WriteHeader(h); e != nil {
+		if e = w.header(h); e != nil {
 			return e
 		}
 	case st.IsDir():
 		h.Typeflag = tar.TypeDir
-		if e = w.tw.WriteHeader(h); e != nil {
+		if e = w.header(h); e != nil {
 			return e
 		}
 		d, e := os.Open(fdPath(f))
@@ -291,11 +299,24 @@ func (w *offlineCapture) visit(f *os.File, name, symlinkPath string) error {
 			children, err := d.Readdirnames(128)
 			for _, child := range children {
 				if !permittedName(child) || strings.Contains(child, "/") {
-					return ErrOffline
+					return &offlinePathError{name + "/" + child, ErrOffline}
 				}
 				next, e := openAt(f, child)
 				if e != nil {
-					return e
+					return &offlinePathError{name + "/" + child, e}
+				}
+				if name == "opt" && child == "lost+found" {
+					e = checkOfflineLostFound(next, w.mount)
+					next.Close()
+					if e != nil {
+						return &offlinePathError{"opt/lost+found", e}
+					}
+					w.result.EmptyLostFound = true
+					continue
+				}
+				if name == "opt" && (strings.HasPrefix(child, "rf-offline-") || strings.HasPrefix(child, ".rf-offline-")) {
+					next.Close()
+					return &offlinePathError{path.Join(name, child), ErrOffline}
 				}
 				e = w.visit(next, path.Join(name, child), filepath.Join(fdPath(f), child))
 				next.Close()
@@ -318,7 +339,7 @@ func (w *offlineCapture) visit(f *os.File, name, symlinkPath string) error {
 				h.Typeflag = tar.TypeLink
 				h.Linkname = previous.name
 				w.result.Hardlinks++
-				return w.tw.WriteHeader(h)
+				return w.header(h)
 			}
 			w.links[k] = &offlineLink{name, 1, uint64(v.Nlink)}
 		}
@@ -327,8 +348,12 @@ func (w *offlineCapture) visit(f *os.File, name, symlinkPath string) error {
 		}
 		h.Typeflag = tar.TypeReg
 		h.Size = st.Size()
-		if e = w.tw.WriteHeader(h); e != nil {
+		if e = w.header(h); e != nil {
 			return e
+		}
+		if w.tw == nil {
+			w.result.Bytes += st.Size()
+			break
 		}
 		d, e := os.Open(fdPath(f))
 		if e != nil {
@@ -349,7 +374,7 @@ func (w *offlineCapture) visit(f *os.File, name, symlinkPath string) error {
 			return ErrSource
 		}
 	default:
-		return fmt.Errorf("%w: special file at %s", ErrOffline, name)
+		return fmt.Errorf("special file: %w", ErrOffline)
 	}
 	after, e := f.Stat()
 	if e != nil || !same(st, after) {
@@ -360,6 +385,26 @@ func (w *offlineCapture) visit(f *os.File, name, symlinkPath string) error {
 	}
 	return nil
 }
+func (w *offlineCapture) header(h *tar.Header) error {
+	if w.tw == nil {
+		return nil
+	}
+	return w.tw.WriteHeader(h)
+}
+
+func (w *offlineCapture) checkLinks() error {
+	first := ""
+	for _, v := range w.links {
+		if v.count != v.total && (first == "" || v.name < first) {
+			first = v.name
+		}
+	}
+	if first != "" {
+		return &offlinePathError{first, fmt.Errorf("external hardlink group: %w", ErrOffline)}
+	}
+	return nil
+}
+
 func captureOffline(ctx context.Context, src *os.File, dst io.Writer, key string, progress Progress) (OfflineResult, error) {
 	var r OfflineResult
 	id, e := mountID(src)
@@ -385,10 +430,8 @@ func captureOffline(ctx context.Context, src *os.File, dst io.Writer, key string
 	if e = w.visit(src, "opt", ""); e != nil {
 		return r, e
 	}
-	for _, v := range w.links {
-		if v.count != v.total {
-			return r, ErrOffline
-		}
+	if e = w.checkLinks(); e != nil {
+		return r, e
 	}
 	if e = tw.Close(); e != nil {
 		return r, e
@@ -597,6 +640,13 @@ func extractOffline(ctx context.Context, archive io.Reader, key, stage string, p
 			defer f.Close()
 			return f.Sync()
 		case tar.TypeReg:
+			var fs syscall.Statfs_t
+			if e := syscall.Statfs(stage, &fs); e != nil {
+				return e
+			}
+			if fs.Ffree < 2 || fs.Bsize <= 0 || uint64(fs.Bavail) < uint64(fullReserve+h.Size+int64(fs.Bsize)-1)/uint64(fs.Bsize) {
+				return ErrFullSpace
+			}
 			f, e := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 			if e != nil {
 				return e
@@ -671,6 +721,13 @@ func OfflineCapture(ctx context.Context, source, volume, key string, progress Pr
 		return r, e
 	}
 	defer dst.Close()
+	targetMount, e := mountID(dst)
+	if e != nil {
+		return r, e
+	}
+	if _, e = targetOfflineLostFound(dst, targetMount); e != nil {
+		return r, e
+	}
 	a, e := statDev(src)
 	if e != nil {
 		return r, e
@@ -689,7 +746,7 @@ func OfflineCapture(ctx context.Context, source, volume, key string, progress Pr
 	}
 	defer os.Remove(temp.Name())
 	defer temp.Close()
-	r, e = captureOffline(ctx, src, temp, key, progress)
+	r, e = captureOffline(ctx, src, &fullSpaceWriter{f: temp, d: dst}, key, progress)
 	if e != nil {
 		return r, e
 	}
@@ -716,6 +773,7 @@ func OfflineCapture(ctx context.Context, source, volume, key string, progress Pr
 		return r, ErrPublishUncertain
 	}
 	verified.Path = filepath.Join(volume, name)
+	verified.EmptyLostFound = r.EmptyLostFound
 	return verified, nil
 }
 func OfflineVerify(ctx context.Context, archive, key string, progress Progress) (OfflineResult, error) {
@@ -745,6 +803,13 @@ func OfflineRestore(ctx context.Context, archive, volume, key, expected string, 
 		return r, e
 	}
 	defer dst.Close()
+	targetMount, e := mountID(dst)
+	if e != nil {
+		return r, e
+	}
+	if _, e = targetOfflineLostFound(dst, targetMount); e != nil {
+		return r, e
+	}
 	return restoreOfflineToVolume(ctx, f, dst, volume, key, expected, progress)
 }
 

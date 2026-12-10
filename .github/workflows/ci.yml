@@ -744,6 +744,18 @@ jobs:
       - name: Test
         if: steps.scope.outputs.go == 'true'
         run: go test ./...
+      - name: RFF recovery API and detached worker acceptance (root-owned fixtures)
+        if: steps.scope.outputs.go == 'true'
+        run: |
+          set -eu
+          sudo env \
+            "PATH=$PATH" \
+            "GOCACHE=$RUNNER_TEMP/rff-worker-root-cache" \
+            "GOMODCACHE=$(go env GOMODCACHE)" \
+            "GOPATH=$(go env GOPATH)" \
+            go test ./components/control ./internal/platform/universalbackup \
+              -run '^(TestRFFRecoveryAPIUsesSeparateSpool|TestRFFWorkerDetachedLifecycle)$' \
+              -count=1
       - name: W4 Server Module isolated Go security and Linux tests
         if: steps.scope.outputs.go == 'true' || steps.scope.outputs.shell == 'true' || steps.scope.outputs.full_release == 'true'
         run: sh scripts/verify-server-manager-go.sh

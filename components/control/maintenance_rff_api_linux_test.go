@@ -128,6 +128,20 @@ func TestRFFRecoveryAPIUsesSeparateSpool(t *testing.T) {
 		t.Fatal(code)
 	}
 	verified := wait()
+	// The ordinary CI test is unprivileged. A non-root archive fixture must be
+	// rejected by the same root-ownership invariant enforced on real Entware.
+	if os.Geteuid() != 0 {
+		if verified.State != "failed" ||
+			verified.Error != "RFF_RECOVERY_SAFETY_CHECK_FAILED" ||
+			!strings.Contains(verified.ErrorDetail, `OFFLINE_MIGRATION_UNSAFE_OR_UNSUPPORTED at "opt"`) {
+			t.Fatalf("unprivileged archive fixture was not rejected safely: %+v", verified)
+		}
+		activeEntries, activeErr := os.ReadDir(active)
+		if activeErr != nil || len(activeEntries) != 0 {
+			t.Fatal("active Entware fixture was written", activeErr)
+		}
+		return
+	}
 	if verified.Worker == nil || verified.Worker.Archive.SHA256 != captured.SHA256 || verified.FullPreview == nil {
 		t.Fatal(verified)
 	}

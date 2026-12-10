@@ -6,7 +6,7 @@
   $: tr=locale==='ru'?((ru,en)=>ru):((ru,en)=>en);
   let file=null, archive='', digest='', key='', mount='', phase='new', targets=[], preview=null;
   let kind='', busy=false, error='', detail='', destination='', showExisting=false, encrypted=true;
-  let alive=true, upload=null;
+  let alive=true, upload=null, activeJobId='', progressEntries=0, progressBytes=0;
   $: validKey=/^[a-fA-F0-9]{64}$/.test(key);
   $: existing=/^[a-f0-9]{32}$/.test(archive);
   $: needKey=encrypted||phase!=='uploaded';
@@ -34,7 +34,7 @@
 
   async function perform(action,work){
     if(busy)return;
-    busy=true;kind=action;error='';detail='';
+    busy=true;kind=action;error='';detail='';activeJobId='';progressEntries=0;progressBytes=0;
     try{await work();}catch(e){if(alive)fail(e);}
     finally{if(alive){busy=false;kind='';}}
   }
@@ -62,16 +62,23 @@
 
   async function job(op,body){
     const accepted=await request('rff-'+op,body);
-    while(alive){
-      const result=await request('rff-job');
-      if(result.job?.id!==accepted.id)throw Error('RFF_RECOVERY_STATUS_CHANGED');
-      if(!result.busy){
-        if(result.job.error)throw Error(result.job.error);
-        return result.job;
+    activeJobId=accepted.id;
+    try{
+      while(alive){
+        const result=await request('rff-job');
+        if(result.job?.id!==accepted.id)throw Error('RFF_RECOVERY_STATUS_CHANGED');
+        progressEntries=result.job.entries||0;
+        progressBytes=result.job.bytes||0;
+        if(!result.busy){
+          if(result.job.error)throw Error(result.job.error);
+          return result.job;
+        }
+        await new Promise(resolve=>setTimeout(resolve,750));
       }
-      await new Promise(resolve=>setTimeout(resolve,750));
+      return null;
+    }finally{
+      if(activeJobId===accepted.id)activeJobId='';
     }
-    return null;
   }
 
   async function verify(){
@@ -102,7 +109,7 @@
   async function cancel(){
     try{
       if(upload)upload.abort();
-      else await request('cancel',{confirm:'CANCEL_BACKUP'});
+      else if(activeJobId)await request('cancel',{confirm:'CANCEL_BACKUP',id:activeJobId});
     }catch(e){if(alive)fail(e);}
   }
 </script>
@@ -138,11 +145,11 @@
     {#if phase==='staged'}<p>{tr('Файлы проверены и подготовлены.','The files are verified and staged.')}</p><button class="button" disabled={busy||!validKey} onclick={()=>transition('promote')}>{tr('Завершить подготовку','Finish preparation')}</button>{/if}
     {#if phase==='restored'}<p>{tr('Каталог готов для проверки. Система не запущена из этого каталога.','The directory is ready for inspection. The system has not been started from it.')}</p><button class="button" disabled={busy||!validKey} onclick={()=>transition('rollback')}>{tr('Отменить восстановление','Roll back recovery')}</button>{/if}
     {#if phase==='rolled_back'}<p>{tr('Файлы возвращены в закрытый каталог.','The files were returned to private staging.')}</p>{/if}
-    {#if ['promotion_pending','rollback_pending','staged','restored'].includes(phase)||error}
+    {#if ['promotion_pending','rollback_pending','staged','restored'].includes(phase)}
       <button class="button" disabled={busy||!mount||!validKey} onclick={()=>transition('resume')}>{tr('Продолжить','Resume')}</button>
     {/if}
   {/if}
-  {#if busy}<small role="status">{tr('Операция выполняется…','Operation in progress…')}</small><button class="button" onclick={cancel}>{tr('Остановить операцию','Stop operation')}</button>{/if}
+  {#if busy}<small role="status">{tr('Операция выполняется…','Operation in progress…')}</small>{#if progressEntries>0||progressBytes>0}<small>{tr('Обработано объектов','Processed entries')}: {progressEntries} | {tr('Объём','Bytes')}: {progressBytes} B</small>{/if}<button class="button" disabled={!upload&&!activeJobId} onclick={cancel}>{tr('Остановить операцию','Stop operation')}</button>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
   {#if archive||detail}<details><summary>{tr('Технические сведения','Technical details')}</summary>{#if archive}<small>{tr('Номер восстановления','Recovery reference')}: <code>{archive}</code></small>{/if}{#if destination}<small>{tr('Каталог','Directory')}: <code>{destination}</code></small>{/if}{#if detail}<code>{detail}</code>{/if}</details>{/if}
 </section>

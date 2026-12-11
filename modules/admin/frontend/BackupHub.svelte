@@ -41,7 +41,7 @@
     {#if !compact&&menu===r.a.name}
       <div class="archive-menu">
         <button class="button" disabled={disabled} onclick={()=>{menu='';onVerify(r);}}>{tr('Проверить копию','Verify backup')}</button>
-        {#if !r.full&&encrypted(r)}<button class="button" disabled={disabled} onclick={()=>{menu='';onExport(r);}}>{tr('Копировать в другое хранилище','Copy to another storage')}</button>{/if}
+        <button class="button" disabled={disabled} onclick={()=>{menu='';onExport(r);}}>{tr('Копировать в другое хранилище','Copy to another storage')}</button>
         <button class="button" disabled={disabled} onclick={()=>{menu='';onDelete(r);}}>{tr('Удалить копию','Delete backup')}</button>
         <details><summary>{tr('Сведения о файле','File details')}</summary><code>{r.a.name}</code>{#if r.a.format}<small>RFF v{r.a.format.version||2} · {r.a.format.compression||''} {r.a.format.profile||''}</small>{/if}</details>
       </div>

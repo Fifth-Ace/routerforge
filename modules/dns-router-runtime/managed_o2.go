@@ -1,6 +1,6 @@
 package dnsrouter
 
-// DPR2-O2: opt-in, DSTest-only persistent activation of owned DNS zones.
+// opt-in, laboratory-only persistent activation of owned DNS zones.
 // No automatic startup recovery, no Keenetic configuration persistence, and no port 53
 // listener. DPR2-O3 will implement explicit reboot/startup recovery.
 
@@ -70,7 +70,7 @@ func (m *DurableManagerO2) guard() error {
 		return errors.New("persistent managed capability not fully configured")
 	}
 	if m.HostGate == nil {
-		return errors.New("DSTest host gate is not configured")
+		return errors.New("laboratory host gate is not configured")
 	}
 	return m.HostGate()
 }

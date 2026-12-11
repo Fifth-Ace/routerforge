@@ -3,9 +3,9 @@ import { rfUi } from './rf-localization.js';
  * Svelte owns the editable fields; CAS/commit/apply remain explicit commands.
  */
 
-import {parseP35Records,formatP35Records} from './DnsP35LocalModel.js';
-import {buildP36SecureDNS,hydrateP36} from './DnsP36SecureModel.js';
-import {parseF10Filter,formatF10Filter,parseF10ECS,parseF10ReverseScope} from './F10PolicySettings.js';
+import {parseP35Records,formatP35Records} from './DnsLocalSettingsModel.js';
+import {buildP36SecureDNS,hydrateP36} from './DnsSecureSettingsModel.js';
+import {parseF10Filter,formatF10Filter,parseF10ECS,parseF10ReverseScope} from './DnsPolicySettings.js';
 
 export function createLiteSettingsFields() {
   return {

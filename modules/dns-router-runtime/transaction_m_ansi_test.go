@@ -49,7 +49,7 @@ func TestDPR2MCanonicalizationDoesNotHideDNSDrift(t *testing.T) {
 	}
 }
 
-// Exercise the complete DSTest-only transaction against an ANSI-decorated ndmc mock.
+// Exercise the complete laboratory-only transaction against an ANSI-decorated ndmc mock.
 type decoratedNDMCM struct{ inner *fakeNDMCM }
 
 func (d decoratedNDMCM) Command(ctx context.Context, command string) (string, error) {

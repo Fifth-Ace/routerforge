@@ -1,36 +1,34 @@
 # Документация RouterForge
 
-Документация для установки, настройки и использования RouterForge на Keenetic / Netcraze с Entware.
-
-## Начало работы
+## Использование
 
 - [Установка и обновление](INSTALLATION.md)
 - [Модули](MODULES.md)
 - [Центр приложений](MARKETPLACE.md)
+- [Резервное копирование](BACKUP_CENTER.md) / [Backup Center](BACKUP_CENTER_EN.md)
+- [Офлайн-восстановление](BACKUP_RECOVERY.md)
+- [Офлайн-миграция Entware](ENTWARE_MIGRATION.md)
+- [DNS Router](../modules/dns-router-lite/README_RU.md)
+- [Server Manager](SERVER_MANAGER.md)
 - [Совместимые архитектуры](ARCHITECTURES.md)
 - [Решение проблем](TROUBLESHOOTING.md)
 
-## Архитектура и разработка
+## Техническая документация
 
 - [Архитектура](ARCHITECTURE.md)
-- [Management API](MANAGEMENT_V2_API.md)
-- [File Manager API](MANAGEMENT_V2_FILES_API.md)
-- [Верификация приложения в Центре приложений](APP_CENTER_DEVELOPER_GUIDE.md)
+- [Management API](MANAGEMENT_V2_API.md) / [File Manager API](MANAGEMENT_V2_FILES_API.md)
+- [Верификация приложений](APP_CENTER_DEVELOPER_GUIDE.md)
+- [Переход между каналами](APP_CENTER_CHANNEL_TRANSITIONS.md)
 - [Политика версий](VERSIONING.md)
+- [Форматы резервных копий](BACKUP_FORMATS.md)
+- [Телеметрия](TELEMETRY.md)
+- [Графики](CHARTS.md), [дизайн-система](DESIGN_SYSTEM_V1.md), [UI-контракт](UI_DESIGN_SYSTEM.md)
 
 ## Выпуски
 
-- [Текущий Stable](https://github.com/Fifth-Ace/routerforge/releases/tag/routerforge-stable)
-- [Текущая Beta](https://github.com/Fifth-Ace/routerforge/releases/tag/routerforge-beta)
+- [Stable](https://github.com/Fifth-Ace/routerforge/releases/tag/routerforge-stable)
+- [Beta](https://github.com/Fifth-Ace/routerforge/releases/tag/routerforge-beta)
+- [Dev](https://github.com/Fifth-Ace/routerforge/releases/tag/routerforge-dev)
 - [История выпусков](https://github.com/Fifth-Ace/routerforge/releases)
 
-Подробные патчноуты публикуются в GitHub Releases. Исторические документы не считаются инструкциями для текущего выпуска.
-
-## Актуальный Dev и интерфейс
-
-- [Rolling Dev ARM64](https://github.com/Fifth-Ace/routerforge/releases/tag/routerforge-dev)
-- [Серверный мониторинг](ROUTERFORGE_SERVER_INTEGRATION_FOUNDATION.md)
-- [Единый стандарт графиков](CHARTS.md)
-- [Дизайн-система](DESIGN_SYSTEM_V1.md) / [UI-контракт](UI_DESIGN_SYSTEM.md)
-
-Документы описывают текущую ветку разработки. Для установленной версии определяющими остаются её канал, опубликованный индекс и фактические возможности API.
+Доступность функций определяется установленным выпуском и возможностями его API.

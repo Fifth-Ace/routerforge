@@ -55,3 +55,7 @@ __pycache__/
 *.bak
 *.orig
 *.rej
+
+# Admin frontend generated output
+modules/admin/frontend/node_modules/
+modules/admin/frontend/build/

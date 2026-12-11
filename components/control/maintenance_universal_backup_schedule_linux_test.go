@@ -98,6 +98,22 @@ func TestScheduledBackupHTTPAndRotation(t *testing.T) {
 	if rows[0].Enabled || rows[0].State != "disabled" {
 		t.Fatal("enabled by creation")
 	}
+	calendar := &ub.CalendarSchedule{Mode: "daily", Time: "04:15", Zone: "Europe/Moscow"}
+	edit := scheduleRequest{Confirm: "EDIT_BACKUP_SCHEDULE", Operation: "edit", ProfileID: p.ID, Calendar: calendar}
+	if w := call("POST", "/schedule", edit, false); w.Code != 403 {
+		t.Fatal(w.Code)
+	}
+	if w := call("POST", "/schedule", edit, true); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if rule := scheduleRead(t, s)[0]; rule.Enabled || rule.Key != key || rule.Calendar == nil || *rule.Calendar != *calendar {
+		t.Fatal("editing time changed independent rule fields")
+	}
+	edit.Calendar = nil
+	edit.Hours = 1
+	if w := call("POST", "/schedule", edit, true); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
 	enable := scheduleRequest{Confirm: "ENABLE_BACKUP_SCHEDULE", Operation: "enable", ProfileID: p.ID}
 	if w := call("POST", "/schedule", enable, true); w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
@@ -371,4 +387,56 @@ func TestScheduleRunNowHTTP(t *testing.T) {
 	f.Close()
 	call(scheduleRequest{Confirm: "DISABLE_BACKUP_SCHEDULE", Operation: "disable", ProfileID: p.ID}, true, 200)
 	call(run, true, 409)
+}
+
+func TestLocalFullScheduleRetainsOnlyOwnedArchives(t *testing.T) {
+	s, _, _ := scheduleFixture(t)
+	mux := http.NewServeMux()
+	s.register(mux)
+	call := func(q scheduleRequest) *httptest.ResponseRecorder {
+		data, err := json.Marshal(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := httptest.NewRequest(http.MethodPost, universalBackupAPI+"/schedule", strings.NewReader(string(data)))
+		request.Header.Set(adminMutationAuthorizationHeader, adminMutationAuthorizationValue)
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, request)
+		return response
+	}
+	create := scheduleRequest{Operation: "create", Confirm: "STORE_KEY_AND_SCHEDULE_BACKUP",
+		Name: "Local Full", Full: &ub.FullSchedule{Compression: "fast"}, Hours: 2, Keep: 1, EnableNow: true}
+	if w := call(create); w.Code != http.StatusOK {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	manual, err := s.store.FullCaptureRFF(context.Background(), "", nil, ub.RFFOptions{Profile: "fast"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := scheduleRead(t, s)[0]
+	s.scheduleTick(first.Next, allowScheduleLease)
+	if job := scheduleWait(t, s); job.State != "verified" || job.Full == nil || job.Full.Format.Encrypted {
+		t.Fatalf("first scheduled full backup: %+v", job)
+	}
+	second := scheduleRead(t, s)[0]
+	if len(second.Archives) != 1 {
+		t.Fatal("missing ownership record")
+	}
+	s.scheduleTick(second.Next, allowScheduleLease)
+	if job := scheduleWait(t, s); job.State != "verified" {
+		t.Fatalf("second scheduled full backup: %+v", job)
+	}
+	last := scheduleRead(t, s)[0]
+	if len(last.Archives) != 1 || last.Archives[0].Name == second.Archives[0].Name {
+		t.Fatal("scheduled retention did not replace the first archive")
+	}
+	if _, err := s.store.FullVerifyLocal(context.Background(), manual.Archive.Name, "", nil); err != nil {
+		t.Fatalf("manual archive was modified: %v", err)
+	}
+	if f, err := s.store.FullOpen(second.Archives[0].Name); !os.IsNotExist(err) {
+		if f != nil {
+			f.Close()
+		}
+		t.Fatalf("retired archive is still present or cannot be proven removed: %v", err)
+	}
 }

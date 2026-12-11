@@ -361,7 +361,7 @@ func (a *API) Handler() http.Handler {
 		}
 		respondJSON(w, 200, map[string]any{"outcome": outcome, "lifecycle": a.Lifecycle.Status(), "interception": false})
 	})
-	// DPR2-N: explicit one-shot multi-zone trial; read-only prepare, followed
+	// explicit one-shot multi-zone trial; read-only prepare, followed
 	// by a separately confirmed CAS+token trial. A trial ALWAYS rolls back.
 	for _, spec := range []struct{ path, action, operation string }{
 		{"/v1/keenetic/domain-managed/prepare", "managed-prepare", "prepare"},
@@ -423,7 +423,7 @@ func (a *API) Handler() http.Handler {
 			respondJSON(w, 200, result)
 		})
 	}
-	// DPR2-M: explicit one-shot DSTest-only ndmc transaction. It always
+	// explicit one-shot laboratory-only ndmc transaction. It always
 	// removes its test zone before returning, with an independent watchdog.
 	mux.HandleFunc("/v1/keenetic/domain-trial", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -465,7 +465,7 @@ func (a *API) Handler() http.Handler {
 		}
 		respondJSON(w, 200, result)
 	})
-	// DPR2-O1: read-only ledger reconciliation. Never adopts, starts or
+	// read-only ledger reconciliation. Never adopts, starts or
 	// deletes DNS zones. No persistent apply endpoint exists at this stage.
 	mux.HandleFunc("/v1/keenetic/managed-ownership/status", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -495,7 +495,7 @@ func (a *API) Handler() http.Handler {
 		}
 		respondJSON(w, http.StatusOK, status)
 	})
-	// DPR2-O2: persistent DNS writes are unavailable unless the DSTest-only
+	// persistent DNS writes are unavailable unless the laboratory-only
 	// command-line opt-in capability explicitly instantiated DurableO2.
 	mux.HandleFunc("/v1/keenetic/durable/prepare", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -614,7 +614,7 @@ func (a *API) Handler() http.Handler {
 		}
 		respondJSON(w, 200, result)
 	})
-	// DPR2-O3: read-only startup reconciliation status. Startup recovery is
+	// read-only startup reconciliation status. Startup recovery is
 	// available ONLY when the CLI explicitly enables the O3 capability.
 	mux.HandleFunc("/v1/keenetic/startup/status", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -633,7 +633,7 @@ func (a *API) Handler() http.Handler {
 		}
 		respondJSON(w, http.StatusOK, status)
 	})
-	// DPR2-L: no side effects; uses only the CAS-persisted policy snapshot.
+	// no side effects; uses only the CAS-persisted policy snapshot.
 	mux.HandleFunc("/v1/keenetic/domain-plan", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			w.Header().Set("Allow", "GET")
@@ -648,7 +648,7 @@ func (a *API) Handler() http.Handler {
 		w.Header().Set("ETag", fmt.Sprintf("%q", rev))
 		respondJSON(w, 200, map[string]any{"revision": rev, "plan": BuildDomainSplitPlanL(cfg), "runtime_changed": false, "ndmc_invoked": false})
 	})
-	// DPR2-P7: offline coverage by default; opt-in native inventory is an
+	// offline coverage by default; opt-in native inventory is an
 	// explicit read-only 'show ip name-server'. No command accepts user input.
 	mux.HandleFunc("/v1/keenetic/ingress-audit", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -845,7 +845,7 @@ func (a *API) Handler() http.Handler {
 		}
 		respondJSON(w, 200, map[string]any{"decision": result, "dry_run": true})
 	})
-	// DPR2-P5: read-only source preview with explicit, guarded HTTPS fetching.
+	// read-only source preview with explicit, guarded HTTPS fetching.
 	mux.HandleFunc("/v1/lists/preview", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", "POST")
@@ -948,7 +948,7 @@ func (a *API) Handler() http.Handler {
 		// The independent DEV Lite frontend references optional CSS assets.
 		// Permit them only when the installed index actually references them;
 		// experimental Runtime and stale upgrade leftovers remain denied.
-		liteCSS := name == "p22-visual.css" || name == "p25-settings.css" || name == "routerforge-dns-router-svelte5.css"
+		liteCSS := name == "dns-workspace.css" || name == "dns-settings.css" || name == "routerforge-dns-router-svelte5.css"
 		if name != "index.html" && name != "svelte-mode.js" && name != "module.css" && !liteCSS {
 			http.NotFound(w, r)
 			return
@@ -977,7 +977,7 @@ func (a *API) Handler() http.Handler {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		case "svelte-mode.js":
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		case "module.css", "p22-visual.css", "p25-settings.css", "routerforge-dns-router-svelte5.css":
+		case "module.css", "dns-workspace.css", "dns-settings.css", "routerforge-dns-router-svelte5.css":
 			w.Header().Set("Content-Type", "text/css; charset=utf-8")
 		}
 		_, _ = io.Copy(w, f)

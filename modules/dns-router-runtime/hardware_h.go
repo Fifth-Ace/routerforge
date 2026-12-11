@@ -116,11 +116,11 @@ func ParseHardwareHReadiness(raw string) (HardwareHReadiness, error) {
 	device := (fields["ARCH"] == "aarch64" || fields["ARCH"] == "arm64") && fields["DSTEST_IP_MATCH"] == "YES"
 	out := HardwareHReadiness{SchemaVersion: 1, Mode: "read-only-hardware-inventory", Classification: "BLOCKED", DeviceIdentified: device,
 		Observed:           []string{"port 53 UDP entries: " + fields["PORT53_UDP_ENTRIES"], "port 53 TCP listeners: " + fields["PORT53_TCP_ENTRIES"], "high port entries: " + fields["SHADOW_55353_ENTRIES"], "available memory KiB: " + fields["MEM_AVAILABLE_KIB"], "free /opt KiB: " + fields["OPT_FREE_KIB"]},
-		Blockers:           []string{"shadow UDP/TCP was not executed on DSTest", "local names, DNS loops and rollback have not been hardware-tested", "Keenetic DNS Proxy activation has no authorization"},
+		Blockers:           []string{"shadow UDP/TCP was not executed on the laboratory device", "local names, DNS loops and rollback have not been hardware-tested", "Keenetic DNS Proxy activation has no authorization"},
 		ShadowHardwarePass: false, HardwareAccepted: false, ActivationAllowed: false, ChangesApplied: false,
 	}
 	if !device {
-		out.Blockers = append(out.Blockers, "DSTest IPv4 identity or ARM64 architecture not proved")
+		out.Blockers = append(out.Blockers, "authorized laboratory IPv4 identity or ARM64 architecture not proved")
 	}
 	if fields["NDMC_VERSION"] != "OK" || fields["NDMC_DNS"] != "OK" {
 		out.Blockers = append(out.Blockers, "bounded NDMC show-only evidence unavailable")

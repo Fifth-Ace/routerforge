@@ -74,7 +74,7 @@ func TestAntiscanFrontendRussianLocalizationContracts(t *testing.T) {
 		"Защита отключена до следующего запуска",
 		"нужен перезапуск",
 	}
-	// Scheduler copy moved to a reachable, Svelte-owned child during ALL11.
+	// Scheduler copy moved to a reachable, Svelte-owned child during All modules.
 	if !strings.Contains(js, "import AntiscanScheduleEditor from './AntiscanScheduleEditor.svelte'") || !strings.Contains(js, "<AntiscanScheduleEditor") {
 		t.Fatal("Antiscan native scheduler owner is not mounted")
 	}

@@ -47,6 +47,62 @@ class Fixture:
             try: body=req.post_data_json or {}
             except Exception: body={}
         self.requests.append((method,op,body))
+        if op=='storage-profiles':
+            self.reply(route,{'profiles':getattr(self,'storage_profiles',[])})
+            return
+        if op=='storage-profile':
+            expected={'id':'f'*64,'name':'Archive USB','kind':'usb','checked':'2026-12-10T00:31:43+03:00'}
+            nas={'id':'1'*64,'name':'Fixture NAS','kind':'smb-native','checked':expected['checked'],'archive_count':3,
+                 'connection':{'host':'nas.example.test','port':445,'share':'backups','directory':'','user':'backup','domain':''}}
+            if body=={'action':'create','mount_id':MID,'name':expected['name']}:
+                self.storage_profiles=[expected]
+            elif body=={'action':'check','id':expected['id']}:
+                pass
+            elif body=={'action':'rename','id':expected['id'],'name':'Renamed USB'}:
+                self.storage_profiles=[{**expected,'name':'Renamed USB'}]
+            elif body=={'action':'create-native','name':nas['name'],'smb':nas['connection'],'password':'fixture-only'}:
+                self.storage_profiles=[nas]
+            elif body=={'action':'check','id':nas['id']}:
+                pass
+            elif body=={'action':'delete','id':expected['id']}:
+                self.storage_profiles=[]
+            else:
+                self.unexpected.append('mounted storage profile request mismatch')
+                self.reply(route,{'error':'FIXTURE_PAYLOAD_INVALID'},400)
+                return
+            self.reply(route,{'profiles':self.storage_profiles})
+            return
+        if op=='external-archives':
+            if parse_qs(u.query) != {'mount_id': [MID]}:
+                self.unexpected.append('mounted archive list contract mismatch')
+                self.reply(route,{'error':'FIXTURE_PAYLOAD_INVALID'},400)
+                return
+            self.reply(route,[{'name':FULL['name'],'size':FULL['size'],'created_at':FULL['created_at']}])
+            return
+        if op in ('full-export','full-import'):
+            expected={'confirm':'EXPORT_FULL_BACKUP' if op=='full-export' else 'IMPORT_FULL_BACKUP',
+                      'mount_id':MID,'name':FULL['name'],'key':''}
+            if op=='full-import':
+                expected['size']=FULL['size']
+                del expected['key']
+            if method!='POST' or body!=expected:
+                self.unexpected.append('mounted archive transfer contract mismatch: '+op)
+                self.reply(route,{'error':'FIXTURE_PAYLOAD_INVALID'},400)
+                return
+            self.job={'id':'7'*32,'kind':op,'state':'full_verified','phase':'complete',
+                      'entries':4228,'bytes':401709466,'external_copied':op=='full-export',
+                      'full':self.full_result}
+            if op=='full-export':
+                self.transfer_polls=0
+            self.reply(route,{'id':self.job['id'],'kind':op,'state':'running','phase':'prepare'},202)
+            return
+        if op=='status' and self.job.get('kind')=='full-export' and self.transfer_polls<2:
+            self.transfer_polls+=1
+            self.reply(route,{'busy':True,'job':{**self.job,'state':'running','phase':'transfer',
+                       'bytes':1048576,'transfer_total':FULL['size'],'external_copied':False},
+                       'archives':self.archives,'full_archives':self.full,
+                       'profiles':self.profiles,'apply_journals':[],'recovery_stages':[]})
+            return
         if op=='status' and self.job.get('kind')=='full-capture' and getattr(self,'capture_polls',0)<2:
             self.capture_polls=getattr(self,'capture_polls',0)+1
             self.reply(route,{'busy':True,'job':{**self.job,'state':'running','phase':'capture','entries':128,'bytes':31457280},'archives':self.archives,'full_archives':self.full,'profiles':self.profiles,'apply_journals':[],'recovery_stages':[]});return
@@ -56,14 +112,43 @@ class Fixture:
         if op=='package':
             name=parse_qs(u.query).get('name',[''])[0];path='/opt/etc/nfqws' if name=='nfqws2' else '/opt/etc/awg';self.reply(route,{'paths':[path],'suggested_paths':[path],'omitted':0});return
         if op=='schedules':self.reply(route,{'busy':False,'job':{},'schedules':self.schedules,'profiles':self.profiles});return
+        if op=='capture':
+            expected={'confirm':'BACKUP_PLAINTEXT_LOCAL','paths':['/opt/etc/nfqws'],'storage_profile_id':'1'*64}
+            if method!='POST' or body!=expected:
+                self.unexpected.append('selective capture destination mismatch');self.reply(route,{'error':'FIXTURE_PAYLOAD_INVALID'},400);return
+            self.job={'id':'8'*32,'kind':'capture','state':'verified','external_copied':True,'result':{'archive':self.archives[0],'sha256':'a'*64,'skipped':0,'excluded':0}}
+            self.reply(route,{'id':self.job['id'],'kind':'capture','state':'running'},202);return
         if op=='full-capture':
-            if body.get('confirm')!='CAPTURE_LIVE_ENTWARE' or body.get('encrypt') is not False or body.get('profile')!='maximum' or body.get('key')!='':
+            if body.get('confirm')!='CAPTURE_LIVE_ENTWARE' or body.get('encrypt') is not False or body.get('profile')!='maximum' or body.get('key')!='' or body.get('mount_id')!=MID or body.get('remote_only') is not False:
                 self.unexpected.append('full-capture payload mismatch');self.reply(route,{'error':'FIXTURE_PAYLOAD_INVALID'},400);return
-            self.job={'id':'9'*32,'kind':'full-capture','state':'full_verified','phase':'complete','entries':4228,'bytes':401709466,'full':{**self.full_result,'format':{**FORMAT,'profile':'maximum'}}}
+            self.job={'id':'9'*32,'kind':'full-capture','state':'full_verified','phase':'complete','external_copied':True,'entries':4228,'bytes':401709466,'full':{**self.full_result,'format':{**FORMAT,'profile':'maximum'}}}
             self.reply(route,{'id':self.job['id'],'kind':'full-capture','state':'running','phase':'capture'},202);return
         if op=='download':
             route.fulfill(status=200,headers={'content-type':'application/octet-stream','content-disposition':'attachment; filename="fixture-backup.rff"'},body=b'LOCAL MOCK ONLY');return
         if op=='schedule':
+            if body.get('operation')=='edit':
+                expected={'operation':'edit','confirm':'EDIT_BACKUP_SCHEDULE','profile_id':PROFILE['id'],
+                          'calendar':{'mode':'weekly','time':'04:15','zone':'Europe/Moscow','weekday':1}}
+                if method!='POST' or body!=expected or len(self.schedules)!=1:
+                    self.unexpected.append('calendar schedule edit contract mismatch')
+                    self.reply(route,{'error':'FIXTURE_PAYLOAD_INVALID'},400)
+                    return
+                self.schedules[0].update(calendar=expected['calendar'],hours=0)
+                self.reply(route,{'schedules':self.schedules})
+                return
+            if body.get('full'):
+                expected={'operation':'create','confirm':'STORE_KEY_AND_SCHEDULE_BACKUP','profile_id':'',
+                          'name':'Local Full','full':{'compression':'fast','encrypted':False},
+                          'hours':24,'keep':7,'key':'','enable_now':False}
+                if method!='POST' or body!=expected:
+                    self.unexpected.append('local full schedule create contract mismatch')
+                    self.reply(route,{'error':'FIXTURE_PAYLOAD_INVALID'},400)
+                    return
+                self.schedules.append({'profile':{'id':'full-rule','name':'Local Full','paths':[]},
+                                       'full':expected['full'],'hours':24,'keep':7,'enabled':False,
+                                       'state':'disabled','archives':[]})
+                self.reply(route,{'schedules':self.schedules})
+                return
             expected={'operation':'create','confirm':'STORE_KEY_AND_SCHEDULE_BACKUP',
                       'profile_id':PROFILE['id'],'profile_digest':PROFILE['digest'],
                       'key':'e'*64,'hours':6,'keep':2,'mount_id':MID,'enable_now':False}
@@ -207,13 +292,27 @@ def acceptance(repo, evidence, node, chrome):
                 with page.expect_download() as download:button(page,'Скачать ключ').click()
                 check('recovery key download');download.value.cancel()
                 page.get_by_role('checkbox').first.uncheck();page.get_by_text('Дополнительные настройки · сжатие',exact=True).click();page.locator('.ubr-flow select').select_option('maximum');button(page,'Продолжить').click();expect(button(page,'Создать полную копию')).to_be_disabled();snap(page,'06-create-review-ru')
-                page.get_by_role('checkbox').first.check();button(page,'Создать полную копию').click();expect(page.get_by_role('progressbar').first).to_be_visible();snap(page,'06b-capture-active-ru');expect(page.locator('.ubr-result-card')).to_have_count(0);expect(page.locator('.ubr-result-card')).to_be_visible(timeout=30000);expect(page.get_by_role('progressbar')).to_have_count(0);check('capture result replaces active job');check('full capture / real request contract / confirmation');snap(page,'07-create-result-ru')
+                page.get_by_label('Хранилище').select_option(MID);page.get_by_role('checkbox').first.check();button(page,'Создать полную копию').click();expect(page.get_by_role('progressbar').first).to_be_visible();snap(page,'06b-capture-active-ru');expect(page.locator('.ubr-result-card')).to_have_count(0);expect(page.locator('.ubr-result-card')).to_be_visible(timeout=30000);expect(page.get_by_role('progressbar')).to_have_count(0);check('capture result replaces active job');check('full capture / real request contract / confirmation');snap(page,'07-create-result-ru')
                 tab(page,'Обзор');button(page,'Создать копию',False).first.click();button(page,re.compile('^Отдельные приложения'),False).click();expect(page.get_by_text('NFQWS',exact=True)).to_be_visible();expect(page.get_by_text('AWG Manager',exact=True)).to_be_visible();snap(page,'08-app-selection-ru');check('detected third-party applications')
                 page.locator('.source-row').filter(has_text='NFQWS').first.get_by_role('button',name=re.compile('Добавить')).click();expect(button(page,'Продолжить')).to_be_enabled();check('selection enables continuation')
                 expect(page.locator('.notice')).to_be_visible()
                 button(page,'Закрыть').click()
                 expect(page.locator('.notice')).to_have_count(0)
                 check('workflow feedback cleared on exit')
+                fixture.storage_profiles=[{'id':'1'*64,'name':'Fixture NAS','kind':'smb-native','checked':'2026-12-10T00:31:43+03:00'}]
+                open_page(page)
+                tab(page,'Обзор');button(page,'Создать копию',False).first.click();button(page,re.compile('^Отдельные приложения'),False).click()
+                page.locator('.source-row').filter(has_text='NFQWS').first.get_by_role('button',name=re.compile('Добавить')).click()
+                button(page,'Продолжить').click()
+                page.get_by_label(re.compile('Шифровать копию')).uncheck()
+                button(page,'Продолжить').click()
+                page.get_by_label('Хранилище').select_option('nas:'+'1'*64)
+                snap(page,'08b-selective-external-review-ru')
+                page.locator('.ubr-flow-footer').get_by_role('button',name='Создать копию',exact=True).click()
+                expect(page.get_by_text('Копия сохранена и проверена на внешнем хранилище.',exact=True)).to_be_visible(timeout=30000)
+                snap(page,'08c-selective-external-result-ru')
+                check('selective capture publishes to chosen storage in one request')
+
                 tab(page,'Обзор');button(page,'Восстановить',False).first.click();expect(page.get_by_text('Что хотите вернуть?',exact=True)).to_be_visible();snap(page,'09-recovery-choice-ru')
                 button(page,re.compile('^Подготовить восстановление системы'),False).click()
                 flow=page.get_by_test_id('recovery-flow')
@@ -254,6 +353,28 @@ def acceptance(repo, evidence, node, chrome):
                 check('recovery upload / verify')
                 button(page,'Создать ключ').click();expect(button(page,'Скачать ключ')).to_be_enabled();flow.locator('select').select_option(MID);button(page,'Проверить накопитель').click();expect(flow.get_by_text('Копия и накопитель готовы',exact=True)).to_be_visible();snap(page,'11-recovery-prepare-ru');button(page,'Подготовить данные').click();expect(flow.get_by_role('progressbar')).to_be_visible();snap(page,'11b-stage-active-ru');expect(flow.get_by_text('Данные подготовлены и проверены',exact=True)).to_be_visible();button(page,'Завершить подготовку').click();expect(flow.get_by_text('Данные готовы к проверке',exact=True)).to_be_visible();expect(flow.get_by_text('Автоматический запуск восстановленной системы пока не поддерживается.',exact=True)).to_be_visible();check('RFF prepare / promote / honest activation boundary');snap(page,'12-recovery-result-ru');button(page,'Отменить подготовку').click();expect(flow.get_by_text('Подготовка отменена',exact=True)).to_be_visible();check('RFF rollback')
                 tab(page,'Обзор');expect(button(page,re.compile('^Новая флешка'),False)).to_have_count(0);check('no separate drive replacement wizard')
+                tab(page,'Копии')
+                row=page.get_by_test_id('backup-row').first
+                row.get_by_role('button',name='Другие действия').click()
+                row.get_by_role('button',name='Копировать в другое хранилище').click()
+                page.locator('select').filter(has=page.locator('option[value='+MID+']')).select_option(MID)
+                button(page,'Скопировать').click()
+                expect(page.get_by_role('progressbar').first).to_have_attribute('max',str(FULL['size']))
+                snap(page,'13a-mounted-rff-transfer-ru')
+                expect(page.get_by_text('Копия сохранена и проверена на внешнем хранилище.',exact=True)).to_be_visible(timeout=30000)
+                snap(page,'13b-mounted-rff-complete-ru')
+                check('mounted RFF export request, measured transfer and verified outcome')
+                tab(page,'Копии')
+                button(page,'Загрузить копию').click()
+                page.get_by_label('Источник').select_option('external')
+                page.locator('select').filter(has=page.locator('option[value='+MID+']')).select_option(MID)
+                button(page,'Показать копии').click()
+                page.get_by_label('Копия в хранилище').select_option(FULL['name'])
+                page.get_by_label('Архив зашифрован').uncheck()
+                snap(page,'13c-mounted-rff-import-ru')
+                button(page,'Загрузить и проверить').click()
+                expect(page.locator('.ubr-result-card')).to_be_visible(timeout=30000)
+                check('mounted RFF list and exact-length import request')
                 tab(page,'Автоматизация');expect(button(page,'Новое расписание')).to_be_enabled(timeout=30000);snap(page,'14-automation-ru');button(page,'Новое расписание').click();expect(page.get_by_text('1. Что сохранить',exact=True)).to_be_visible();snap(page,'15-schedule-form-ru');check('automation create form')
                 panel=page.locator('.schedule-form')
                 panel.get_by_label('Набор приложений и файлов').select_option(PROFILE['id'])
@@ -270,12 +391,80 @@ def acceptance(repo, evidence, node, chrome):
                 expect(page.locator('.schedule-list').get_by_text(re.compile('Выключено'))).to_be_visible()
                 check('create disabled schedule validates complete API request and renders outcome')
                 snap(page,'15b-schedule-created-ru')
+                button(page,'Изменить время').click()
+                panel.get_by_label('Тип расписания').select_option('weekly')
+                panel.get_by_label('Время',exact=True).fill('04:15')
+                panel.get_by_label('Часовой пояс').fill('Europe/Moscow')
+                snap(page,'15c-schedule-calendar-edit-ru')
+                button(page,'Сохранить время').click()
+                expect(panel).to_have_count(0)
+                expect(page.locator('.schedule-list').get_by_text(re.compile('04:15.*Europe/Moscow'))).to_be_visible()
+                expect(page.locator('.schedule-list').get_by_text(re.compile('Выключено'))).to_be_visible()
+                check('weekly timing edit preserves the disabled schedule')
+                button(page,'Новое расписание').click()
+                panel.get_by_label('Тип копии').select_option(label='Полная копия Entware')
+                panel.get_by_label('Название расписания').fill('Local Full')
+                panel.get_by_label('Сжатие').select_option('fast')
+                panel.get_by_label('Хранить последних копий').select_option('7')
+                panel.get_by_label('Шифровать копию').uncheck()
+                panel.get_by_label(re.compile('Разрешаю хранить незашифрованные')).check()
+                panel.get_by_label('Включить расписание сразу').uncheck()
+                snap(page,'15d-schedule-full-ru')
+                button(page,'Сохранить выключенным').click()
+                expect(panel).to_have_count(0)
+                expect(page.locator('.schedule-list').get_by_text('Local Full',exact=True)).to_be_visible()
+                check('local full RFF schedule contract and plaintext consent')
                 tab(page,'Настройки');expect(page.get_by_text('Настройки резервного копирования',exact=True)).to_be_visible();snap(page,'16-settings-ru');check('settings')
+                page.get_by_test_id('backup-mounted-volume').select_option(MID)
+                page.get_by_label('Имя хранилища').fill('Archive USB')
+                button(page,'Сохранить профиль').click()
+                expect(page.locator('.storage-card').get_by_text('Archive USB',exact=True)).to_be_visible()
+                button(page,'Проверить').click()
+                expect(page.get_by_text('Хранилище доступно',exact=True)).to_be_visible()
+                snap(page,'16b-storage-profile-ru')
+                button(page,'Переименовать').click()
+                page.get_by_label('Имя хранилища').fill('Renamed USB')
+                button(page,'Сохранить имя').click()
+                expect(page.locator('.storage-card').get_by_text('Renamed USB',exact=True)).to_be_visible()
+                button(page,'Удалить').click()
+                expect(page.locator('.storage-card').get_by_text('Renamed USB',exact=True)).to_have_count(0)
+                check('mounted storage profile lifecycle')
+                page.get_by_test_id('backup-storage-kind').select_option(label='SMB 2/3')
+                page.get_by_label('Сервер',exact=True).fill('nas.example.test')
+                page.get_by_label('Общая папка',exact=True).fill('backups')
+                page.get_by_label('Пользователь',exact=True).fill('backup')
+                page.get_by_label('Имя хранилища',exact=True).fill('Fixture NAS')
+                snap(page,'16c-smb-profile-form-ru')
+                page.get_by_label('Пароль',exact=True).fill('fixture-only')
+                button(page,'Сохранить профиль').click()
+                expect(page.locator('.storage-card').get_by_text('Fixture NAS',exact=True)).to_be_visible()
+                expect(page.get_by_label('Пароль',exact=True)).to_have_value('')
+                button(page,'Проверить').click()
+                expect(page.get_by_text('Хранилище доступно',exact=True)).to_be_visible()
+                check('native SMB profile payload, password clearing and check')
+
                 page.set_viewport_size({'width':390,'height':844});open_page(page);check('mobile overview no overflow',no_overflow(page));snap(page,'17-overview-mobile-ru');button(page,'Все копии').click();check('mobile archives no overflow',no_overflow(page));snap(page,'18-archives-mobile-ru');tab(page,'Обзор');button(page,'Создать копию',False).first.click();button(page,re.compile('^Все приложения и данные'),False).click();check('mobile wizard no overflow',no_overflow(page));snap(page,'19-create-mobile-ru')
                 page.set_viewport_size({'width':1440,'height':1000});open_page(page,'en');expect(page.get_by_text('Recent backups',exact=True)).to_be_visible();snap(page,'20-overview-en');check('English overview');button(page,'All backups').click();expect(page.get_by_text('Your backups',exact=True)).to_be_visible();snap(page,'21-archives-en');check('English archives')
                 tab(page,'Overview');button(page,'Create backup',False).first.click();expect(page.get_by_test_id('backup-wizard')).to_be_visible();snap(page,'22-create-en');check('English create wizard')
                 open_page(page,'en');button(page,'Recover',False).first.click();expect(page.get_by_text('What would you like to recover?',exact=True)).to_be_visible();snap(page,'23-recovery-en');check('English recovery wizard')
                 tab(page,'Automation');button(page,'New schedule').click();snap(page,'24-automation-en');check('English automation wizard')
+                tab(page,'Settings')
+                page.get_by_test_id('backup-storage-kind').select_option(label='SMB 2/3')
+                expect(page.get_by_label('Password', exact=True)).to_be_visible()
+                expect(page.get_by_text(re.compile('For encrypted transport, require SMB3 encryption on the NAS'))).to_be_visible()
+                snap(page,'25-smb-settings-en')
+                page.set_viewport_size({'width':390,'height':844})
+                check('English NAS settings on mobile',no_overflow(page))
+                snap(page,'26-smb-settings-mobile-en')
+                fixture.schedules=[{'profile':PROFILE,'state':'interrupted','enabled':False,'external':True,
+                                    'hours':6,'keep':1,'archives':[{'name':FULL['name'],'sha256':DIGEST,'remote':True},
+                                    {'name':fixture.full[1]['name'],'sha256':'f'*64,'remote':True}]}]
+                tab(page,'Automation')
+                expect(page.get_by_text(re.compile('Compare Schedule details with the files on the NAS'))).to_be_visible()
+                page.get_by_text('Schedule details',exact=True).click()
+                expect(page.get_by_text(f'SHA-256 {DIGEST}',exact=True)).to_be_visible()
+                snap(page,'27-interrupted-rotation-en')
+                check('interrupted NAS rotation shows safe recovery steps and ledger hashes')
                 check('no browser exceptions',not errors);check('no unhandled router or external requests',not fixture.unexpected)
                 # Do not log request bodies containing recovery keys.
                 (evidence/'browser-acceptance.json').write_text(json.dumps({'status':'PASS','checks':passed,'api_actions':[f'{m} {a}' for m,a,_ in fixture.requests],'screenshots':sorted(p.name for p in out.glob('*.png')),'scope':'LOCAL API FIXTURES / REAL SVELTE AND LOOPBACK UPLOAD'},ensure_ascii=False,indent=2),encoding='utf-8')

@@ -10,8 +10,8 @@
   import { bytes, fmtDuration, fmtInt } from '$lib/utils.js';
   import { t } from '$lib/i18n/index.js';
   import EventsPane from './EventsPane.svelte';
-  import F11StorageHistory from './F11StorageHistory.svelte';
-  import F12NetworkHistory from './F12NetworkHistory.svelte';
+  import StorageHistory from './StorageHistory.svelte';
+  import NetworkHistory from './NetworkHistory.svelte';
   import { SMART_DRIVER_CHOICES, smartDriverDiskKey, readSmartDriverPreferences, getSmartDriverPreference, setSmartDriverPreference } from './smart-driver-preferences.js';
 
   const moduleDefs = [
@@ -688,7 +688,7 @@
                       {:else}<small>{doctorTr('I/O: ждём сопоставимые наблюдения (1–300 с).','I/O: waiting for comparable samples (1–300 s).')}</small>{/if}
 
                     {/if}
-                    <F11StorageHistory {disk} doctor={data.doctor} tr={doctorTr} {bytes}/>
+                    <StorageHistory {disk} doctor={data.doctor} tr={doctorTr} {bytes}/>
                     <div class="rf-doctor-mount"><span>{doctorTr('Устройство','Device')}</span><strong>{disk.device}</strong></div>
                     <div class="rf-doctor-mount"><span>{doctorTr('Разделы','Partitions')}</span><strong>{disk.partitions?.join(', ') || '—'}</strong></div>
                     {#each disk.mounts || [] as mount (`detail:${mount.mount}`)}
@@ -856,7 +856,7 @@
 
     <button class="button" type="button" onclick={()=>{networkHistoryOpen=networkHistory!==''||!networkHistoryOpen;networkHistory=''}}>{doctorTr('История conntrack и маршрутов','Conntrack and route history')}</button>
     {#if networkHistoryOpen}
-      {#key networkHistory}<F12NetworkHistory name={networkHistory} tr={doctorTr} {bytes} onClose={()=>networkHistoryOpen=false}/>{/key}
+      {#key networkHistory}<NetworkHistory name={networkHistory} tr={doctorTr} {bytes} onClose={()=>networkHistoryOpen=false}/>{/key}
     {/if}
     <section class="panel table-panel">
       <div class="panel-head"><div><strong>{t(locale, 'monitoring.network.routes')}</strong><span>/proc/net/route</span></div></div>

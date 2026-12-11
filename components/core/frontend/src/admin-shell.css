@@ -1874,7 +1874,7 @@ td {
   }
 }
 
-/* R18 canonical module tab strip.
+/* Canonical module tab strip.
    Network Tools is the visual reference: framed strip, roomy text tabs,
    semantic accent for the active item, horizontal overflow when needed. */
 .subtabs,
@@ -1974,7 +1974,7 @@ td {
   }
 }
 
-/* R19 canonical module header.
+/* Canonical module header.
    Align Management, Monitoring and App Center with the accepted Network Tools
    header rhythm without changing their content or behaviour. */
 .page-head {
@@ -2051,7 +2051,7 @@ td {
   }
 }
 
-/* R20 canonical component rhythm.
+/* Canonical component rhythm.
    Shared shell modules (Management / Monitoring / App Center) use one
    geometry for panels, toolbars, controls, tables and primary actions. */
 :root {

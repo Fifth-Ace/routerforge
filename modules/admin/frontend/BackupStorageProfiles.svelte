@@ -1,0 +1,144 @@
+<script>
+  import { onMount } from 'svelte';
+  import { markUnauthorized } from '$lib/stores/auth.js';
+
+  export let locale = 'ru';
+  export let mounts = [];
+  export let disabled = false;
+  export let onchange = () => {};
+  $: tr = locale === 'ru' ? (ru, en) => ru : (ru, en) => en;
+
+  const base = '/api/modules/admin/files/universal-backup/';
+  let profiles = [], mountID = '', name = '', editing = '', confirmed = '', error = '', busy = false;
+
+  let configure = false, native = false, host = '', port = 445, share = '', directory = '', user = '', domain = '', password = '';
+
+  async function request(action, payload = {}) {
+    if (busy) return;
+    busy = true;
+    error = '';
+    confirmed = '';
+    try {
+      const options = { credentials: 'same-origin', cache: 'no-store', redirect: 'error' };
+      if (action) {
+        options.method = 'POST';
+        options.headers = { 'Content-Type': 'application/json' };
+        options.body = JSON.stringify({ action, ...payload });
+      }
+      const response = await fetch(base + (action ? 'storage-profile' : 'storage-profiles'), options);
+      if (response.status === 401) markUnauthorized();
+      const data = await response.json();
+      if (!response.ok) throw Error(data.error);
+      profiles = data.profiles || [];
+      if (action) void onchange();
+      if (action === 'check') confirmed = payload.id;
+      if (action === 'create' || action === 'create-native' || action === 'edit-native' || action === 'rename') {
+        name = '';
+        editing = '';
+        configure = false;
+      }
+    } catch (e) {
+      error = e.message === 'BACKUP_STORAGE_PROFILE_IN_USE'
+        ? tr('Профиль используется в расписании.','A schedule still uses this profile.')
+        : tr('Хранилище недоступно или операция отклонена.','Storage is unavailable or the action was rejected.');
+    } finally {
+      busy = false;
+    }
+  }
+
+  onMount(() => { void request(); });
+
+  function save() {
+    if (editing && !configure) void request('rename', { id: editing, name: name.trim() });
+    else if (native) {
+      void request(editing ? 'edit-native' : 'create-native', { ...(editing ? { id: editing } : {}), name: name.trim(), smb: { host: host.trim(), port, share: share.trim(), directory: directory.trim(), user, domain }, password });
+      password = '';
+    } else void request('create', { mount_id: mountID, name: name.trim() });
+  }
+</script>
+
+<section class="storage-manager">
+  <strong>{tr('Профили хранилищ','Storage profiles')}</strong>
+  {#each profiles as profile (profile.id)}
+    <article class="storage-card">
+      <header>
+        <strong>{profile.name}</strong>
+        <small class="storage-kind">{profile.kind === 'smb-native' ? 'SMB 2/3' : profile.kind.toUpperCase()}</small>
+      </header>
+      <small>{tr('Последняя успешная проверка','Last successful check')} · {new Date(profile.checked).toLocaleString(locale)}</small>
+      {#if profile.archive_count != null}<small>{tr('Копий при проверке','Backups at last check')} · {profile.archive_count}</small>{/if}
+      {#if profile.free_bytes != null}<small>{tr('Свободное место при проверке','Free space at last check')} · {(profile.free_bytes / 1073741824).toFixed(2)} GiB</small>{/if}
+      {#if confirmed === profile.id}<small role="status">{tr('Хранилище доступно','Storage is available')}</small>{/if}
+      <div class="storage-actions">
+        <button class="button" disabled={disabled || busy} onclick={() => request('check', { id: profile.id })}>{tr('Проверить','Check')}</button>
+        <button class="button" disabled={disabled || busy} onclick={() => { editing = profile.id; configure = false; name = profile.name; }}>{tr('Переименовать','Rename')}</button>
+        {#if profile.connection}
+          <button class="button" disabled={disabled || busy} onclick={() => {
+            editing = profile.id;
+            name = profile.name;
+            configure = true;
+            native = true;
+            ({ host, port, share, directory, user, domain } = profile.connection);
+            password = '';
+          }}>{tr('Изменить подключение','Edit connection')}</button>
+        {/if}
+        <button class="button" disabled={disabled || busy} onclick={() => {
+          if (confirm(tr('Удалить профиль хранилища? Архивы останутся.','Delete this storage profile? Archives remain.'))) {
+            if (editing === profile.id) { editing = ''; configure = false; password = ''; name = ''; }
+            void request('delete', { id: profile.id });
+          }
+        }}>{tr('Удалить','Delete')}</button>
+      </div>
+    </article>
+  {/each}
+  <div class="storage-form">
+  {#if !editing}
+    <label>{tr('Тип хранилища','Storage type')}<select data-testid="backup-storage-kind" bind:value={native} disabled={disabled || busy}><option value={false}>{tr('Подключённый том','Mounted volume')}</option><option value={true}>SMB 2/3</option></select></label>
+  {/if}
+  {#if (!editing || configure) && native}
+    <p class="storage-note">{tr('Если требуется шифрование трафика, включите обязательное шифрование SMB3 на NAS. RouterForge требует подпись SMB, а политику шифрования задаёт NAS.','For encrypted transport, require SMB3 encryption on the NAS. RouterForge requires SMB signing, and the NAS sets the transport encryption policy.')}</p>
+    <label>{tr('Сервер','Server')}<input bind:value={host} maxlength="253" disabled={disabled || busy}/></label>
+    <label>{tr('Порт','Port')}<input type="number" bind:value={port} min="1" max="65535" disabled={disabled || busy}/></label>
+    <label>{tr('Общая папка','Share')}<input bind:value={share} maxlength="64" disabled={disabled || busy}/></label>
+    <label>{tr('Вложенный каталог','Subdirectory')}<input bind:value={directory} maxlength="240" disabled={disabled || busy}/></label>
+    <label>{tr('Пользователь','User')}<input bind:value={user} maxlength="128" disabled={disabled || busy}/></label>
+    <label>{tr('Домен','Domain')}<input bind:value={domain} maxlength="128" disabled={disabled || busy}/></label>
+    <label>{tr('Пароль','Password')}<input type="password" autocomplete="new-password" bind:value={password} maxlength="512" disabled={disabled || busy}/></label>
+  {:else if !editing}
+    <label>{tr('Подключённый том','Mounted volume')}
+      <select data-testid="backup-mounted-volume" bind:value={mountID} disabled={disabled || busy}>
+        <option value="">{tr('Выберите том','Choose a volume')}</option>
+        {#each mounts.filter(m => m.same_filesystem === false) as mount (mount.id)}
+          <option value={mount.id}>{mount.kind.toUpperCase()} · {mount.point}</option>
+        {/each}
+      </select>
+    </label>
+  {/if}
+  <label>{tr('Имя хранилища','Storage name')}<input bind:value={name} maxlength="120" disabled={disabled || busy}/></label>
+  <div class="storage-actions">
+    <button class="button primary" disabled={disabled || busy || !name.trim() || ((!editing || configure) && (native ? !host.trim() || !Number.isInteger(port) || port < 1 || port > 65535 || !share.trim() || !user || !password : !mountID))} onclick={save}>{editing && !configure ? tr('Сохранить имя','Save name') : tr('Сохранить профиль','Save profile')}</button>
+    {#if editing}<button class="button" disabled={busy} onclick={() => { editing = ''; configure = false; password = ''; name = ''; }}>{tr('Отмена','Cancel')}</button>{/if}
+  </div>
+    {#if error}<small class="storage-error" role="alert">{error}</small>{/if}
+  </div>
+</section>
+
+<style>
+  .storage-manager, .storage-card, .storage-form, label { display:grid; gap:.45rem; min-width:0 }
+  .storage-manager { gap:.7rem }
+  .storage-card, .storage-form { border:1px solid var(--rf-border,#30353e); border-radius:8px; padding:.75rem; background:var(--rf-surface,#17191c) }
+  .storage-card header { display:flex; flex-wrap:wrap; align-items:center; gap:.3rem .6rem }
+  .storage-kind { border:1px solid var(--rf-border,#30353e); border-radius:999px; padding:.1rem .4rem }
+  .storage-card strong, .storage-note { overflow-wrap:anywhere }
+  .storage-card small, .storage-note { color:var(--rf-muted,#a1aab8) }
+  .storage-form { gap:.7rem }
+  label { font-size:.9rem }
+  input, select { box-sizing:border-box; width:100%; min-width:0; max-width:100%; min-height:2.4rem; border:1px solid var(--rf-border,#30353e); border-radius:6px; background:var(--rf-bg,#191c21); color:inherit; padding:.35rem .55rem; font:inherit }
+  .storage-actions { display:flex; flex-wrap:wrap; gap:.4rem }
+  .storage-actions .button { border:1px solid var(--rf-border,#30353e); border-radius:6px; background:var(--rf-surface-2,#1b1e22); color:inherit; font:inherit; cursor:pointer; padding:.4rem .65rem; min-height:2.25rem; max-width:100%; white-space:normal }
+  .storage-actions .primary { border-color:var(--rf-accent-border,#397b30); background:var(--rf-accent-soft,#1a2d1b); color:var(--rf-accent,#69d84f) }
+  .storage-actions :disabled { opacity:.55; cursor:not-allowed }
+  .storage-note { margin:0; font-size:.85rem; line-height:1.45 }
+  .storage-error { color:var(--bad,#f85149) }
+  @media(max-width:480px) { .storage-card, .storage-form { padding:.6rem } }
+</style>

@@ -11,7 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
+	_ "time/tzdata"
 )
 
 const MaxSchedules = 4
@@ -26,6 +28,7 @@ func ProfileDigest(p Profile) string {
 var scheduleDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 type ScheduledArchive struct {
+	Remote bool   `json:"remote,omitempty"`
 	Name   string `json:"name"`
 	SHA256 string `json:"sha256"`
 }
@@ -34,19 +37,109 @@ type ScheduleRun struct {
 	State   string    `json:"state"`
 	Archive string    `json:"archive,omitempty"`
 }
+
+// CalendarSchedule is a wall-clock recurrence in a named IANA time zone.
+type CalendarSchedule struct {
+	Mode    string        `json:"mode"`
+	Time    string        `json:"time"`
+	Zone    string        `json:"zone"`
+	Weekday *time.Weekday `json:"weekday,omitempty"`
+}
+
+func (c *CalendarSchedule) clock() (time.Time, *time.Location, error) {
+	if c == nil || (c.Mode != "daily" && c.Mode != "weekly") ||
+		(c.Mode == "weekly" && (c.Weekday == nil || *c.Weekday < time.Sunday || *c.Weekday > time.Saturday)) ||
+		(c.Mode == "daily" && c.Weekday != nil) || c.Zone == "" || c.Zone == "Local" {
+		return time.Time{}, nil, ErrStorage
+	}
+	clock, err := time.Parse("15:04", c.Time)
+	if err != nil || len(c.Time) != 5 {
+		return time.Time{}, nil, ErrStorage
+	}
+	location, err := time.LoadLocation(c.Zone)
+	if err != nil {
+		return time.Time{}, nil, ErrStorage
+	}
+	return clock, location, nil
+}
+
+func (c *CalendarSchedule) Valid(hours int) bool {
+	if c == nil {
+		return hours >= 1 && hours <= 168
+	}
+	_, _, err := c.clock()
+	return hours == 0 && err == nil
+}
+
+// NextRun retains elapsed intervals for old rules. Calendar rules skip a wall
+// time that does not exist and run once at the earlier instant of a DST fold.
+func (s Schedule) NextRun(after time.Time) time.Time {
+	if s.Calendar == nil {
+		return after.UTC().Add(time.Duration(s.Hours) * time.Hour)
+	}
+	clock, zone, err := s.Calendar.clock()
+	if err != nil {
+		return time.Time{}
+	}
+	local := after.In(zone)
+	today := time.Date(local.Year(), local.Month(), local.Day(), clock.Hour(), clock.Minute(), 0, 0, time.UTC)
+	for day := 0; day <= 14; day++ {
+		wall := today.AddDate(0, 0, day)
+		if s.Calendar.Weekday != nil && wall.Weekday() != *s.Calendar.Weekday {
+			continue
+		}
+		var earliest time.Time
+		for delta := -24; delta <= 24; delta += 6 {
+			_, offset := wall.Add(time.Duration(delta) * time.Hour).In(zone).Zone()
+			candidate := wall.Add(-time.Duration(offset) * time.Second)
+			actual := candidate.In(zone)
+			if actual.Year() != wall.Year() || actual.YearDay() != wall.YearDay() ||
+				actual.Hour() != wall.Hour() || actual.Minute() != wall.Minute() {
+				continue
+			}
+			if earliest.IsZero() || candidate.Before(earliest) {
+				earliest = candidate
+			}
+		}
+		if earliest.After(after) {
+			return earliest
+		}
+	}
+	return time.Time{}
+}
+
+// FullSchedule selects file-wise RFF capture of the whole Entware root.
+type FullSchedule struct {
+	Compression string `json:"compression"`
+	Encrypted   bool   `json:"encrypted"`
+}
+
+func (f *FullSchedule) Valid(key string) bool {
+	return f != nil && (f.Compression == "fast" || f.Compression == "balanced" || f.Compression == "maximum") &&
+		((f.Encrypted && ValidKey(key)) || (!f.Encrypted && key == ""))
+}
+
+func (f *FullSchedule) KeepAllowed(keep int) bool {
+	return keep >= 1 && ((f == nil && keep <= 3) || (f != nil && keep <= 30))
+}
+
 type Schedule struct {
-	Profile      Profile            `json:"profile"`
-	Key          string             `json:"key"`
-	Hours        int                `json:"hours"`
-	Keep         int                `json:"keep"`
-	NativeConfig bool               `json:"native_config,omitempty"`
-	History      []ScheduleRun      `json:"history,omitempty"`
-	MountID      string             `json:"mount_id,omitempty"`
-	Enabled      bool               `json:"enabled"`
-	Next         time.Time          `json:"next"`
-	Last         time.Time          `json:"last"`
-	State        string             `json:"state"`
-	Archives     []ScheduledArchive `json:"archives"`
+	RemoteOnly     bool               `json:"remote_only,omitempty"`
+	Full           *FullSchedule      `json:"full,omitempty"`
+	Calendar       *CalendarSchedule  `json:"calendar,omitempty"`
+	Profile        Profile            `json:"profile"`
+	Key            string             `json:"key"`
+	Hours          int                `json:"hours"`
+	Keep           int                `json:"keep"`
+	NativeConfig   bool               `json:"native_config,omitempty"`
+	History        []ScheduleRun      `json:"history,omitempty"`
+	StorageBinding string             `json:"storage_binding,omitempty"`
+	MountID        string             `json:"mount_id,omitempty"`
+	Enabled        bool               `json:"enabled"`
+	Next           time.Time          `json:"next"`
+	Last           time.Time          `json:"last"`
+	State          string             `json:"state"`
+	Archives       []ScheduledArchive `json:"archives"`
 }
 
 func (s Store) validateSchedules(rows []Schedule) error {
@@ -56,14 +149,30 @@ func (s Store) validateSchedules(rows []Schedule) error {
 	seen := map[string]bool{}
 	allArchives := map[string]bool{}
 	for _, r := range rows {
-		p, e := s.validate(r.Profile)
-		if e != nil || p.Name != r.Profile.Name || len(p.Paths) != len(r.Profile.Paths) || seen[p.ID] || !ValidKey(r.Key) || r.Hours < 1 || r.Hours > 168 || r.Keep < 1 || r.Keep > 3 || len(r.Archives) > r.Keep+1 || len(r.History) > MaxScheduleHistory || (r.MountID != "" && !scheduleDigest.MatchString(r.MountID)) {
-			return ErrStorage
-		}
-		for i, v := range p.Paths {
-			if v != r.Profile.Paths[i] {
+		p := r.Profile
+		if r.Full == nil {
+			checked, err := s.validate(p)
+			if err != nil || checked.Name != p.Name || len(checked.Paths) != len(p.Paths) || !ValidKey(r.Key) {
 				return ErrStorage
 			}
+			for i, path := range checked.Paths {
+				if path != p.Paths[i] {
+					return ErrStorage
+				}
+			}
+		} else if !r.Full.Valid(r.Key) || r.NativeConfig || r.MountID != "" || len(p.Paths) != 0 ||
+			!validProfile.MatchString(p.ID) || p.Name == "" || len(p.Name) > 120 || strings.TrimSpace(p.Name) != p.Name ||
+			strings.ContainsAny(p.Name, "\x00\r\n") {
+			return ErrStorage
+		}
+		archiveAllowed := func(name string) bool {
+			if r.Full != nil {
+				return IsFullArchive(name)
+			}
+			return validArchive.MatchString(name) && Encrypted(name)
+		}
+		if (r.RemoteOnly && r.StorageBinding == "") || seen[p.ID] || !r.Calendar.Valid(r.Hours) || !r.Full.KeepAllowed(r.Keep) || len(r.Archives) > r.Keep+1 || len(r.History) > MaxScheduleHistory || (r.MountID != "" && !scheduleDigest.MatchString(r.MountID)) || (r.StorageBinding != "" && (r.MountID != "" || !scheduleDigest.MatchString(r.StorageBinding))) {
+			return ErrStorage
 		}
 		switch r.State {
 		case "disabled", "scheduled", "running", "verified", "failed", "partial", "interrupted":
@@ -78,12 +187,12 @@ func (s Store) validateSchedules(rows []Schedule) error {
 		}
 		seen[p.ID] = true
 		for _, h := range r.History {
-			if h.At.IsZero() || (h.State != "verified" && h.State != "failed" && h.State != "partial" && h.State != "interrupted") || (h.Archive != "" && (!validArchive.MatchString(h.Archive) || !Encrypted(h.Archive))) {
+			if h.At.IsZero() || (h.State != "verified" && h.State != "failed" && h.State != "partial" && h.State != "interrupted") || (h.Archive != "" && !archiveAllowed(h.Archive)) {
 				return ErrStorage
 			}
 		}
 		for _, a := range r.Archives {
-			if !validArchive.MatchString(a.Name) || !Encrypted(a.Name) || !scheduleDigest.MatchString(a.SHA256) || allArchives[a.Name] {
+			if (a.Remote && r.StorageBinding == "") || !archiveAllowed(a.Name) || !scheduleDigest.MatchString(a.SHA256) || allArchives[a.Name] {
 				return ErrStorage
 			}
 			allArchives[a.Name] = true
@@ -168,13 +277,18 @@ func (s Store) SaveSchedules(rows []Schedule) error {
 // store operations, callers serialize managed writes; privileged writers outside
 // RouterForge must not modify the store concurrently.
 func (s Store) RetireScheduled(ctx context.Context, old ScheduledArchive, key string) error {
-	if !Encrypted(old.Name) || !scheduleDigest.MatchString(old.SHA256) || !ValidKey(key) {
+	full := IsFullArchive(old.Name)
+	if (!full && (!Encrypted(old.Name) || !ValidKey(key))) || !scheduleDigest.MatchString(old.SHA256) {
 		return ErrStorage
 	}
 	if e := ctx.Err(); e != nil {
 		return e
 	}
-	d, e := s.dir(false)
+	open := s.dir
+	if full {
+		open = s.fullDir
+	}
+	d, e := open(false)
 	if e != nil {
 		return e
 	}
@@ -191,11 +305,25 @@ func (s Store) RetireScheduled(ctx context.Context, old ScheduledArchive, key st
 	if e != nil {
 		return e
 	}
-	actual, e := verifyFile(ctx, f, old.Name, key)
-	if e != nil {
-		return e
+	var digest string
+	if full {
+		budget, err := fullBudget()
+		if err != nil {
+			return err
+		}
+		verified, err := FullVerify(ctx, f, key, budget, nil)
+		if err != nil {
+			return err
+		}
+		digest = verified.SHA256
+	} else {
+		verified, err := verifyFile(ctx, f, old.Name, key)
+		if err != nil {
+			return err
+		}
+		digest = verified.SHA256
 	}
-	if actual.SHA256 != old.SHA256 {
+	if digest != old.SHA256 {
 		return ErrStorage
 	}
 	current, e := privateFile(d, old.Name)

@@ -1,4 +1,4 @@
-// Runtime RT-C3: actual compiled Svelte and real Chrome CDP, LOCALHOST FIXTURES ONLY.
+// Runtime DNS browser regression: actual compiled Svelte and real Chrome CDP, LOCALHOST FIXTURES ONLY.
 // No dependencies beyond Node >=22 and project-pinned npm modules used for the build.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

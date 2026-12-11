@@ -222,6 +222,7 @@ go vet ./...
 
 [Rolling Dev](https://github.com/Fifth-Ace/routerforge/releases/tag/routerforge-dev) — отдельный канал для тестирования на ARM64. Stable 1.0.0 и Beta сохраняют 11 пакетов; Dev включает также `routerforge-server-manager` (12 пакетов). Опубликованный Dev r1510 включает серверный дашборд, историю ресурсов на 60 замеров и нативную проверку готовности DNS. Следующий этап W4.G унифицирует графики Core, DNS и Network Tools; он доступен только после публикации соответствующей сборки.
 
-- [Серверный мониторинг](docs/ROUTERFORGE_SERVER_INTEGRATION_FOUNDATION.md)
+- [Серверный мониторинг](docs/SERVER_MANAGER.md)
+- [Резервное копирование](docs/BACKUP_CENTER.md)
 - [Единый стандарт графиков](docs/CHARTS.md)
 - [Каналы и обновление](docs/MARKETPLACE.md)

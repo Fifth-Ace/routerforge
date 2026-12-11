@@ -6,11 +6,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -21,52 +24,42 @@ import (
 
 var errUniversalExport = errors.New("BACKUP_EXTERNAL_COPY_UNAVAILABLE_OR_UNCERTAIN")
 
-// A child with no key receives only verified ciphertext on stdin. The mount
+// The child receives verified archive bytes over stdin, without the archive key. The mount
 // must already exist and must not be another alias of the Entware device.
+var externalPlainName = regexp.MustCompile(`^backup-[0-9a-f]{32}\.tar\.gz$`)
+
+func externalSelectiveName(name string) bool {
+	return ub.Encrypted(name) || externalPlainName.MatchString(name)
+}
+
+func externalExportName(name string) bool {
+	return externalSelectiveName(name) || ub.IsFullArchive(name)
+}
+
+// The child receives verified archive bytes over stdin, without the archive key.
+// The destination must already be mounted independently of Entware.
 func universalBackupExportWorker(args []string, in io.Reader, out io.Writer) error {
-	if len(args) != 4 || args[0] != "put-ubr" || !recoveryMountRE.MatchString(args[1]) || !ub.Encrypted(args[2]) || !recoveryMountRE.MatchString(args[3]) {
+	if (len(args) != 4 && len(args) != 5) || args[0] != "put-ubr" || !recoveryMountRE.MatchString(args[1]) || !externalExportName(args[2]) || !recoveryMountRE.MatchString(args[3]) {
 		return errUniversalExport
 	}
-	mounts, e := recoveryReadMounts()
-	if e != nil {
-		return e
-	}
-	var m recoveryMount
-	for _, v := range mounts {
-		if v.ID == args[1] {
-			m = v
-			break
-		}
-	}
-	if m.ID == "" {
-		return errUniversalExport
-	}
-	root, e := recoveryOpenDir(m.Point, m)
-	if e != nil {
-		return e
-	}
-	defer root.Close()
-	st, e := root.Stat()
-	if e != nil {
-		return e
-	}
-	source, e := os.Stat("/opt")
-	if e != nil {
-		return e
-	}
-	if st.Sys().(*syscall.Stat_t).Dev == source.Sys().(*syscall.Stat_t).Dev {
-		return errUniversalExport
-	}
-	p := filepath.Join(recoveryFDPath(root), "routerforge-universal-backup")
-	if e = os.Mkdir(p, 0700); e != nil && !os.IsExist(e) {
-		return e
-	}
-	dir, e := recoveryOpenDir(p, m)
+	dir, m, e := openMountedBackupDir(args[1], true)
 	if e != nil {
 		return e
 	}
 	defer dir.Close()
-	if e = writeUniversalExternal(dir, m, args[2], args[3], in); e != nil {
+	checkBinding := func() error {
+		if len(args) == 5 {
+			return checkMountedBackupBinding(dir, m, args[4])
+		}
+		return nil
+	}
+	if e = checkBinding(); e != nil {
+		return e
+	}
+	if e = writeUniversalExternal(dir, m, args[2], args[3], in, checkBinding); e != nil {
+		return e
+	}
+	if e = checkBinding(); e != nil {
 		return e
 	}
 	// An unmounted/replaced destination must not be reported as a successful copy.
@@ -91,14 +84,39 @@ func universalBackupExportWorker(args []string, in io.Reader, out io.Writer) err
 // Never overwrite. The temporary file is not an archive, even on interruption.
 // Publication uses a hard link, requiring a filesystem supporting it. A failure
 // after link creation is uncertain: do not automatically remove a final name.
-func writeUniversalExternal(dir *os.File, m recoveryMount, name, digest string, in io.Reader) error {
-	if !ub.Encrypted(name) || !recoveryMountRE.MatchString(digest) || !recoveryFDOnMount(dir, m) {
+func writeUniversalExternal(dir *os.File, m recoveryMount, name, digest string, in io.Reader, checks ...func() error) error {
+	if !externalExportName(name) || !recoveryMountRE.MatchString(digest) || !recoveryFDOnMount(dir, m) {
 		return errUniversalExport
 	}
 	base := recoveryFDPath(dir)
 	final := filepath.Join(base, name)
 	if _, e := os.Lstat(final); !errors.Is(e, os.ErrNotExist) {
-		return errUniversalExport
+		if e != nil || !ub.IsFullArchive(name) {
+			return errUniversalExport
+		}
+		// A replay may follow an uncertain response. Accept only the original
+		// verified digest after reading the entire existing remote object.
+		hash := sha256.New()
+		check := func() error {
+			if hex.EncodeToString(hash.Sum(nil)) != digest {
+				return errUniversalExport
+			}
+			return nil
+		}
+		if err := readUniversalExternal(dir, m, name, hash, check); err != nil {
+			return err
+		}
+		if err := dir.Sync(); err != nil {
+			return err
+		}
+		// The parent waits for both stdin forwarding and the worker.
+		// Drain its bounded verified input to allow the replay to finish.
+		sum := sha256.New()
+		n, err := io.CopyBuffer(sum, io.LimitReader(in, ub.MaxArchiveBytes+1), make([]byte, 64<<10))
+		if err != nil || n <= 0 || n > ub.MaxArchiveBytes || hex.EncodeToString(sum.Sum(nil)) != digest {
+			return errUniversalExport
+		}
+		return nil
 	}
 	f, e := os.CreateTemp(base, ".ubr-partial-")
 	if e != nil {
@@ -166,6 +184,11 @@ func writeUniversalExternal(dir *os.File, m recoveryMount, name, digest string, 
 	if e = f.Close(); e != nil {
 		return e
 	}
+	for _, check := range checks {
+		if e = check(); e != nil {
+			return e
+		}
+	}
 	if e = os.Link(f.Name(), final); e != nil {
 		return e
 	}
@@ -180,13 +203,6 @@ func writeUniversalExternal(dir *os.File, m recoveryMount, name, digest string, 
 }
 
 func (s *universalBackupService) export(ctx context.Context, q universalBackupRequest) (ub.Result, error) {
-	// Share the existing external-storage worker slot; don't run two SMB jobs.
-	select {
-	case recoveryStorageSlot <- struct{}{}:
-	default:
-		return ub.Result{}, errUniversalExport
-	}
-	defer func() { <-recoveryStorageSlot }()
 	result, e := s.store.VerifyKey(ctx, q.Name, q.Key)
 	if e != nil {
 		return ub.Result{}, e
@@ -196,77 +212,158 @@ func (s *universalBackupService) export(ctx context.Context, q universalBackupRe
 		return ub.Result{}, e
 	}
 	defer f.Close()
+	if q.StorageProfileID != "" {
+		profile, err := s.nativeProfile(q.StorageProfileID, false)
+		if err != nil {
+			return ub.Result{}, errNativeBackup
+		}
+		info, err := f.Stat()
+		if err != nil {
+			return ub.Result{}, err
+		}
+		if err := s.publishNative(ctx, profile, q.Name, result.SHA256, info.Size(), f); err != nil {
+			return ub.Result{}, err
+		}
+		return result, nil
+	}
+
+	if e = exportVerifiedArchive(ctx, q.MountID, q.Name, result.SHA256, f); e != nil {
+		return ub.Result{}, e
+	}
+	return result, nil
+}
+
+func exportVerifiedArchive(ctx context.Context, mountID, name, digest string, source io.Reader) error {
+	return exportVerifiedArchiveBound(ctx, mountID, name, digest, "", source)
+}
+
+func exportVerifiedArchiveBound(ctx context.Context, mountID, name, digest, binding string, source io.Reader) error {
+	select {
+	case recoveryStorageSlot <- struct{}{}:
+	default:
+		return errUniversalExport
+	}
+	defer func() { <-recoveryStorageSlot }()
 	exe, e := os.Executable()
 	if e != nil {
-		return ub.Result{}, e
+		return e
 	}
-	cmd, e := safety.CommandContext(ctx, exe, "--recovery-storage-worker", "put-ubr", q.MountID, q.Name, result.SHA256)
+	args := []string{"--recovery-storage-worker", "put-ubr", mountID, name, digest}
+	if binding != "" {
+		args = append(args, binding)
+	}
+	cmd, e := safety.CommandContext(ctx, exe, args...)
 	if e != nil {
-		return ub.Result{}, e
+		return e
 	}
 	cmd.WaitDelay = 2 * time.Second
-	cmd.Stdin = f
+	cmd.Stdin = source
 	cmd.Stderr = io.Discard
 	reply := &recoveryLimitedOutput{max: 128}
 	cmd.Stdout = reply
 	if e = cmd.Run(); e != nil {
 		if ctx.Err() != nil {
-			return ub.Result{}, ctx.Err()
+			return ctx.Err()
 		}
-		return ub.Result{}, errUniversalExport
+		return errUniversalExport
 	}
-	if strings.TrimSpace(reply.b.String()) != result.SHA256 {
-		return ub.Result{}, errUniversalExport
+	if strings.TrimSpace(reply.b.String()) != digest {
+		return errUniversalExport
 	}
-	return result, nil
+	return nil
 }
 
 // Read only an explicitly named encrypted UBR export, from the exact selected
 // mount. A child process isolates potentially blocking network filesystem IO.
 // No key is sent to this worker. Parent verifies the complete encrypted stream.
 func universalBackupImportWorker(args []string, out io.Writer) error {
-	if len(args) != 3 || args[0] != "get-ubr" || !recoveryMountRE.MatchString(args[1]) || !ub.Encrypted(args[2]) {
+	if len(args) != 3 || !recoveryMountRE.MatchString(args[1]) ||
+		(args[0] != "get-ubr" && args[0] != "list-ubr") ||
+		(args[0] == "get-ubr" && !externalExportName(args[2])) ||
+		(args[0] == "list-ubr" && args[2] != "") {
 		return errUniversalExport
 	}
-	mounts, e := recoveryReadMounts()
-	if e != nil {
-		return e
+	mounts, err := recoveryReadMounts()
+	if err != nil {
+		return err
 	}
-	var m recoveryMount
-	for _, v := range mounts {
-		if v.ID == args[1] {
-			m = v
+	var mount recoveryMount
+	for _, candidate := range mounts {
+		if candidate.ID == args[1] {
+			mount = candidate
 			break
 		}
 	}
-	if m.ID == "" {
+	if mount.ID == "" {
 		return errUniversalExport
 	}
-	root, e := recoveryOpenDir(m.Point, m)
-	if e != nil {
-		return e
+	root, err := recoveryOpenDir(mount.Point, mount)
+	if err != nil {
+		return err
 	}
 	defer root.Close()
-	dir, e := recoveryOpenDir(filepath.Join(recoveryFDPath(root), "routerforge-universal-backup"), m)
-	if e != nil {
-		return e
-	}
-	defer dir.Close()
-	return readUniversalExternal(dir, m, args[2], out, func() error {
-		rows, e := recoveryReadMounts()
-		if e != nil {
-			return e
+	check := func() error {
+		rows, err := recoveryReadMounts()
+		if err != nil {
+			return err
 		}
-		for _, v := range rows {
-			if v.ID == m.ID {
+		for _, candidate := range rows {
+			if candidate.ID == mount.ID {
 				return nil
 			}
 		}
 		return errUniversalExport
-	})
+	}
+	dir, err := recoveryOpenDir(filepath.Join(recoveryFDPath(root), "routerforge-universal-backup"), mount)
+	if errors.Is(err, os.ErrNotExist) && args[0] == "list-ubr" {
+		if err := check(); err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode([]ub.Archive{})
+	}
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if args[0] == "list-ubr" {
+		return listUniversalExternal(dir, mount, out, check)
+	}
+	return readUniversalExternal(dir, mount, args[2], out, check)
 }
+
+func listUniversalExternal(dir *os.File, mount recoveryMount, out io.Writer, check func() error) error {
+	if !recoveryFDOnMount(dir, mount) {
+		return errUniversalExport
+	}
+	files, err := dir.ReadDir(1025)
+	if err != nil && err != io.EOF {
+		return err
+	}
+	if len(files) > 1024 {
+		return ub.ErrLimit
+	}
+	rows := make([]ub.Archive, 0)
+	for _, file := range files {
+		if !externalExportName(file.Name()) || !file.Type().IsRegular() {
+			continue
+		}
+		info, err := file.Info()
+		if err != nil {
+			return err
+		}
+		if info.Mode().IsRegular() && info.Size() > 0 && info.Size() <= ub.MaxArchiveBytes {
+			rows = append(rows, ub.Archive{Name: file.Name(), Size: info.Size(), Created: info.ModTime()})
+		}
+	}
+	if err := check(); err != nil {
+		return err
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].Name < rows[j].Name })
+	return json.NewEncoder(out).Encode(rows)
+}
+
 func readUniversalExternal(dir *os.File, m recoveryMount, name string, out io.Writer, check func() error) error {
-	if !ub.Encrypted(name) || !recoveryFDOnMount(dir, m) {
+	if !externalExportName(name) || !recoveryFDOnMount(dir, m) {
 		return errUniversalExport
 	}
 	fd, e := syscall.Open(filepath.Join(recoveryFDPath(dir), name), syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC|syscall.O_NONBLOCK, 0)
@@ -290,21 +387,36 @@ func readUniversalExternal(dir *os.File, m recoveryMount, name string, out io.Wr
 	return check()
 }
 func (s *universalBackupService) importExternal(ctx context.Context, q universalBackupRequest, progress ub.Progress) (ub.Result, error) {
+	var result ub.Result
+	consume := func(reader io.Reader) error {
+		var err error
+		result, err = s.store.ImportReader(ctx, q.Name, q.Key, reader, progress)
+		return err
+	}
+	if q.StorageProfileID != "" {
+		err := s.readNativeArchive(ctx, q.StorageProfileID, q.Name, 0, consume)
+		return result, err
+	}
+	err := readVerifiedExternal(ctx, q.MountID, q.Name, consume)
+	return result, err
+}
+
+func readVerifiedExternal(ctx context.Context, mountID, name string, consume func(io.Reader) error) error {
 	select {
 	case recoveryStorageSlot <- struct{}{}:
 	default:
-		return ub.Result{}, errUniversalExport
+		return errUniversalExport
 	}
 	defer func() { <-recoveryStorageSlot }()
 	childCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	exe, e := os.Executable()
 	if e != nil {
-		return ub.Result{}, e
+		return e
 	}
-	cmd, e := safety.CommandContext(childCtx, exe, "--recovery-storage-worker", "get-ubr", q.MountID, q.Name)
+	cmd, e := safety.CommandContext(childCtx, exe, "--recovery-storage-worker", "get-ubr", mountID, name)
 	if e != nil {
-		return ub.Result{}, e
+		return e
 	}
 	cmd.WaitDelay = 2 * time.Second
 	cmd.Stderr = io.Discard
@@ -324,9 +436,9 @@ func (s *universalBackupService) importExternal(ctx context.Context, q universal
 		}
 		_ = wr.CloseWithError(e)
 	}()
-	result, e := s.store.ImportReader(ctx, q.Name, q.Key, rd, progress)
+	e = consume(rd)
 	_ = rd.Close()
 	cancel()
 	<-done
-	return result, e
+	return e
 }

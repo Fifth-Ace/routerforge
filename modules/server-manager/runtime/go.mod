@@ -1,11 +1,11 @@
 module github.com/Fifth-Ace/routerforge/modules/server-manager/runtime
 
-go 1.26.11
+go 1.27.0
 
 require (
 	github.com/Fifth-Ace/routerforge v0.0.0
 	github.com/pkg/sftp v1.13.13
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 )
 
 require (

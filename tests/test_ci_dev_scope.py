@@ -10,13 +10,13 @@ SPEC.loader.exec_module(S)
 class DevScopeTests(unittest.TestCase):
     def test_server_paths(self):
         for path in ('modules/server-manager/runtime/ssh.go','components/core/frontend/src/routes/server-hub/+page.svelte','scripts/verify-server-manager-browser.py'):
-            self.assertTrue(S.server_only([path,'docs/ecosystem/W45C-local-access.md'],dev_push=True),path)
+            self.assertTrue(S.server_only([path,'docs/SERVER_MANAGER.md'],dev_push=True),path)
     def test_mixed_and_shared_are_broad(self):
         for path in ('components/core/module_proxy.go','components/core/auth.go','components/core/web.go','components/core/server_manager_local_access.go','components/core/server_manager_local_access_test.go','internal/safety/x.go','go.mod','scripts/build-module-opkg.sh','.github/workflows/ci.yml','modules/dns-router-lite/x.go','modules/port-access-manager/x.go','components/core/frontend/src/lib/stores/auth.js','unknown','"modules/server-manager/foo"'):
             self.assertFalse(S.server_only(['modules/server-manager/runtime/ssh.go',path],dev_push=True),path)
     def test_empty_docs_and_non_dev(self):
         self.assertFalse(S.server_only([],dev_push=True))
-        self.assertFalse(S.server_only(['docs/ecosystem/W45C-local-access.md'],dev_push=True))
+        self.assertFalse(S.server_only(['docs/SERVER_MANAGER.md'],dev_push=True))
         self.assertFalse(S.server_only(['modules/server-manager/runtime/ssh.go']))
         self.assertFalse(S.server_only(['modules/server-manager/runtime/ssh.go'],full=True,dev_push=True))
     def test_publication_requires_test_and_real_opkg(self):

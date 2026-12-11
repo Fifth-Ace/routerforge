@@ -1,6 +1,6 @@
 package dnsrouter
 
-// DPR2-O3: explicit DSTest-only startup reconciliation. A saved ownership
+// explicit laboratory-only startup reconciliation. A saved ownership
 // ledger, never an observed DNS entry, is the sole authority to repair zones.
 // Incomplete ledger transitions are never guessed or silently adopted.
 

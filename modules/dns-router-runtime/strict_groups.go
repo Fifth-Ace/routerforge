@@ -1,6 +1,6 @@
 package dnsrouter
 
-// DPR2-P6: explicit fail-closed DNS groups.
+// explicit fail-closed DNS groups.
 // A grouped rule can contact ONLY servers explicitly listed in its group.
 // Never traverse legacy Upstream.Fallbacks or select an implicit system DNS.
 

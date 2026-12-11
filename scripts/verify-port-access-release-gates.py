@@ -62,7 +62,7 @@ def main():
          and "import PortAccessEngineWorkspace from './PortAccessEngineWorkspace.svelte'" in layout_source
          and '<PortAccessEngineWorkspace' in layout_source
          and all(x not in shipped_names for x in ('config-editor.js', 'engine-wizard.js')))
-    gate('frontend CSS shipped', all(s in shipped_names for s in ('module.css','ui-rebuild.css','p39-compact.css')))
+    gate('frontend CSS shipped', all(s in shipped_names for s in ('module.css','ui-rebuild.css','compact-layout.css')))
     # Old controller was removed; the live operations log now mounts as native Svelte.
     log_component = FRONT / 'PortAccessOperationLog.svelte'
     log_source = log_component.read_text(encoding='utf-8') if log_component.is_file() else ''

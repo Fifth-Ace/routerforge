@@ -1,6 +1,6 @@
 package dnsrouter
 
-// DPR2-O1: durable ownership ledger and read-only reconciliation for future
+// durable ownership ledger and read-only reconciliation for future
 // managed DNS activation. This stage NEVER executes ndmc mutations, performs
 // autostart, or treats a matching foreign DNS registration as owned.
 
@@ -76,7 +76,7 @@ func validateLedgerO(v LedgerO) error {
 	}
 	host, port, e := net.SplitHostPort(v.Listen)
 	if e != nil || host != "192.168.10.1" || port != "55358" {
-		return errors.New("ownership ledger limited to verified DSTest listener")
+		return errors.New("ownership ledger limited to verified authorized laboratory listener")
 	}
 	if len(v.Zones) < 1 || len(v.Zones) > managedMaxZonesN {
 		return errors.New("ownership ledger requires 1..8 zones")

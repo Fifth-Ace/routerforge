@@ -9,12 +9,12 @@ const here=path.dirname(fileURLToPath(import.meta.url));
 const ui=path.resolve(here,'../modules/dns-router-runtime/frontend');
 const load=name=>import(pathToFileURL(path.join(ui,name)).href);
 const {entries,acceptsDomains}=await load('DnsRuntimeNativeCatalog.js');
-const {dnsGroups,dnsSummary,dnsChoice}=await load('DnsRuntimeP10Catalog.js');
-const {planGroupReplacement}=await load('DnsRuntimeP10GroupLogic.js');
-const {planDomainAddition,nativeProbeTarget,probeMessage}=await load('DnsRuntimeP88ActionLogic.js');
-const {policyCards,inventoryCards,groupedCards}=await load('DnsRuntimeP88ViewModel.js');
-const {parseDomainBatch,previewDomainBatch,mergeDomainFile,exportDomainText}=await load('DnsRuntimeP92Logic.js');
-const {parseDnsFields,createP91Flow}=await load('DnsRuntimeP91Logic.js');
+const {dnsGroups,dnsSummary,dnsChoice}=await load('DnsRuntimeIntegrationCatalog.js');
+const {planGroupReplacement}=await load('DnsRuntimeIntegrationGroupLogic.js');
+const {planDomainAddition,nativeProbeTarget,probeMessage}=await load('DnsRuntimePolicyActionLogic.js');
+const {policyCards,inventoryCards,groupedCards}=await load('DnsRuntimePolicyViewModel.js');
+const {parseDomainBatch,previewDomainBatch,mergeDomainFile,exportDomainText}=await load('DnsRuntimeDomainBatchLogic.js');
+const {parseDnsFields,createP91Flow}=await load('DnsRuntimeLookupLogic.js');
 const copy=x=>structuredClone(x);
 function inventory(){return {available:true,parsed_instances:2,instances:[
  {name:'System',valid:true,endpoints:[

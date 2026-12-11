@@ -12,7 +12,7 @@ Stable 0.9.1 is a focused installer/bootstrap hotfix on top of Stable 0.9.0.
 
 ## Scope boundary
 
-This release intentionally did **not** include P16 Config Vault, P17 completion, or P18 DNS Policy Router from the then-current Dev/Beta feature line.
+This release intentionally did **not** include Config Vault, the expanded Network Tools, or DNS Policy Router from the then-current Dev/Beta feature line.
 
 Component package versions stayed unchanged from Stable 0.9.0:
 

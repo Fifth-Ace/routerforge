@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { createReadSessions } from '$lib/readSessions.js';
-  import '../../routerforge-settings-p1.css';
+  import '../../routerforge-settings.css';
   let activeSettingsTab = 'system';
   function onSettingsTabKeydown(event) {
     const tabs = Array.from(event.currentTarget.parentElement.querySelectorAll('[role="tab"]'));

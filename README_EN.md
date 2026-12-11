@@ -211,6 +211,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 [Rolling Dev](https://github.com/Fifth-Ace/routerforge/releases/tag/routerforge-dev) is a separate ARM64 testing channel. Stable 1.0.0 and Beta retain 11 packages; Dev also includes `routerforge-server-manager` (12 packages). Published Dev r1510 includes the server dashboard, a 60-sample resource history and native DNS readiness checks. W4.G unifies Core, DNS and Network Tools charts; it becomes available only when the corresponding build is published.
 
-- [Server monitoring](docs/ROUTERFORGE_SERVER_INTEGRATION_FOUNDATION.md)
+- [Server monitoring](docs/SERVER_MANAGER.md)
+- [Backup Center](docs/BACKUP_CENTER_EN.md)
 - [Shared chart standard](docs/CHARTS.md)
 - [Channels and updates](docs/MARKETPLACE.md)

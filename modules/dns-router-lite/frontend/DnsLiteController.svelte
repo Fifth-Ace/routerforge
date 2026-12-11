@@ -12,9 +12,9 @@
   import DnsLiteFeedback from './DnsLiteFeedback.svelte';
   import {createLiteSettingsFields} from './DnsLiteSettingsModel.js';
   import DnsModeStatus from './DnsModeStatus.svelte';
-  import DnsP21Workspace from './DnsP21Workspace.svelte';
-  import DnsP22Navigation from './DnsP22Navigation.svelte';
-  import DnsP25Settings from './DnsP25Settings.svelte';
+  import DnsRuleWorkspace from './DnsRuleWorkspace.svelte';
+  import DnsNavigation from './DnsNavigation.svelte';
+  import DnsSettings from './DnsSettings.svelte';
   // Svelte owns domain editor presentation; the controller retains only a
   // private, in-memory draft until the user explicitly saves and applies.
   const state = $state({config:{schema_version:1,upstreams:[],rules:[]},revision:'',dirty:false,busy:false,editing:null,editingList:'__legacy__',editingDNSId:null,editorBase:null,checked:null,status:null,logs:[],frozenLogs:[],logPaused:false,health:[],page:'dns',lastLogError:''});
@@ -110,7 +110,7 @@
   <DnsLiteLog view={ui.logView}/>
 </div>
 {#if ui.initialized}
-  <DnsP22Navigation mode={ui.modeView} page={state.page} section={ui.p21Section} busy={state.busy} onNavigate={p21Navigate}/>
-  <DnsP21Workspace model={ui.p21Model} section={ui.p21Section} busy={state.busy} selection={ui.p21Selection} route={ui.p21Route} probeMac={ui.p21ProbeMAC} onAction={p21FormAction} onRowAction={p21RowAction}/>
-  <DnsP25Settings/>
+  <DnsNavigation mode={ui.modeView} page={state.page} section={ui.p21Section} busy={state.busy} onNavigate={p21Navigate}/>
+  <DnsRuleWorkspace model={ui.p21Model} section={ui.p21Section} busy={state.busy} selection={ui.p21Selection} route={ui.p21Route} probeMac={ui.p21ProbeMAC} onAction={p21FormAction} onRowAction={p21RowAction}/>
+  <DnsSettings/>
 {/if}

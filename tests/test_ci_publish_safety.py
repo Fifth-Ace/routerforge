@@ -39,9 +39,9 @@ class PublishSafetyContract(unittest.TestCase):
         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.full_release == true", self.workflow)
 
     def test_linux_staging_regressions_are_required(self):
-        self.assertIn('P0.4 DNS staging isolation regression (Linux)', self.workflow)
+        self.assertIn('DNS staging isolation regression (Linux)', self.workflow)
         self.assertIn('test_dns_router_staging.py -v', self.workflow)
-        self.assertIn('P0.4 CI-only release guard regression', self.workflow)
+        self.assertIn('CI-only release guard regression', self.workflow)
 
 
 if __name__ == '__main__':

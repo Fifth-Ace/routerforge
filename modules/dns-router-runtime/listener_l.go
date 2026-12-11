@@ -1,6 +1,6 @@
 package dnsrouter
 
-// DPR2-L: revision-pinned, declarative listener preferences and read-only
+// revision-pinned, declarative listener preferences and read-only
 // Keenetic zone preview. This file NEVER invokes ndmc or changes host DNS.
 
 import (
@@ -144,7 +144,7 @@ func BuildDomainSplitPlanLWithLimit(cfg Config, limit int) DomainSplitPlanL {
 		acl[v] = true
 	}
 	if !acl[host] || !acl["127.0.0.1"] {
-		result.Warnings = append(result.Warnings, "include exact LAN address and 127.0.0.1 in source ACL for confirmed DSTest integration")
+		result.Warnings = append(result.Warnings, "include exact LAN address and 127.0.0.1 in source ACL for confirmed authorized laboratory integration")
 		return result
 	}
 	domains := map[string]bool{}

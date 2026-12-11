@@ -208,7 +208,7 @@ tbody tr.is-default td,.flow-row-selectable.selected td{background:var(--accent-
   .panel-updated{order:10;width:100%;justify-content:center}
 }
 
-/* R19 canonical module header for Network Tools.
+/* Canonical module header for Network Tools.
    This remains the reference implementation used by the shared shell. */
 .nt-heading {
   min-height:0;
@@ -274,7 +274,7 @@ tbody tr.is-default td,.flow-row-selectable.selected td{background:var(--accent-
   }
 }
 
-/* R20 canonical component rhythm for Network Tools.
+/* Canonical component rhythm for Network Tools.
    Keeps the module-specific layouts while matching the shared shell geometry. */
 .nt-page {
   --rf-ui-panel-radius:8px;

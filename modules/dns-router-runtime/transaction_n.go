@@ -1,6 +1,6 @@
 package dnsrouter
 
-// DPR2-N: opt-in, bounded and automatically reverted multi-zone *trial*.
+// opt-in, bounded and automatically reverted multi-zone *trial*.
 // Never saves the Keenetic running configuration. It is not persistent apply.
 // The native ndnproxy DNS service, firewall and NFQUEUE are never restarted.
 
@@ -600,7 +600,7 @@ func ManagedWorkerN(dir string) error {
 		return e
 	}
 	if host != "192.168.10.1" || port == "53" || port == "" {
-		return errors.New("managed worker only permits exact DSTest LAN")
+		return errors.New("managed worker only permits exact authorized laboratory LAN")
 	}
 	for _, d := range j.Domains {
 		n, e := normalizedDomain(d)

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Fail-closed native Svelte 5 UI / IPK assertions for three standalone modules.
 
-No network, no router access, no mutations. The legacy CSS hashes are exact
-Git blob identities from the pinned DEV base. HTML references are relative.
+No network, no router access, no mutations. The approved stylesheet hashes are exact
+Git blob identities. HTML references are relative.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import tarfile
 
 BASE_CSS = {
     'crowdsec-manager': '12adf3b30250459065db78d9f179ff7bcf9a0441',
-    'network-tools': '41d9e6e1bc1693cec7f443254d15078857965361',
+    'network-tools': '497a7508535ca30acb40779f70cf166f880daebd',
     'antiscan-manager': '38a78616536d050a886c2c1750254ed976bb1e3d',
 }
 
@@ -62,7 +62,7 @@ def verify_source(module: str, root: Path) -> None:
         raise ValueError(f'SVELTE_COMPONENT_NOT_OWNING_UI: {module}')
     if 'eval(' in source or 'new Function(' in source or 'document.write(' in source:
         raise ValueError(f'UNSAFE_DYNAMIC_EXECUTION: {module}')
-    print(f'SOURCE_SVELTE5_{module.upper()}: PASS / CSS_ORIGINAL / NO_OLD_APP_JS')
+    print(f'SOURCE_SVELTE5_{module.upper()}: PASS / CSS_APPROVED / NO_OLD_APP_JS')
 
 def verify_bundle(files: dict[str, bytes], module: str) -> None:
     if 'index.html' not in files or not files['index.html']:

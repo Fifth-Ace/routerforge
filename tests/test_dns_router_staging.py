@@ -77,8 +77,8 @@ assert p.is_file() and p.stat().st_size > 0
             write(ui / 'index.html',
                   '<html><link rel="stylesheet" href="routerforge-dns-router-svelte5.css">'
                   '<script defer src="svelte-mode.js"></script></html>')
-            write(ui / 'p22-visual.css', 'body{display:block}')
-            write(ui / 'p25-settings.css', 'body{display:block}')
+            write(ui / 'dns-workspace.css', 'body{display:block}')
+            write(ui / 'dns-settings.css', 'body{display:block}')
         else:
             write(ui / 'app.js', '// experimental runtime fixture')
         write(ui / 'package-lock.json', '{"lockfileVersion":3,"packages":{}}')

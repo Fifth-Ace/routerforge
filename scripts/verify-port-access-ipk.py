@@ -8,7 +8,7 @@ import re
 import tarfile
 
 EXPECTED_UI = {'index.html','module.css','ui-rebuild.css',
-    'p39-compact.css','p53-ux.css','p54-workspace.css','p55-antiscan.css','svelte-status.js'}
+    'compact-layout.css','interaction.css','workspace-layout.css','antiscan-layout.css','svelte-status.js'}
 ROOT = 'opt/share/routerforge/modules/port-access-manager/'
 EXECUTABLES = {'opt/bin/routerforge-port-access-manager',
     'opt/bin/routerforge-port-access-watchdog',

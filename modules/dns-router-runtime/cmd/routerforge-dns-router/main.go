@@ -26,22 +26,22 @@ func main() {
 	domain := flag.String("evaluate", "", "offline domain evaluation")
 	showVersion := flag.Bool("version", false, "print version")
 	hardwareReport := flag.Bool("hardware-report", false, "read-only local hardware evidence and integration design JSON; no configuration load")
-	assessHardware := flag.String("assess-hardware-log", "", "offline assessment of a DPR2-G read-only evidence text file; no device access")
-	assessHardwareH := flag.String("assess-h-report", "", "DPR2-H strictly read-only DSTest hardware evidence; no DNS activation")
+	assessHardware := flag.String("assess-hardware-log", "", "offline assessment of read-only DNS integration report; no device access")
+	assessHardwareH := flag.String("assess-h-report", "", "read-only DNS hardware readiness report; no DNS activation")
 	serve := flag.Bool("serve", false, "manual management-only Unix socket API")
 	socket := flag.String("socket", "/opt/var/run/routerforge-dns-router.sock", "management socket")
 	ui := flag.String("ui", "/opt/share/routerforge/modules/dns-router/ui", "UI directory")
 	shadow := flag.Bool("shadow-forward", false, "EXPLICIT shadow UDP/TCP forwarder on loopback/high port; no router DNS takeover")
 	nativeBridge := flag.Bool("native-bridge-experimental", false, "EXPLICIT native Keenetic local stubby bridge for opt-in shadow only; no ndmc changes")
 	listen := flag.String("shadow-listen", "127.0.0.1:55353", "shadow listener, never :53")
-	ndmcTrial := flag.Bool("ndmc-transaction-experimental", false, "DSTest-only bounded ndmc trial with automatic exact rollback")
-	managedTrial := flag.Bool("ndmc-managed-trial-experimental", false, "DSTest-only bounded 1..8 zone transactional trial with exact rollback")
+	ndmcTrial := flag.Bool("ndmc-transaction-experimental", false, "laboratory-only bounded ndmc trial with automatic exact rollback")
+	managedTrial := flag.Bool("ndmc-managed-trial-experimental", false, "laboratory-only bounded 1..8 zone transactional trial with exact rollback")
 	managedWorker := flag.String("ndmc-managed-rollback-worker", "", "internal multi-zone watchdog process")
 	durableWorker := flag.String("ndmc-durable-disable-worker", "", "internal reverse rollback watchdog")
-	durableOptIn := flag.Bool("ndmc-durable-experimental", false, "DSTest-only explicit persistent zone API; NEVER automatic startup")
-	lifetimeOptIn := flag.Bool("ndmc-lifetime-guard-experimental", false, "DSTest-only independent cleanup after DNS forwarder exit; no autostart")
+	durableOptIn := flag.Bool("ndmc-durable-experimental", false, "laboratory-only explicit persistent zone API; NEVER automatic startup")
+	lifetimeOptIn := flag.Bool("ndmc-lifetime-guard-experimental", false, "laboratory-only independent cleanup after DNS forwarder exit; no autostart")
 	lifetimeWorker := flag.String("ndmc-lifetime-worker", "", "internal lifetime guardian process")
-	startupOptIn := flag.Bool("ndmc-startup-recovery-experimental", false, "DSTest-only explicit startup reconciliation of existing owned zones; no bootstrap setup")
+	startupOptIn := flag.Bool("ndmc-startup-recovery-experimental", false, "laboratory-only explicit startup reconciliation of existing owned zones; no bootstrap setup")
 	rollbackWorker := flag.String("ndmc-rollback-worker", "", "internal independent rollback watchdog")
 	allowLAN := flag.Bool("shadow-lan-experimental", false, "EXPLICIT private IPv4 LAN test listener; requires source ACL")
 	clients := flag.String("shadow-allow-clients", "", "comma-separated exact IPv4 source allowlist for LAN shadow")
@@ -296,7 +296,7 @@ func runManagement(store *dnsrouter.ConfigStore, configPath, socket, ui string, 
 			if err != nil {
 				return fmt.Errorf("independent lifetime guard not armed: %w", err)
 			}
-			log.Printf("DPR2-O3 lifetime guard ARMED: %s", dir)
+			log.Printf("DNS lifetime guard ARMED: %s", dir)
 		}
 
 		if startupOptIn {
@@ -305,9 +305,9 @@ func runManagement(store *dnsrouter.ConfigStore, configPath, socket, ui string, 
 			result, bootErr := handler.StartupO3.Recover(bootCtx)
 			cancel()
 			if bootErr != nil {
-				log.Printf("DPR2-O3 startup recovery BLOCKED: state=%s reason=%v; no automatic DNS changes after blocker", result.State, bootErr)
+				log.Printf("DNS startup recovery BLOCKED: state=%s reason=%v; no automatic DNS changes after blocker", result.State, bootErr)
 			} else {
-				log.Printf("DPR2-O3 startup reconciliation: state=%s restored=%v", result.State, result.Restored)
+				log.Printf("DNS startup reconciliation: state=%s restored=%v", result.State, result.Restored)
 			}
 		}
 

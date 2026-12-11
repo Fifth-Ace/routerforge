@@ -22,7 +22,7 @@ import (
 // Recovery keys are provided on stdin, not via argv, environment or logs.
 func offlineMigrationCLI(args []string, input io.Reader, output, diagnostic io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("USAGE: --offline-migration preflight|capture|verify|restore|promote|resume (see UBR-offline-migration.md)")
+		return errors.New("USAGE: --offline-migration preflight|capture|verify|restore|promote|resume (see ENTWARE_MIGRATION.md)")
 	}
 	action := args[0]
 	fs := flag.NewFlagSet(action, flag.ContinueOnError)

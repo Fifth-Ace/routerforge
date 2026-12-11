@@ -41,6 +41,8 @@ type universalBackupJob struct {
 	FullPreview          *ub.RFFPreview           `json:"full_preview,omitempty"`
 	FullStage            string                   `json:"full_stage,omitempty"`
 	Phase                string                   `json:"phase,omitempty"`
+	TransferTotal        int64                    `json:"transfer_total,omitempty"`
+	ExternalCopied       bool                     `json:"external_copied,omitempty"`
 	BytesPerSecond       int64                    `json:"bytes_per_second,omitempty"`
 	Recovery             *ub.RecoveryResult       `json:"recovery,omitempty"`
 	ApplyPlan            *ub.ApplyPlan            `json:"apply_plan,omitempty"`
@@ -61,18 +63,19 @@ type universalBackupService struct {
 	scheduleExport func(context.Context, universalBackupRequest) (ub.Result, error)
 }
 type universalBackupRequest struct {
-	Confirm       string     `json:"confirm"`
-	Paths         []string   `json:"paths,omitempty"`
-	Name          string     `json:"name,omitempty"`
-	ID            string     `json:"id,omitempty"`
-	Profile       ub.Profile `json:"profile,omitempty"`
-	Key           string     `json:"key,omitempty"`
-	MountID       string     `json:"mount_id,omitempty"`
-	Source        string     `json:"source,omitempty"`
-	Digest        string     `json:"digest,omitempty"`
-	All           bool       `json:"all,omitempty"`
-	NativeConfig  bool       `json:"native_config,omitempty"`
-	StartupSource string     `json:"startup_source,omitempty"`
+	Confirm          string     `json:"confirm"`
+	Paths            []string   `json:"paths,omitempty"`
+	Name             string     `json:"name,omitempty"`
+	ID               string     `json:"id,omitempty"`
+	Profile          ub.Profile `json:"profile,omitempty"`
+	Key              string     `json:"key,omitempty"`
+	StorageProfileID string     `json:"storage_profile_id,omitempty"`
+	MountID          string     `json:"mount_id,omitempty"`
+	Source           string     `json:"source,omitempty"`
+	Digest           string     `json:"digest,omitempty"`
+	All              bool       `json:"all,omitempty"`
+	NativeConfig     bool       `json:"native_config,omitempty"`
+	StartupSource    string     `json:"startup_source,omitempty"`
 }
 
 func registerUniversalBackupRoutes(mux *http.ServeMux) { universalBackup.register(mux) }
@@ -82,10 +85,13 @@ func (s *universalBackupService) register(mux *http.ServeMux) {
 	mux.HandleFunc(universalBackupAPI+"/schedules", adminFileAccessOnly(false, s.scheduleStatus))
 	mux.HandleFunc(universalBackupAPI+"/schedule", mutationOnly(s.scheduleAction))
 	mux.HandleFunc(universalBackupAPI+"/mounts", adminFileAccessOnly(false, s.mounts))
+	mux.HandleFunc(universalBackupAPI+"/storage-profiles", adminFileAccessOnly(false, s.storageProfiles))
+	mux.HandleFunc(universalBackupAPI+"/storage-profile", mutationOnly(s.changeStorageProfile))
 	mux.HandleFunc(universalBackupAPI+"/status", adminFileAccessOnly(false, s.status))
 	mux.HandleFunc(universalBackupAPI+"/rff-job", adminFileAccessOnly(false, s.rffJobStatus))
 	mux.HandleFunc(universalBackupAPI+"/discover", adminFileAccessOnly(false, s.discover))
 	mux.HandleFunc(universalBackupAPI+"/package", adminFileAccessOnly(false, s.pkg))
+	mux.HandleFunc(universalBackupAPI+"/external-archives", adminFileAccessOnly(false, s.externalArchives))
 	mux.HandleFunc(universalBackupAPI+"/download", adminFileAccessOnly(true, s.download))
 	mux.HandleFunc(universalBackupAPI+"/preview", adminFileAccessOnly(false, s.previewPage))
 	mux.HandleFunc(universalBackupAPI+"/migration", adminFileAccessOnly(false, s.migrationPage))
@@ -94,7 +100,7 @@ func (s *universalBackupService) register(mux *http.ServeMux) {
 		op := op
 		mux.HandleFunc(universalBackupAPI+"/rff-"+op, mutationOnly(func(w http.ResponseWriter, r *http.Request) { s.rffAction(w, r, op) }))
 	}
-	for _, op := range []string{"full-capture", "full-verify", "full-preview", "full-stage", "full-delete"} {
+	for _, op := range []string{"full-capture", "full-verify", "full-preview", "full-stage", "full-delete", "full-export", "full-import"} {
 		op := op
 		mux.HandleFunc(universalBackupAPI+"/"+op, mutationOnly(func(w http.ResponseWriter, r *http.Request) { s.fullAction(w, r, op) }))
 	}
@@ -253,6 +259,9 @@ func (s *universalBackupService) action(w http.ResponseWriter, r *http.Request, 
 	if op == "capture" && q.Confirm == "BACKUP_ENCRYPTED_LOCAL" {
 		expected = q.Confirm
 	}
+	if op == "export" && externalPlainName.MatchString(q.Name) {
+		expected = "EXPORT_PLAINTEXT_BACKUP"
+	}
 	if (q.NativeConfig || q.StartupSource != "") && (op != "capture" || expected != "BACKUP_ENCRYPTED_LOCAL") {
 		writeJSON(w, 400, map[string]string{"error": "BACKUP_KEENETICOS_REQUIRES_ENCRYPTION"})
 		return
@@ -262,9 +271,15 @@ func (s *universalBackupService) action(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	// Keys are accepted only in the POST body for encrypted capture/verify/export.
-	requiresKey := op == "capture" && expected == "BACKUP_ENCRYPTED_LOCAL" || (op == "verify" || op == "export" || op == "inspect" || op == "restore-stage") && ub.Encrypted(q.Name) || op == "import" && q.MountID != ""
-	allowsKey := op == "import" && q.MountID == ""
-	if requiresKey && !ub.ValidKey(q.Key) || !requiresKey && q.Key != "" && (!allowsKey || !ub.ValidKey(q.Key)) || op != "export" && op != "import" && q.MountID != "" || op == "export" && (!ub.Encrypted(q.Name) || !recoveryMountRE.MatchString(q.MountID)) || op != "import" && q.Source != "" || op != "restore-stage" && op != "apply" && op != "apply-prepare-dirs" && q.Digest != "" || op != "restore-stage" && q.All {
+	if q.StorageProfileID != "" && (q.MountID != "" || !recoveryMountRE.MatchString(q.StorageProfileID) || (op != "capture" && op != "export" && op != "import")) {
+		writeJSON(w, 400, map[string]string{"error": "INVALID_REQUEST"})
+		return
+	}
+	external := q.MountID != "" || q.StorageProfileID != ""
+
+	requiresKey := op == "capture" && expected == "BACKUP_ENCRYPTED_LOCAL" || (op == "verify" || op == "export" || op == "inspect" || op == "restore-stage") && ub.Encrypted(q.Name) || op == "import" && external && ub.Encrypted(q.Name)
+	allowsKey := op == "import" && !external
+	if requiresKey && !ub.ValidKey(q.Key) || !requiresKey && q.Key != "" && (!allowsKey || !ub.ValidKey(q.Key)) || q.MountID != "" && (!recoveryMountRE.MatchString(q.MountID) || op != "capture" && op != "export" && op != "import") || op == "export" && (!externalSelectiveName(q.Name) || (q.StorageProfileID == "" && !recoveryMountRE.MatchString(q.MountID))) || op != "import" && q.Source != "" || op != "restore-stage" && op != "apply" && op != "apply-prepare-dirs" && q.Digest != "" || op != "restore-stage" && q.All {
 		writeJSON(w, 400, map[string]string{"error": "INVALID_ENCRYPTION_KEY_OR_DESTINATION"})
 		return
 	}
@@ -308,8 +323,8 @@ func (s *universalBackupService) action(w http.ResponseWriter, r *http.Request, 
 		writeJSON(w, 200, map[string]bool{"ok": true})
 		return
 	case "import":
-		if q.MountID != "" {
-			if q.Source != "" || !ub.Encrypted(q.Name) || !recoveryMountRE.MatchString(q.MountID) {
+		if q.MountID != "" || q.StorageProfileID != "" {
+			if q.Source != "" || !externalSelectiveName(q.Name) || (q.StorageProfileID == "" && !recoveryMountRE.MatchString(q.MountID)) {
 				writeJSON(w, 400, map[string]string{"error": "INVALID_IMPORT_SOURCE"})
 				return
 			}
@@ -369,6 +384,7 @@ func (s *universalBackupService) work(ctx context.Context, cancel context.Cancel
 	defer cancel()
 	var result ub.Result
 	var full ub.FullArchiveResult
+	var externalCopied bool
 	var manifest ub.Manifest
 	var migration ub.MigrationReport
 	var recovery ub.RecoveryResult
@@ -394,10 +410,15 @@ func (s *universalBackupService) work(ctx context.Context, cancel context.Cancel
 		} else {
 			result, e = s.store.Capture(ctx, q.Paths, progress)
 		}
+		if e == nil && (q.MountID != "" || q.StorageProfileID != "") {
+			q.Name = result.Archive.Name
+			_, e = s.export(ctx, q)
+			externalCopied = e == nil
+		}
 	} else if op == "export" {
 		result, e = s.export(ctx, q)
 	} else if op == "import" {
-		if q.MountID != "" {
+		if q.MountID != "" || q.StorageProfileID != "" {
 			result, e = s.importExternal(ctx, q, progress)
 		} else {
 			result, full, e = s.store.ImportLocalDetected(ctx, q.Source, q.Key, progress, func(phase string, n int, b int64) {
@@ -426,6 +447,10 @@ func (s *universalBackupService) work(ctx context.Context, cancel context.Cancel
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.cancel = nil
+	s.job.ExternalCopied = externalCopied
+	if op == "capture" && result.Archive.Name != "" {
+		s.job.Result = &result
+	}
 	if op == "apply-prepare-dirs" {
 		s.job.DirectoryPreparation = &prepared
 		s.job.Entries = len(prepared.Created)
@@ -451,7 +476,7 @@ func (s *universalBackupService) work(ctx context.Context, cancel context.Cancel
 			s.job.Error = "BACKUP_CANCELLED"
 		case errors.Is(e, context.DeadlineExceeded):
 			s.job.Error = "BACKUP_TIMEOUT"
-		case errors.Is(e, errUniversalExport):
+		case errors.Is(e, errUniversalExport), errors.Is(e, errNativeBackup):
 			s.job.Error = "BACKUP_EXTERNAL_COPY_UNAVAILABLE_OR_UNCERTAIN"
 		case errors.Is(e, ub.ErrApplyRecovery):
 			s.job.Error = "BACKUP_APPLY_RECOVERY_REQUIRED"

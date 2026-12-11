@@ -42,7 +42,7 @@ if [ ! -d "$FRONTEND/node_modules" ]; then
 fi
 (cd "$FRONTEND" && npm run build)
 test -s "$FRONTEND/build/svelte-status.js"
-for file in index.html module.css ui-rebuild.css p39-compact.css p53-ux.css p54-workspace.css p55-antiscan.css; do
+for file in index.html module.css ui-rebuild.css compact-layout.css interaction.css workspace-layout.css antiscan-layout.css; do
   cp "$ROOT/modules/port-access-manager/frontend/$file" "$WORK/data/opt/share/routerforge/modules/port-access-manager/ui/$file"
 done
 # P7: complete native Port Access UI; no legacy DOM controllers may ship.

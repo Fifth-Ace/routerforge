@@ -42,7 +42,7 @@ def main():
     gate('single Svelte root target', dom.ids.get('pa-svelte-layout') == ['div'] and
          all(('pa-svelte-' + n) not in dom.ids for n in names if n != 'layout'))
     gate('required CSS remains linked', all(name in html for name in
-         ('module.css','ui-rebuild.css','p39-compact.css','p53-ux.css','p54-workspace.css','p55-antiscan.css')))
+         ('module.css','ui-rebuild.css','compact-layout.css','interaction.css','workspace-layout.css','antiscan-layout.css')))
     old = ['app.js','odin-ui.js','operation-log.js','engine-wizard.js','config-editor.js',
            'ui-rebuild.js','p39-compact.js','p53-ux.js','p54-workspace.js','p55-antiscan.js']
     gate('no legacy JS source', all(not (FRONT / name).exists() for name in old))

@@ -108,7 +108,7 @@ if [ "$ROUTERFORGE_CHANNEL" = dev ]; then
   # Ship exactly the asset referenced by the DEV HTML; never change legacy UI.
   test -s "$UI_SOURCE/build/routerforge-dns-router-svelte5.css" || { echo 'DNS_LITE_SVELTE_CSS_MISSING' >&2; exit 1; }
   cp "$UI_SOURCE/build/routerforge-dns-router-svelte5.css" "$WORK/data/opt/share/routerforge/modules/dns-router/ui/routerforge-dns-router-svelte5.css"
-  for file in p22-visual.css p25-settings.css; do
+  for file in dns-workspace.css dns-settings.css; do
     test -s "$UI_SOURCE/$file" || { echo "DNS_UI_SOURCE_MISSING: $file" >&2; exit 1; }
     cp "$UI_SOURCE/$file" "$WORK/data/opt/share/routerforge/modules/dns-router/ui/$file"
     test -s "$WORK/data/opt/share/routerforge/modules/dns-router/ui/$file"

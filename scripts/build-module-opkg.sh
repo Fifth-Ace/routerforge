@@ -61,7 +61,7 @@ build_dns() {
     clients_stats.go
     compact_events.go
     diagnostics.go
-    f10_benchmark.go
+    benchmark.go
     discovery.go
     dns.go
     dns_info.go
@@ -329,13 +329,13 @@ build_server_manager() {
         "$WORK/data/opt/share/licenses/$PACKAGE" "$WORK/control"
     (cd "$ROOT/modules/server-manager/runtime"
         unset GOROOT
-        export GOTOOLCHAIN=go1.26.11 GOWORK=off GOENV=off
+        export GOTOOLCHAIN=go1.27.5 GOWORK=off GOENV=off
         SDK_ROOT="$(go env GOROOT)"
         test -x "$SDK_ROOT/bin/go"
         export GOROOT="$SDK_ROOT" PATH="$SDK_ROOT/bin:$PATH" GOTOOLCHAIN=local
         printf 'W45B_SEC_SDK: %s\n' "$SDK_ROOT"
         test "$(command -v go)" = "$SDK_ROOT/bin/go"
-        test "$(go env GOVERSION)" = go1.26.11
+        test "$(go env GOVERSION)" = go1.27.5
         before="$(sha256sum go.mod go.sum)"
         printf '%s\n' 'SERVER_MANAGER_BUILD: DOWNLOAD PINNED LICENSE SOURCES'
         go mod download golang.org/x/crypto golang.org/x/sys github.com/pkg/sftp github.com/kr/fs
@@ -346,8 +346,8 @@ build_server_manager() {
             -o "$WORK/data/opt/bin/$PACKAGE" .
         info="$(go version -m "$WORK/data/opt/bin/$PACKAGE")"
         printf '%s\n' "$info"
-        printf '%s\n' "$info" | awk 'NR==1 && $NF=="go1.26.11" {ok=1} END {exit !ok}' || { echo 'SERVER_MANAGER_BINARY_GO_MISMATCH' >&2; exit 1; }
-        printf '%s\n' "$info" | awk '$1=="dep" && $2=="golang.org/x/crypto" && $3=="v0.59.0" {ok=1} END {exit !ok}' || { echo 'SERVER_MANAGER_BINARY_CRYPTO_MISMATCH' >&2; exit 1; }
+        printf '%s\n' "$info" | awk 'NR==1 && $NF=="go1.27.5" {ok=1} END {exit !ok}' || { echo 'SERVER_MANAGER_BINARY_GO_MISMATCH' >&2; exit 1; }
+        printf '%s\n' "$info" | awk '$1=="dep" && $2=="golang.org/x/crypto" && $3=="v0.60.0" {ok=1} END {exit !ok}' || { echo 'SERVER_MANAGER_BINARY_CRYPTO_MISMATCH' >&2; exit 1; }
         printf '%s\n' "$info" | awk '$1=="dep" && $2=="github.com/pkg/sftp" && $3=="v1.13.13" {ok=1} END {exit !ok}' || { echo 'SERVER_MANAGER_BINARY_SFTP_MISMATCH' >&2; exit 1; }
         for dep in github.com/pkg/sftp github.com/kr/fs; do
             dir="$(go list -mod=readonly -m -f '{{.Dir}}' "$dep")"

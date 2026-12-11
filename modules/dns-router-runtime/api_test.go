@@ -176,6 +176,18 @@ func TestUIStaticAllowlist(t *testing.T) {
 		r := httptest.NewRequest("GET", path, nil)
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
+		if path == "/ui/../../secret" {
+			if (w.Code != http.StatusMovedPermanently && w.Code != http.StatusTemporaryRedirect) ||
+				w.Header().Get("Location") != "/secret" {
+				t.Fatalf("unexpected traversal redirect: %d %q", w.Code, w.Header().Get("Location"))
+			}
+			target := httptest.NewRecorder()
+			handler.ServeHTTP(target, httptest.NewRequest(http.MethodGet, w.Header().Get("Location"), nil))
+			if target.Code != http.StatusNotFound {
+				t.Fatalf("redirect exposed unexpected endpoint: %d", target.Code)
+			}
+			continue
+		}
 		if w.Code != want {
 			t.Errorf("%s => %d", path, w.Code)
 		}

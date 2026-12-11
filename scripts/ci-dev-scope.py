@@ -29,7 +29,7 @@ def server_only(paths, full=False, dev_push=False):
             return False
         if p in SERVER_FILES or p.startswith(SERVER_PREFIXES):
             specific = True
-        elif p.startswith('docs/ecosystem/W45') and p.endswith('.md'):
+        elif p == 'docs/SERVER_MANAGER.md':
             continue
         else:
             return False

@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 const dir=path.dirname(fileURLToPath(import.meta.url));
 const text=fs.readFileSync(path.join(dir,'browser-e2e.mjs'),'utf8');
 const ids=[...text.matchAll(/await saveCase\('RTC3-(\d{2})'/g)].map(m=>m[1]);
-test('34 exact RT-C3 browser case IDs are present without duplicates',()=>{
+test('34 exact DNS browser regression browser case IDs are present without duplicates',()=>{
  assert.equal(ids.length,34);
  assert.equal(new Set(ids).size,34);
  assert.deepEqual([...ids].sort(),Array.from({length:34},(_,i)=>String(i+1).padStart(2,'0')));

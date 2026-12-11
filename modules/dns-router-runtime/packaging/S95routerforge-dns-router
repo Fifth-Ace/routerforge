@@ -6,7 +6,7 @@ if [ "${RF_APP_TRANSACTION_LEASE_FD:-}" = 3 ]; then
 fi
 # RouterForge DPR2-O3C: OPTIONAL Entware rc.unslung service template.
 # This template is delivered under /opt/share, NOT /opt/etc/init.d.
-# Copy to /opt/etc/init.d/ only after explicit DSTest-only acceptance.
+# Copy to /opt/etc/init.d/ only after explicit laboratory-only acceptance.
 # No ndmc configuration save, no router firewall or DNS port 53 changes.
 
 PATH=/opt/sbin:/opt/bin:/opt/usr/sbin:/opt/usr/bin:/usr/sbin:/usr/bin:/sbin:/bin

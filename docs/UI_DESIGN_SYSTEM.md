@@ -1,14 +1,13 @@
-# RouterForge UI Design Contract — v1 (P0 Foundation)
+# RouterForge UI Design Contract — v1
 
-**Baseline:** `dev@4e966c2dc658639d8fe2f07a54de544ef72e78b4`.
 
 ## Visual precedents
 
 - **NFQWS Manager:** palettes, section and metric cards, borders, tabs, toolbars, state indicators, density.
 - **RouterForge Home:** readable typography, headings, information hierarchy, concise labels.
-- **RouterForge Settings:** first complete redesign target, telemetry integrated in **System**.
+- **RouterForge Settings:**  telemetry integrated in **System**.
 
-The existing `routerforge-shell.css` is the authoritative root of semantic `--rf-*` tokens. Do not replace or fork its theme. `routerforge-ui-primitives.css` is additive and contains ONLY `.rfu-*` classes and `--rfu-*` variables. P0 introduced the classes before page-by-page migrations; current Dev uses the shared form and chart design. Keep the existing semantic theme contract.
+The existing `routerforge-shell.css` is the authoritative root of semantic `--rf-*` tokens. Do not replace or fork its theme. `routerforge-ui-primitives.css` is additive and contains ONLY `.rfu-*` classes and `--rfu-*` variables.  Keep the existing semantic theme contract.
 
 ## Palette and rules
 
@@ -53,14 +52,14 @@ Never use green for a generic primary action. Never conflate `UPDATE` with `STOP
 
 The classes are opt-in. No global selectors for `body`, `button`, `input`, `table` or module-specific selectors. Module CSS should map its existing local variables (`--pa-*`, `--cs-*`) to Core semantic tokens with safe fallbacks, rather than importing Core's global layout CSS into independent HTML pages.
 
-## Settings IA (P1)
+## Settings navigation
 
 Tabs: `System` (default) → `Interface` → `Logs` → `Security`. In System, compose a compact status summary and embedded RouterForge statistics: random installation ID accounting, optional module/version diagnostics, collector reachability and registration status. No CPU/RAM/temperature is transmitted; local CPU temperature warning remains under Interface. Keep API requests, server handlers, authorization and storage semantics unchanged.
 
 ## Definition of Done
 
-Every touched page gets a before/after screenshot, a layout and keyboard pass, a semantic state pass, RU/EN and theme pass, and functional verification. Scope is Dev-only; no Stable/Beta/VPS/router changes. For project-wide acceptance, see `docs/UI_UNIFICATION_ROADMAP.md`.
+Every touched page gets a before/after screenshot, a layout and keyboard pass, a semantic state pass, RU/EN and theme pass, and functional verification.
 
-## Time series (W4.G)
+## Time series
 
-Use the r1510 resource chart as the design reference. See [shared chart standard](CHARTS.md). Maintain real timestamps, units, gaps, count/rate semantics and compact variants; no new dependencies or polling. Do not mix project distribution analytics with local device metrics.
+See [shared chart standard](CHARTS.md). Maintain real timestamps, units, gaps, count/rate semantics and compact variants; no new dependencies or polling. Do not mix project distribution analytics with local device metrics.

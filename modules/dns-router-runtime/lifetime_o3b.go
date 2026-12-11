@@ -1,6 +1,6 @@
 package dnsrouter
 
-// DPR2-O3B: opt-in, independent, DSTest-only daemon lifetime guardian.
+// opt-in, independent, laboratory-only daemon lifetime guardian.
 // A dead DNS forwarder must not leave an owned ndnproxy zone pointing to it.
 // The durable ownership ledger is retained for verified startup recovery.
 
@@ -237,7 +237,7 @@ func ArmLifetimeO3B(ctx context.Context, ledger *LedgerStoreO, life *LifecycleMa
 	}
 	status := life.Status()
 	if !status.Active || status.Listen != "192.168.10.1:55358" {
-		return "", errors.New("lifetime guard needs exact active DSTest LAN listener")
+		return "", errors.New("lifetime guard needs exact active authorized laboratory LAN listener")
 	}
 	start, err := procStartO3B(os.Getpid())
 	if err != nil {

@@ -97,3 +97,32 @@ func TestScheduleStoreRejectsInvalidRules(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestCalendarScheduleDST(t *testing.T) {
+	daily := Schedule{Calendar: &CalendarSchedule{Mode: "daily", Time: "02:30", Zone: "Europe/Berlin"}}
+	parse := func(value string) time.Time {
+		instant, err := time.Parse(time.RFC3339, value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return instant
+	}
+	for after, want := range map[string]string{
+		"2026-03-28T02:00:00Z": "2026-03-30T00:30:00Z",
+		"2026-10-24T02:00:00Z": "2026-10-25T00:30:00Z",
+		"2026-10-25T00:30:00Z": "2026-10-26T01:30:00Z",
+	} {
+		if got := daily.NextRun(parse(after)); !got.Equal(parse(want)) {
+			t.Errorf("after %s: got %s, want %s", after, got, want)
+		}
+	}
+	sunday := time.Sunday
+	weekly := Schedule{Calendar: &CalendarSchedule{Mode: "weekly", Time: "02:30", Zone: "Europe/Berlin", Weekday: &sunday}}
+	if got := weekly.NextRun(parse("2026-03-28T02:00:00Z")); !got.Equal(parse("2026-04-05T00:30:00Z")) {
+		t.Errorf("weekly gap: %s", got)
+	}
+	if daily.Calendar.Valid(24) || (&CalendarSchedule{Mode: "daily", Time: "25:00", Zone: "UTC"}).Valid(0) ||
+		(&CalendarSchedule{Mode: "daily", Time: "02:30", Zone: "Local"}).Valid(0) {
+		t.Fatal("invalid schedule accepted")
+	}
+}

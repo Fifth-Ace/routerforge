@@ -1,11 +1,11 @@
 import { rfUi } from './rf-localization.js';
 // Single reactive authority for the DNS Runtime draft, revision and UI.
 // Evaluation never fetches or mutates the router; all writes require explicit UI actions.
-import { dnsGroups, dnsChoice, dnsSummary, isSimpleRule } from './DnsRuntimeP10Catalog.js';
+import { dnsGroups, dnsChoice, dnsSummary, isSimpleRule } from './DnsRuntimeIntegrationCatalog.js';
 import { entries as nativeEntries, acceptsDomains } from './DnsRuntimeNativeCatalog.js';
-import { planDomainAddition } from './DnsRuntimeP88ActionLogic.js';
-import { planGroupReplacement } from './DnsRuntimeP10GroupLogic.js';
-import { parseDomainBatch } from './DnsRuntimeP92Logic.js';
+import { planDomainAddition } from './DnsRuntimePolicyActionLogic.js';
+import { planGroupReplacement } from './DnsRuntimeIntegrationGroupLogic.js';
+import { parseDomainBatch } from './DnsRuntimeDomainBatchLogic.js';
 
 const clone = value => JSON.parse(JSON.stringify(value));
 const policyNameRE=/^(System|Policy(?:0|[1-9][0-9]{0,2}))$/;

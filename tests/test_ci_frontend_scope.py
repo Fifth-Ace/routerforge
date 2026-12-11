@@ -20,7 +20,7 @@ class FrontendScopeTests(unittest.TestCase):
         return module.classify(list(paths), full_release=full)
 
     def test_lite_svelte_and_ui_tests(self):
-        for path in ('modules/dns-router-lite/frontend/DnsP25Settings.svelte',
+        for path in ('modules/dns-router-lite/frontend/DnsSettings.svelte',
                      'modules/dns-router-lite/frontend-tests/ui.test.cjs',
                      'modules/dns-router-lite/frontend/module.css'):
             self.assertEqual(self.classify(path), dict.fromkeys(module.FLAGS, False) |

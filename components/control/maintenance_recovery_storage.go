@@ -32,6 +32,7 @@ type recoveryMount struct {
 	FS             string `json:"fs"`
 	mountID        string
 	device         string
+	anchor         string
 	SameFilesystem *bool `json:"same_filesystem,omitempty"`
 }
 
@@ -92,7 +93,12 @@ func recoveryMounts(raw string) []recoveryMount {
 		// identity binds mount ID, device number, root, mountpoint, fs, and source.
 		// The source itself can contain private server/share data; never expose it.
 		id := recoveryHash([]byte(strings.Join([]string{f[0], f[2], f[3], f[4], fs, f[sep+2]}, "\x00")))
-		out = append(out, recoveryMount{ID: id, Point: p, Kind: kind, FS: fs, mountID: f[0], device: f[2]})
+		anchorFields := []string{kind, fs, f[3]}
+		if kind == "smb" {
+			anchorFields = append(anchorFields, f[sep+2])
+		}
+		anchor := recoveryHash([]byte(strings.Join(anchorFields, "\x00")))
+		out = append(out, recoveryMount{anchor: anchor, ID: id, Point: p, Kind: kind, FS: fs, mountID: f[0], device: f[2]})
 	}
 	filtered := out[:0]
 	for _, m := range out {
@@ -244,12 +250,21 @@ type recoveryStorageListing struct {
 }
 
 // Invoked only in a child process of Admin, before any service initialization.
-// No shell and no key on argv/stdin; the child sees encrypted bytes only.
+// No shell or archive key is passed to the child.
 func recoveryStorageWorker(args []string, in io.Reader, out io.Writer) error {
-	if len(args) == 3 && args[0] == "get-ubr" {
+	if len(args) == 3 && (args[0] == "get-ubr" || args[0] == "list-ubr") {
 		return universalBackupImportWorker(args, out)
 	}
-	if len(args) == 4 && args[0] == "put-ubr" {
+	if len(args) == 3 && args[0] == "probe-ubr" {
+		return mountedBackupProbeWorker(args, out)
+	}
+	if len(args) == 3 && (args[0] == "bind-ubr" || args[0] == "resolve-ubr") {
+		return mountedBackupBindingWorker(args, out)
+	}
+	if len(args) == 5 && args[0] == "retire-ubr" {
+		return mountedBackupRetireWorker(args, out)
+	}
+	if (len(args) == 4 || len(args) == 5) && args[0] == "put-ubr" {
 		return universalBackupExportWorker(args, in, out)
 	}
 	if len(args) != 3 || !recoveryMountRE.MatchString(args[1]) {

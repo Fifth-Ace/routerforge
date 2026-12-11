@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -16,12 +17,16 @@ import (
 )
 
 type fullBackupRequest struct {
-	Digest  string `json:"digest,omitempty"`
-	Profile string `json:"profile,omitempty"`
-	Encrypt *bool  `json:"encrypt,omitempty"`
-	Confirm string `json:"confirm"`
-	Key     string `json:"key,omitempty"`
-	Name    string `json:"name,omitempty"`
+	Size             int64  `json:"size,omitempty"`
+	StorageProfileID string `json:"storage_profile_id,omitempty"`
+	MountID          string `json:"mount_id,omitempty"`
+	RemoteOnly       bool   `json:"remote_only,omitempty"`
+	Digest           string `json:"digest,omitempty"`
+	Profile          string `json:"profile,omitempty"`
+	Encrypt          *bool  `json:"encrypt,omitempty"`
+	Confirm          string `json:"confirm"`
+	Key              string `json:"key,omitempty"`
+	Name             string `json:"name,omitempty"`
 }
 
 func fullBackupErrorDetail(phase string, entries int, bytes int64, err error) string {
@@ -53,9 +58,14 @@ func (s *universalBackupService) fullAction(w http.ResponseWriter, r *http.Reque
 	}
 	encrypted := q.Encrypt == nil || *q.Encrypt
 	valid := false
+	external := q.MountID != "" || q.StorageProfileID != ""
 	switch op {
 	case "full-capture":
 		valid = q.Confirm == "CAPTURE_LIVE_ENTWARE" && q.Name == "" && ((encrypted && ub.ValidKey(q.Key)) || (!encrypted && q.Key == "")) && (q.Profile == "" || q.Profile == "fast" || q.Profile == "balanced" || q.Profile == "maximum")
+	case "full-import":
+		valid = q.Confirm == "IMPORT_FULL_BACKUP" && ub.IsFullArchive(q.Name) && (q.Key == "" || ub.ValidKey(q.Key)) && q.Profile == "" && q.Encrypt == nil && external && q.Size > 0 && q.Size <= ub.MaxArchiveBytes
+	case "full-export":
+		valid = q.Confirm == "EXPORT_FULL_BACKUP" && ub.IsFullArchive(q.Name) && (q.Key == "" || ub.ValidKey(q.Key)) && q.Profile == "" && q.Encrypt == nil && external && !q.RemoteOnly
 	case "full-verify":
 		valid = q.Confirm == "VERIFY_FULL_BACKUP" && ub.IsFullArchive(q.Name) && (q.Key == "" || ub.ValidKey(q.Key)) && q.Profile == "" && q.Encrypt == nil
 	case "full-preview":
@@ -65,7 +75,10 @@ func (s *universalBackupService) fullAction(w http.ResponseWriter, r *http.Reque
 	case "full-delete":
 		valid = q.Confirm == "DELETE_FULL_BACKUP" && ub.IsFullArchive(q.Name) && q.Key == "" && q.Profile == "" && q.Encrypt == nil
 	}
-	if !valid || (op != "full-stage" && q.Digest != "") {
+	if !valid || (op != "full-import" && q.Size != 0) || (op != "full-stage" && q.Digest != "") ||
+		(q.MountID != "" && ((op != "full-capture" && op != "full-export" && op != "full-import") || !recoveryMountRE.MatchString(q.MountID))) ||
+		(q.StorageProfileID != "" && (q.MountID != "" || !recoveryMountRE.MatchString(q.StorageProfileID) || (op != "full-capture" && op != "full-export" && op != "full-import"))) ||
+		(q.RemoteOnly && (op != "full-capture" || !external)) {
 		writeJSON(w, 400, map[string]string{"error": "INVALID_FULL_BACKUP_REQUEST"})
 		return
 	}
@@ -113,7 +126,7 @@ func (s *universalBackupService) fullWork(ctx context.Context, cancel context.Ca
 			phaseStarted = time.Now()
 		}
 		rate := int64(0)
-		if elapsed := time.Since(phaseStarted).Seconds(); elapsed >= 1 {
+		if elapsed := time.Since(phaseStarted).Seconds(); elapsed >= 1 && phase != "remote-verify" {
 			rate = int64(float64(b) / elapsed)
 		}
 		s.mu.Lock()
@@ -129,12 +142,33 @@ func (s *universalBackupService) fullWork(ctx context.Context, cancel context.Ca
 	var e error
 	if op == "full-capture" {
 		result, e = s.store.FullCaptureRFF(ctx, q.Key, progress, ub.RFFOptions{Profile: q.Profile, Encrypted: q.Encrypt == nil || *q.Encrypt})
+	} else if op == "full-import" {
+		progress("receive", 0, 0)
+		e = s.readFullExternal(ctx, q, func(reader io.Reader) error {
+			var err error
+			result, err = s.store.FullImportExact(ctx, reader, q.Key, q.Size, progress)
+			return err
+		})
 	} else if op == "full-preview" {
 		result, preview, e = s.store.FullPreview(ctx, q.Name, q.Key, progress)
 	} else if op == "full-stage" {
 		result, stage, e = s.store.FullStage(ctx, q.Name, q.Key, q.Digest, progress)
 	} else {
 		result, e = s.store.FullVerifyLocal(ctx, q.Name, q.Key, progress)
+	}
+	localRetained := result.Archive.Name != ""
+	externalCopied := false
+	if e == nil && (q.MountID != "" || q.StorageProfileID != "") && op != "full-import" {
+		s.mu.Lock()
+		s.job.TransferTotal = result.Archive.Size
+		s.mu.Unlock()
+		progress("transfer", result.Entries, 0)
+		e = s.transferFullBackup(ctx, q, result, progress)
+		externalCopied = e == nil
+		if externalCopied && q.RemoteOnly {
+			e = s.store.FullDelete(result.Archive.Name)
+			localRetained = e != nil
+		}
 	}
 	q.Key = ""
 	if e != nil && ctx.Err() != nil && !errors.Is(e, ub.ErrPublishUncertain) {
@@ -144,9 +178,16 @@ func (s *universalBackupService) fullWork(ctx context.Context, cancel context.Ca
 	defer s.mu.Unlock()
 	s.cancel = nil
 	s.job.BytesPerSecond = 0
+	s.job.ExternalCopied = externalCopied
+	if (q.MountID != "" || q.StorageProfileID != "") && localRetained {
+		s.job.Full = &result
+	}
 	if e != nil {
 		s.job.State = "failed"
 		s.job.Error = ub.FullErrorCode(e)
+		if errors.Is(e, errUniversalExport) || errors.Is(e, errNativeBackup) {
+			s.job.Error = e.Error()
+		}
 		phase := phaseName
 		if phase == "" {
 			phase = s.job.Phase
@@ -156,7 +197,9 @@ func (s *universalBackupService) fullWork(ctx context.Context, cancel context.Ca
 	}
 	s.job.State = "full_verified"
 	s.job.Phase = "complete"
-	s.job.Full = &result
+	if localRetained {
+		s.job.Full = &result
+	}
 	if op == "full-preview" {
 		s.job.FullPreview = &preview
 	} else if op == "full-stage" {
@@ -165,4 +208,111 @@ func (s *universalBackupService) fullWork(ctx context.Context, cancel context.Ca
 	}
 	s.job.Entries = result.Entries
 	s.job.Bytes = result.Bytes
+}
+
+func (s *universalBackupService) transferFullBackup(ctx context.Context, q fullBackupRequest, result ub.FullArchiveResult, progress ub.FullProgress) error {
+	if result.Archive.Size <= 0 || result.Archive.Size > ub.MaxArchiveBytes {
+		return ub.ErrLimit
+	}
+	f, err := s.store.FullOpen(result.Archive.Name)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	source := &fullTransferReader{source: f, entries: result.Entries, total: result.Archive.Size, progress: progress}
+	if q.StorageProfileID != "" {
+		p, err := s.nativeProfile(q.StorageProfileID, false)
+		if err != nil {
+			return errNativeBackup
+		}
+		return s.publishNative(ctx, p, result.Archive.Name, result.SHA256, result.Archive.Size, source)
+	}
+	return exportVerifiedArchive(ctx, q.MountID, result.Archive.Name, result.SHA256, source)
+}
+
+type fullTransferReader struct {
+	source   io.Reader
+	entries  int
+	total    int64
+	bytes    int64
+	progress ub.FullProgress
+}
+
+func (r *fullTransferReader) Read(buffer []byte) (int, error) {
+	n, err := r.source.Read(buffer)
+	r.bytes += int64(n)
+	phase := "transfer"
+	if err == io.EOF && r.bytes == r.total {
+		phase = "remote-verify"
+	}
+	r.progress(phase, r.entries, r.bytes)
+	return n, err
+}
+
+func (s *universalBackupService) externalArchives(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	if id := query.Get("storage_profile_id"); r.Method == http.MethodGet && len(query) == 1 && len(query["storage_profile_id"]) == 1 && recoveryMountRE.MatchString(id) {
+		profile, err := s.nativeProfile(id, false)
+		var rows []ub.Archive
+		if err == nil {
+			ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+			defer cancel()
+			err = s.withNativeProfile(ctx, profile, func(share *nativeBackupShare) error {
+				rows, err = share.archives(ctx)
+				return err
+			})
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		if err != nil {
+			writeJSON(w, 409, map[string]string{"error": errNativeBackup.Error()})
+			return
+		}
+		writeJSON(w, 200, rows)
+		return
+	}
+
+	if r.Method != http.MethodGet || len(query) != 1 || len(query["mount_id"]) != 1 || !recoveryMountRE.MatchString(query.Get("mount_id")) {
+		writeJSON(w, 400, map[string]string{"error": "INVALID_REQUEST"})
+		return
+	}
+	data, err := recoveryStorageCall(r.Context(), "list-ubr", query.Get("mount_id"), "", nil)
+	if err != nil {
+		writeJSON(w, 409, map[string]string{"error": errUniversalExport.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(data)
+}
+
+func (s *universalBackupService) readFullExternal(ctx context.Context, q fullBackupRequest, consume func(io.Reader) error) error {
+	if q.StorageProfileID == "" {
+		return readVerifiedExternal(ctx, q.MountID, q.Name, consume)
+	}
+	return s.readNativeArchive(ctx, q.StorageProfileID, q.Name, q.Size, consume)
+}
+
+func (s *universalBackupService) readNativeArchive(ctx context.Context, id, name string, expected int64, consume func(io.Reader) error) error {
+	if !externalExportName(name) {
+		return errNativeBackup
+	}
+
+	p, err := s.nativeProfile(id, false)
+	if err != nil {
+		return errNativeBackup
+	}
+	return s.withNativeProfile(ctx, p, func(share *nativeBackupShare) error {
+		return share.read(ctx, name, func(source io.Reader, size int64) error {
+			if expected > 0 && size != expected {
+				return errNativeBackup
+			}
+			return consume(&nativeBoundReader{source: source, check: func() error {
+				marker, err := share.binding(ctx, false)
+				if err != nil || marker != p.Binding {
+					return errNativeBackup
+				}
+				return nil
+			}})
+		})
+	})
 }

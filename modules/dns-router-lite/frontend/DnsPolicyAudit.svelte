@@ -1,7 +1,7 @@
 <script>
   import {onDestroy} from 'svelte';
   import {rfUi} from './rf-localization.js';
-  import F10RuntimeEvidence from './F10RuntimeEvidence.svelte';
+  import DnsRuntimeEvidence from './DnsRuntimeEvidence.svelte';
   let domain=$state(''), mac=$state(''), client=$state(''), qtype=$state('A'), report=$state(null), busy=$state(false), error=$state(''), bindings=$state(null), bindingError=$state('');
   let ctl=null, alive=true;
   const text=(ru,en)=>rfUi(ru,en);
@@ -61,7 +61,7 @@
       {/if}
     {/each}
     </details>
-    <F10RuntimeEvidence {report}/>
+    <DnsRuntimeEvidence {report}/>
     <details><summary>{text('Постоянные привязки каталога','Persistent catalogue bindings')}</summary>
       {#if bindings}<small>{text('Редакция реестра','Registry generation')}: {bindings.generation} · {text('Отдельное наблюдение, не проверка синхронности','Separate observation, not a synchronization check')}</small>
         {#each bindings.rows as b}<div class="binding-row"><strong>{b.target} → {b.groupId}</strong><span>{text('Сохранённый checkpoint','Saved checkpoint')}: {b.count} · {b.pending?text('Ожидается сверка','Reconciliation pending'):text('Без pending','No pending')}</span><span>{text('Список в сохранённой / активной редакции','List in saved / applied revision')}: {yes(report.saved.lists.some(l=>'dns.'+l.id===b.target))} / {report.applied?yes(report.applied.lists.some(l=>'dns.'+l.id===b.target)):'—'}</span><small>{text('Активность привязки не подтверждена','Binding runtime not verified')}</small></div>{:else}<p>{text('Нет DNS-привязок','No DNS bindings')}</p>{/each}

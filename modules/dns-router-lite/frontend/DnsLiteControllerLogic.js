@@ -2,12 +2,12 @@ import { rfUi } from './rf-localization.js';
 // DNS Lite business lifecycle extracted from the Svelte component.
 // Svelte owns every reactive view and the only root; no global bridge.
 // Guarded REST/CAS/Gate effects intentionally remain here pending full native UI ownership.
-import {cleanP21MAC, draftDevice, draftGroup, draftRule, dropDeviceOverrides, dropGroup, dropRule, aggregateP21Devices} from './DnsP21Draft.js';
+import {cleanP21MAC, draftDevice, draftGroup, draftRule, dropDeviceOverrides, dropGroup, dropRule, aggregateP21Devices} from './DnsRuleDraft.js';
 import {createDnsLiteApi} from './DnsLiteApi.js';
 import {dnsLiveBadge} from './DnsLiteStatusModel.js';
 import {hydrateLiteSettings,refreshLiteSettingsOptions,buildLiteServicePrefs,mergeLiteServicePrefs,parseLiteDomains} from './DnsLiteSettingsModel.js';
 import {visibleLiteLogs} from './DnsLiteLogModel.js';
-import {parseP32Stamp} from './DnsP32Stamp.js';
+import {parseP32Stamp} from './DnsStampParser.js';
 
 export function startDnsLiteController({state,ui,presentation,settingsHooks,discoveryHooks,navigationHooks,controller,reportHeight=()=>{}}) {
     let cleanup = () => {};

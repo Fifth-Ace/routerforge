@@ -15,8 +15,6 @@
 
 За актуальными версиями Stable и Beta следите по бейджам в [главном README](README.md). История Beta-сборок и предыдущих релизов сохраняется в GitHub Releases.
 
-## Rolling Dev
+## Dev
 
-[Published r1510](https://github.com/Fifth-Ace/routerforge/commit/d3f475cd90dce57e510a71508200dfc579da475d) — Server Module, RFS resource dashboard, bounded history (60 samples), native DNS readiness and normalized OPKG environment. Twelve ARM64 packages, legacy/full indexes. [Current rolling release](https://github.com/Fifth-Ace/routerforge/releases/tag/routerforge-dev).
-
-W4.G (development candidate): shared chart geometry and visual language across Core, DNS, Network Tools and Server Module; refreshed current documentation. Not a Stable/Beta release or a claim of publication.
+Текущая сборка и технические изменения: [RouterForge Dev](https://github.com/Fifth-Ace/routerforge/releases/tag/routerforge-dev).

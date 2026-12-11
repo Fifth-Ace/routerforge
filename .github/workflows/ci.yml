@@ -25,6 +25,9 @@ on:
 permissions:
   contents: write
 
+env:
+  GOTOOLCHAIN: go1.27.5
+
 jobs:
   changes:
     name: CI change scope
@@ -33,7 +36,7 @@ jobs:
       workflow_only: ${{ steps.diff.outputs.workflow_only }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
       - name: Detect workflow-only push
@@ -63,7 +66,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
       - name: Verify commit attribution (author + committer)
@@ -77,15 +80,15 @@ jobs:
         run: python3 scripts/verify-commit-identity.py range "$PREVIOUS_SHA" "$GITHUB_SHA"
       - name: Verify local identity hooks reject invalid commits before push
         run: python3 -m unittest discover -s tests -p test_identity_hooks.py -v
-      - name: P0.1 CI frontend scope regression fixtures
+      - name: CI frontend scope regression fixtures
         run: python3 -m unittest discover -s tests -p test_ci_frontend_scope.py -v
       - name: Dev scope and publication contract
         run: python3 -m unittest discover -s tests -p test_ci_dev_scope.py -v
-      - name: P0.4 DNS staging isolation regression (Linux)
+      - name: DNS staging isolation regression (Linux)
         run: python3 -m unittest discover -s tests -p test_dns_router_staging.py -v
       - name: Release notes catalog contracts
         run: python3 -m unittest discover -s tests -p test_release_notes_catalog.py -v
-      - name: P0.4 CI-only release guard regression
+      - name: CI-only release guard regression
         run: python3 -m unittest discover -s tests -p test_ci_publish_safety.py -v
       - name: Verify legacy registry integration
         run: python3 scripts/verify-legacy-fallback-removal.py
@@ -104,10 +107,10 @@ jobs:
             [ "$PUBLISH_BETA" = false ] || { echo 'BETA_VALIDATE_FORBIDS_PUBLICATION' >&2; exit 1; }
           fi
           echo 'BETA_DISPATCH_CONTRACT=PASS'
-      - name: P51 Verify Stable release train cannot regress
+      - name: Verify Stable release train cannot regress
         run: |
           python3 scripts/verify-stable-train.py --baseline
-          python3 -m unittest discover -s tests -p 'test_stable_train_p51.py' -v
+          python3 -m unittest discover -s tests -p 'test_stable_release_train.py' -v
       - name: Verify Beta component version matrix
         run: python3 -m unittest discover -s tests -p test_beta_release.py -v
       - name: Early isolated Beta OPKG version gate
@@ -121,7 +124,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
@@ -179,7 +182,7 @@ jobs:
             while IFS= read -r path; do
               case "$path" in
 
-                README.md|README_EN.md|CHANGELOG.md|CONTRIBUTING.md|docs/*|scripts/verify-docs-current.py)
+                README.md|README_EN.md|CHANGELOG.md|CONTRIBUTING.md|docs/*|scripts/verify-docs-current.py|scripts/public_documentation.py|scripts/verify-public-tree.py)
                   DOCS=true
                   ;;
 
@@ -222,7 +225,7 @@ jobs:
                 modules/dns/frontend/*|modules/admin/frontend/*|modules/monitoring/frontend/*|modules/crowdsec-manager/frontend/*|modules/network-tools/frontend/*|modules/antiscan-manager/frontend/*)
                   DNS_FRONTEND=true
                   ;;
-                scripts/verify-standalone-svelte-parity.py|scripts/verify-wave3-monitoring-browser.py|scripts/wave3_browser_fixture.py|scripts/test_wave3_browser_fixture.py|scripts/verify-f09-automation-browser.py)
+                scripts/verify-standalone-svelte-parity.py|scripts/verify-monitoring-browser.py|scripts/monitoring_browser_fixture.py|scripts/test_monitoring_browser_fixture.py|scripts/verify-automation-browser.py)
                   DNS_FRONTEND=true
                   ;;
 
@@ -281,7 +284,7 @@ jobs:
           echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
           echo "docs=$DOCS" >> "$GITHUB_OUTPUT"
           echo "full_release=$FULL_RELEASE" >> "$GITHUB_OUTPUT"
-          # P0.1 CI frontend scope: fail closed when the diff list is missing.
+          # CI frontend scope: fail closed when the diff list is missing.
           python3 scripts/ci-frontend-scope.py \
             --changed-files /tmp/routerforge-changed-files.txt \
             --github-output "$GITHUB_OUTPUT" \
@@ -321,43 +324,45 @@ jobs:
             BASE="$(git merge-base origin/main "$GITHUB_SHA")"
           fi
           python3 scripts/verify-commit-identity.py range "$BASE" "$GITHUB_SHA"
-      - name: Verify Port Access UI contract (P40A)
+      - name: Verify Port Access UI contract
         if: steps.scope.outputs.server_only != 'true'
         run: python3 scripts/verify-port-access-ui.py
 
       - name: Verify RF Delivery v3 self-tests
         run: python3 -m unittest discover -s tests -p test_delivery.py -v
 
-      - name: P40D Port Access release source gates
+      - name: Port Access release source gates
         if: steps.scope.outputs.server_only != 'true'
         run: python3 scripts/verify-port-access-release-gates.py
 
-      - name: P40D Port Access watchdog and IPK smoke
+      - name: Port Access watchdog and IPK smoke
         if: steps.scope.outputs.server_only != 'true'
         run: sh scripts/verify-port-access-watchdog-package.sh
 
-      - name: P43 Verify real Port Access IPK contents
+      - name: Verify real Port Access IPK contents
         if: steps.scope.outputs.server_only != 'true'
         run: python3 scripts/verify-port-access-ipk.py dist/routerforge-port-access-manager_0.0.0-k3i_aarch64-3.10.ipk
 
-      - name: P44 Offline Port Access IPK lifecycle acceptance
+      - name: Offline Port Access IPK lifecycle acceptance
         if: steps.scope.outputs.server_only != 'true'
         run: python3 scripts/verify-port-access-lifecycle.py dist/routerforge-port-access-manager_0.0.0-k3i_aarch64-3.10.ipk
 
       - name: Set up Go for Port Access log race tests
         if: steps.scope.outputs.server_only != 'true'
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
-          go-version: '1.21.x'
+          go-version: '1.27.5'
           cache: false
 
-      - name: Verify Port Access operation log race (P40C)
+      - name: Verify Port Access operation log race
         if: steps.scope.outputs.server_only != 'true'
         run: go test -race -count=1 -run '^TestP40C' ./modules/port-access-manager/runtime
 
 
       - name: Verify public repository hygiene
-        run: python3 scripts/verify-public-tree.py
+        run: |
+          python3 scripts/verify-public-tree.py
+          python3 -m unittest discover -s tests -p test_public_tree.py -v
 
       - name: Verify documentation currency
         if: steps.scope.outputs.docs == 'true' || steps.scope.outputs.release == 'true' || steps.scope.outputs.full_release == 'true'
@@ -391,7 +396,7 @@ jobs:
 
       - name: Set up Node
         if: steps.scope.outputs.core_frontend == 'true' || steps.scope.outputs.dns_frontend == 'true' || steps.scope.outputs.dns_lite_frontend == 'true' || steps.scope.outputs.dns_runtime_frontend == 'true' || steps.scope.outputs.go == 'true' || steps.scope.outputs.shell == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: '22.x'
 
@@ -418,7 +423,7 @@ jobs:
           test -f components/core/frontend/build/favicon.ico
           test -f components/core/frontend/build/routerforge-mark.png
 
-      - name: W4 Server Module browser acceptance
+      - name: Server Module browser acceptance
         if: steps.scope.outputs.core_frontend == 'true'
         shell: bash
         run: |
@@ -483,16 +488,16 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/rf-wave3-browser-venv"
           PY="$RUNNER_TEMP/rf-wave3-browser-venv/bin/python"
           "$PY" -m pip install --disable-pip-version-check --no-input 'playwright==1.56.0'
-          "$PY" -B scripts/test_wave3_browser_fixture.py
+          "$PY" -B scripts/test_monitoring_browser_fixture.py
           OUT="$RUNNER_TEMP/rf-wave3-browser"
           mkdir -p "$OUT"
           CHROME="$(command -v google-chrome || command -v chromium || true)"
           if [ -n "$CHROME" ]; then
-            "$PY" -B -u scripts/verify-wave3-monitoring-browser.py modules/monitoring/frontend/build "$OUT" "$CHROME" | tee "$OUT/acceptance.log"
+            "$PY" -B -u scripts/verify-monitoring-browser.py modules/monitoring/frontend/build "$OUT" "$CHROME" | tee "$OUT/acceptance.log"
           else
             export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/rf-wave3-browsers"
             "$PY" -m playwright install --with-deps chromium
-            "$PY" -B -u scripts/verify-wave3-monitoring-browser.py modules/monitoring/frontend/build "$OUT" | tee "$OUT/acceptance.log"
+            "$PY" -B -u scripts/verify-monitoring-browser.py modules/monitoring/frontend/build "$OUT" | tee "$OUT/acceptance.log"
           fi
           for lang in ru en; do
             for theme in forge custom; do
@@ -503,7 +508,7 @@ jobs:
           done
           echo 'WAVE3_MONITORING_BROWSER=PASS / RU EN DARK LIGHT'
 
-      - name: F09 Automation browser acceptance
+      - name: Automation browser acceptance
         if: steps.scope.outputs.dns_frontend == 'true' || steps.scope.outputs.full_release == 'true'
         shell: bash
         run: |
@@ -512,10 +517,10 @@ jobs:
           OUT="$RUNNER_TEMP/rf-wave3-browser"
           CHROME="$(command -v google-chrome || command -v chromium || true)"
           if [ -n "$CHROME" ]; then
-            "$PY" -B -u scripts/verify-f09-automation-browser.py modules/admin/frontend/build "$OUT" "$CHROME" | tee "$OUT/f09-acceptance.log"
+            "$PY" -B -u scripts/verify-automation-browser.py modules/admin/frontend/build "$OUT" "$CHROME" | tee "$OUT/f09-acceptance.log"
           else
             export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/rf-wave3-browsers"
-            "$PY" -B -u scripts/verify-f09-automation-browser.py modules/admin/frontend/build "$OUT" | tee "$OUT/f09-acceptance.log"
+            "$PY" -B -u scripts/verify-automation-browser.py modules/admin/frontend/build "$OUT" | tee "$OUT/f09-acceptance.log"
           fi
           for lang in ru en; do
             for theme in forge custom; do
@@ -597,9 +602,9 @@ jobs:
           test -f modules/admin/frontend/build/index.html
           test -f modules/monitoring/frontend/build/index.html
 
-      # P0.1 CI frontend scope: independent pre-publication module gates.
+      # CI frontend scope: independent pre-publication module gates.
       # No Svelte migration is declared complete by these checks.
-      - name: P0.1 Verify DNS Lite shipped frontend and DEV IPK (nonpublishing)
+      - name: Verify DNS Lite shipped frontend and DEV IPK (nonpublishing)
         if: steps.scope.outputs.dns_lite_frontend == 'true' || steps.scope.outputs.full_release == 'true'
         shell: bash
         run: |
@@ -609,7 +614,7 @@ jobs:
           test -s dist/routerforge-dns-router_0.0.0-p01-lite_aarch64-3.10.ipk
           test -s modules/dns-router-lite/frontend/build/svelte-mode.js
 
-      - name: P0.1 Verify DNS Runtime experimental frontend and IPK (nonpublishing)
+      - name: Verify DNS Runtime experimental frontend and IPK (nonpublishing)
         if: steps.scope.outputs.dns_runtime_frontend == 'true' || steps.scope.outputs.full_release == 'true'
         shell: bash
         run: |
@@ -619,7 +624,7 @@ jobs:
           test -s dist/routerforge-dns-router_0.0.0-p01-runtime_aarch64-3.10.ipk
           test -s modules/dns-router-runtime/frontend/build/svelte-mode.js
 
-      - name: P0.1 Verify NFQWS frontend package and backend contract (nonpublishing)
+      - name: Verify NFQWS frontend package and backend contract (nonpublishing)
         if: steps.scope.outputs.nfqws_frontend == 'true' || steps.scope.outputs.full_release == 'true'
         shell: bash
         run: |
@@ -674,9 +679,9 @@ jobs:
 
       - name: Set up Go
         if: steps.scope.outputs.go == 'true' || steps.scope.outputs.cross == 'true' || steps.scope.outputs.shell == 'true'
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
-          go-version: '1.21.x'
+          go-version: '1.27.5'
           cache: true
 
       - name: Install QEMU user emulators
@@ -756,7 +761,7 @@ jobs:
             go test ./components/control ./internal/platform/universalbackup \
               -run '^(TestRFFRecoveryAPIUsesSeparateSpool|TestRFFWorkerDetachedLifecycle)$' \
               -count=1
-      - name: W4 Server Module isolated Go security and Linux tests
+      - name: Server Module isolated Go security and Linux tests
         if: steps.scope.outputs.go == 'true' || steps.scope.outputs.shell == 'true' || steps.scope.outputs.full_release == 'true'
         run: sh scripts/verify-server-manager-go.sh
 
@@ -771,7 +776,7 @@ jobs:
             python3 scripts/verify-app-transaction-packaging.py --ipk-target "$target"
           done
 
-      - name: W4 Server Module IPK matrix (no publish)
+      - name: Server Module IPK matrix (no publish)
         if: steps.scope.outputs.go == 'true' || steps.scope.outputs.shell == 'true' || steps.scope.outputs.full_release == 'true'
         run: |
           set -eu
@@ -781,11 +786,11 @@ jobs:
           done
           python3 scripts/verify-server-manager-ipk.py --contract
 
-      - name: R7 DNS Router experimental IPK matrix (no publish)
+      - name: DNS Router experimental IPK matrix (no publish)
         if: steps.scope.outputs.server_only != 'true' && (steps.scope.outputs.go == 'true')
         run: sh scripts/verify-dns-router-experimental.sh
 
-      - name: R7 DNS Router DEV Preview packaging contract (no publish)
+      - name: DNS Router DEV Preview packaging contract (no publish)
         if: steps.scope.outputs.server_only != 'true' && (steps.scope.outputs.go == 'true')
         run: |
           set -eu
@@ -815,7 +820,7 @@ jobs:
         if: steps.scope.outputs.server_only != 'true' && (steps.scope.outputs.go == 'true' || steps.scope.outputs.dns_frontend == 'true' || steps.scope.outputs.layout == 'true' || steps.scope.outputs.dns_lite_frontend == 'true')
         run: |
           set -euo pipefail
-          # This gate also runs for layout-only changes. P0.1's DNS Lite build
+          # This gate also runs for layout-only changes. The DNS Lite build
           # may be skipped in that scope, so ensure the tested bundle exists.
           if [ ! -s modules/dns-router-lite/frontend/build/svelte-mode.js ]; then
             npm ci --prefix modules/dns-router-lite/frontend --no-audit --no-fund
@@ -824,10 +829,10 @@ jobs:
           test -s modules/dns-router-lite/frontend/build/svelte-mode.js
           npm ci --prefix modules/dns-router-lite/frontend-tests --ignore-scripts --no-audit --no-fund
           npm test --prefix modules/dns-router-lite/frontend-tests
-      - name: P19.5 DNS UI and upgrade contracts
+      - name: DNS UI and upgrade contracts
         if: steps.scope.outputs.server_only != 'true'
         run: |
-          python3 scripts/verify-p195-dns-ui.py
+          python3 scripts/verify-dns-editor-ui.py
           go test ./components/core -run 'TestP195DNSRouter|TestP195CatalogDNSRouter' -count=1
 
       - name: Vet
@@ -1441,13 +1446,13 @@ jobs:
             dist/routerforge-stable-candidate-index*.json
           retention-days: 14
 
-      - name: W4 Dev release build (no publish)
+      - name: Dev release build (no publish)
         if: github.event_name == 'push' && github.ref == 'refs/heads/dev' && contains(github.event.head_commit.message, '[rf-ci-only]') && steps.scope.outputs.release == 'true' && steps.scope.outputs.go == 'true'
         env:
           ROUTERFORGE_UPX: '0'
         run: sh scripts/publish-dev.sh --validate-only
 
-      - name: W4 Dev transition gate (no publish)
+      - name: Dev transition gate (no publish)
         if: github.event_name == 'push' && github.ref == 'refs/heads/dev' && contains(github.event.head_commit.message, '[rf-ci-only]') && steps.scope.outputs.release == 'true' && steps.scope.outputs.go == 'true'
         run: sh scripts/verify-dev-transition.sh
 
@@ -1462,16 +1467,16 @@ jobs:
         target: [aarch64-3.10, mips-3.4, mipsel-3.4]
     steps:
       - name: Checkout exact source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
       - name: Restore tested frontend assets
         uses: actions/download-artifact@v4
         with:
           name: routerforge-v2-frontends
           path: .
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
-          go-version: '1.21.x'
+          go-version: '1.27.5'
           cache: true
       - name: Install pinned UPX
         run: |
@@ -1539,7 +1544,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout exact candidate
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
       - name: Download candidate IPKs
         uses: actions/download-artifact@v4
         with:
@@ -1572,7 +1577,7 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout exact source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
       - name: Download all three target artifacts
         uses: actions/download-artifact@v4
         with:
@@ -1618,14 +1623,14 @@ jobs:
       contents: read
     steps:
       - name: Checkout exact acceptance source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Set up Go for acceptance
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
-          go-version: '1.21.x'
+          go-version: '1.27.5'
           cache: false
       - name: D Real Entware OPKG and detached worker acceptance (no publish)
         run: bash scripts/verify-app-transaction-real-opkg.sh
@@ -1645,19 +1650,19 @@ jobs:
 
     steps:
       - name: Checkout exact dev source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: '22.x'
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
-          go-version: '1.21.x'
+          go-version: '1.27.5'
           cache: true
 
       - name: Build and publish rolling ARM64 Dev channel
@@ -1678,7 +1683,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
 

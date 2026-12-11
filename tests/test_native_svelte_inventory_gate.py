@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Negative regression tests for the read-only ALL11 source-inventory gate."""
+"""Negative regression tests for the read-only All modules source-inventory gate."""
 from pathlib import Path
 import importlib.util
 import shutil

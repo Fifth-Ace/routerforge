@@ -142,7 +142,7 @@ code{font-family:var(--mono);background:var(--surface2);padding:1px 4px;border-r
 @media (max-width:580px){.hero h1{font-size:20px}.hero-actions{justify-content:flex-start}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.metric{padding:10px}.metric strong{font-size:18px}.tabs{display:flex;overflow:auto}.tab{min-width:125px;white-space:nowrap}.form-grid,.form-search{grid-template-columns:1fr}.panel-head{align-items:flex-start;flex-wrap:wrap}.save-bar{align-items:stretch}.save-actions{width:100%;justify-content:stretch}.save-actions button{flex:1}.state{font-size:9px}}
 
 
-/* DPR2-P3: RouterForge spacing/scale parity */
+/* RouterForge spacing/scale parity */
 :root{
   --dr-space-1:4px;--dr-space-2:8px;--dr-space-3:12px;--dr-space-4:16px;
   --dr-radius:var(--rf-radius-card,var(--rf-radius,8px));
@@ -214,7 +214,7 @@ html[data-radius="soft"]{--radius:12px;--control-radius:9px}
 html[data-radius="default"]{--radius:8px;--control-radius:5px}
 
 
-/* DPR2-P4: RouterForge Core workspace alignment; UI-only. */
+/* RouterForge Core workspace alignment; UI-only. */
 /* ModuleFrame's iframe has intentionally no outer padding. The embedded
  * module must provide the same 16-18px content gutter as Core workspaces. */
 .dr-page{
@@ -333,7 +333,7 @@ html[data-density="comfortable"] .shadow-summary{padding:16px 0 12px}
   .debug-details summary::before{transition:none}
 }
 
-/* DPR2-P5: named source lists, same RouterForge tokens as the other modules. */
+/* named source lists, same RouterForge tokens as the other modules. */
 .dr-p5-panel{min-width:0}
 .dr-p5-content{padding:var(--rf-control-gap,12px);display:grid;gap:12px}
 .dr-p5-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
@@ -365,7 +365,7 @@ html[data-density="comfortable"] .shadow-summary{padding:16px 0 12px}
 #drRuleSearch{display:block;min-height:38px;max-width:400px;width:100%;padding:8px 11px;border:1px solid var(--rf-border,#29313a);border-radius:var(--rf-radius-control,5px);background:var(--rf-surface-2,#171b21);color:var(--rf-text,#f5f7fa);font:inherit}
 #drRuleSearch:focus{outline:2px solid var(--rf-accent,#38bdf8);outline-offset:1px}
 
-/* DPR2-P6: native RouterForge tokens, no independent theme. */
+/* native RouterForge tokens, no independent theme. */
 .dr-p6-panel .form-grid{margin-top:var(--rf-control-gap,12px)}
 .dr-p6-panel .dr-p6-note{color:var(--rf-muted,#8d98a4);font-size:var(--ui-small,13px);margin:10px 0 0}
 .dr-p6-panel #drGroupCards{margin-bottom:var(--rf-control-gap,12px)}

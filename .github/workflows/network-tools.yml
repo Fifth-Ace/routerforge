@@ -30,12 +30,15 @@ on:
 permissions:
   contents: read
 
+env:
+  GOTOOLCHAIN: go1.27.5
+
 jobs:
   validate-and-package:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout exact SHA
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
@@ -98,9 +101,9 @@ jobs:
           PY
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
-          go-version: '1.21.x'
+          go-version: '1.27.5'
           cache: true
 
       - name: Verify Go formatting
@@ -134,7 +137,7 @@ jobs:
           test -s /tmp/routerforge-network-tools-arm64
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: '22.x'
 

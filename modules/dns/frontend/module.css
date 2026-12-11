@@ -2244,7 +2244,7 @@ html[data-radius="soft"] .dns-module {
   }
 }
 
-/* R18 canonical RouterForge tab strip.
+/* Canonical RouterForge tab strip.
    DNS top-level and nested tabs follow the Network Tools visual language. */
 .dns-module .module-tabs,
 .dns-module .parity-subtabs {
@@ -2324,7 +2324,7 @@ html[data-radius="soft"] .dns-module {
   }
 }
 
-/* R19 canonical module header for the DNS iframe. */
+/* Canonical module header for the DNS iframe. */
 .dns-module .page-head {
   min-height:0;
   margin-bottom:14px;
@@ -2394,7 +2394,7 @@ html[data-radius="soft"] .dns-module {
   }
 }
 
-/* R20 canonical component rhythm for the DNS iframe. */
+/* Canonical component rhythm for the DNS iframe. */
 .dns-module {
   --rf-ui-panel-radius:8px;
   --rf-ui-control-radius:6px;

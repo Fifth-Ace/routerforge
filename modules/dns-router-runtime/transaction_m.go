@@ -1,6 +1,6 @@
 package dnsrouter
 
-// DPR2-M: one-shot, bounded DSTest-only ndmc domain transaction. It never calls
+// one-shot, bounded laboratory-only ndmc domain transaction. It never calls
 // "system configuration save", changes the global resolver, or binds port 53.
 // The independent watchdog reverts the exact test entry after a parent crash.
 
@@ -270,7 +270,7 @@ type TrialResultM struct {
 func exactTrialPlanM(cfg Config) error {
 	p := BuildDomainSplitPlanL(cfg)
 	if !p.Ready || len(p.Zones) != 1 || p.Zones[0].Domain != mZone || p.Listener != mListener {
-		return errors.New("DPR2-M is limited to one DSTest dpr2m.test zone/listener")
+		return errors.New("The bounded DNS trial is limited to one authorized laboratory dpr2m.test zone/listener")
 	}
 	if len(cfg.Upstreams) != 1 || cfg.Upstreams[0].Address != mUpstream {
 		return errors.New("DPR2-M requires exact private fixture upstream")
@@ -489,7 +489,7 @@ func (t *NDMCTrialM) Run(ctx context.Context, expected string) (result TrialResu
 		ready = active.Active && active.AppliedRevision == rev && active.Listen == mListener
 	}
 	if !ready {
-		return result, errors.New("exact saved revision must already be active on DSTest LAN listener")
+		return result, errors.New("exact saved revision must already be active on authorized laboratory LAN listener")
 	}
 	before, err := trialSnapshotM(ctx, t.Executor)
 	if err != nil {
@@ -694,14 +694,14 @@ func NDMCWatchdogWorkerM(dir string) error {
 func NewRealNDMCM() NDMCExecutorM { return realNDMCM{} }
 func NewRealProbeM() NDMCProbeM   { return realProbeM{} }
 
-// Harden the opt-in execution to the verified DSTest target only.
+// Harden the opt-in execution to the verified authorized laboratory target only.
 func NDMCTestHostGateM() error {
 	hostname, err := os.Hostname()
 	if err != nil {
 		return err
 	}
 	if hostname != "DSTest" {
-		return errors.New("ndmc trial requires DSTest hostname")
+		return errors.New("ndmc trial requires authorized laboratory hostname")
 	}
 	ifaces, err := net.InterfaceAddrs()
 	if err != nil {
@@ -712,5 +712,5 @@ func NDMCTestHostGateM() error {
 			return nil
 		}
 	}
-	return errors.New("ndmc trial requires DSTest IPv4 192.168.10.1")
+	return errors.New("ndmc trial requires authorized laboratory IPv4 192.168.10.1")
 }

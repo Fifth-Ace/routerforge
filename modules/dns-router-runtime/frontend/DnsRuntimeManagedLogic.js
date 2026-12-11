@@ -60,7 +60,7 @@ export function createManagedFlow({readDraft, request, confirmAction, promptActi
       throw Error(rfUi('Нужен актуальный подтверждённый план без несохранённых изменений',"A current verified plan with no unsaved changes is required"));
     }
     const zones = prepared.zones.map(x => String(x?.domain || '')).join(', ');
-    if (!confirmAction(rfUi('ВНИМАНИЕ: DSTest на короткое время зарегистрирует DNS-зоны ',"WARNING: the DNS test will temporarily register DNS zones") + zones +
+    if (!confirmAction(rfUi('ВНИМАНИЕ: Проверка DNS на короткое время зарегистрирует DNS-зоны ',"WARNING: the DNS test will temporarily register DNS zones") + zones +
        ' через ndmc. После проверки они будут удалены. Продолжить?')) return snapshot();
     if (promptAction(rfUi('Для запуска временной DNS-транзакции введи TRIAL:',"Enter TRIAL to start the temporary DNS transaction:")) !== 'TRIAL') {
       notify(rfUi('Испытание отменено; изменений нет',"Test canceled; no changes made"));

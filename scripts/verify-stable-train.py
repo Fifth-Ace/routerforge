@@ -42,7 +42,7 @@ def check_config(cfg: dict, candidate: bool = False, tags: list[str] | None = No
     for item in rows:
         component_version = parse_version(item.get('version'))
         if version == (1, 0, 0) and component_version != (1, 0, 0):
-            raise ValueError('STABLE_1_0_0_ALL11_VERSION_REQUIRED: ' + item['id'])
+            raise ValueError('STABLE_1_0_0_All modules_VERSION_REQUIRED: ' + item['id'])
         if item.get('min_core_version') and parse_version(item['min_core_version']) > version:
             raise ValueError('STABLE_MIN_CORE_TOO_NEW: ' + item['id'])
     if candidate:

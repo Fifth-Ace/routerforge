@@ -1,6 +1,6 @@
 import copy, json, re, sys, urllib.parse
 from datetime import datetime, timezone, timedelta
-from wave3_browser_fixture import BASE_URL, fulfill_static
+from monitoring_browser_fixture import BASE_URL, fulfill_static
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 

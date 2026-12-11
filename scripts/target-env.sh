@@ -40,8 +40,8 @@ routerforge_target_init() {
 
 routerforge_go() {
     if [ -n "${RF_GOMIPS:-}" ]; then
-        CGO_ENABLED=0 GOOS=linux GOARCH="$RF_GOARCH" GOMIPS="$RF_GOMIPS" go "$@"
+        CGO_ENABLED=0 GOOS=linux GOARCH="$RF_GOARCH" GOMIPS="$RF_GOMIPS" GOTOOLCHAIN=go1.27.5 GOWORK=off GOENV=off go "$@"
     else
-        CGO_ENABLED=0 GOOS=linux GOARCH="$RF_GOARCH" go "$@"
+        CGO_ENABLED=0 GOOS=linux GOARCH="$RF_GOARCH" GOARM64=v8.0 GOTOOLCHAIN=go1.27.5 GOWORK=off GOENV=off go "$@"
     fi
 }

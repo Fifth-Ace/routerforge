@@ -13,11 +13,11 @@
   import DnsRuntimeLite from './DnsRuntimeLite.svelte';
   import DnsRuntimeManagedTrial from './DnsRuntimeManagedTrial.svelte';
   import DnsRuntimeMode from './DnsRuntimeMode.svelte';
-  import DnsRuntimeP10 from './DnsRuntimeP10.svelte';
-  import DnsRuntimeP88Actions from './DnsRuntimeP88Actions.svelte';
-  import DnsRuntimeP88Views from './DnsRuntimeP88Views.svelte';
-  import DnsRuntimeP91 from './DnsRuntimeP91.svelte';
-  import DnsRuntimeP92 from './DnsRuntimeP92.svelte';
+  import DnsRuntimeIntegration from './DnsRuntimeIntegration.svelte';
+  import DnsRuntimePolicyActions from './DnsRuntimePolicyActions.svelte';
+  import DnsRuntimePolicyViews from './DnsRuntimePolicyViews.svelte';
+  import DnsRuntimeLookup from './DnsRuntimeLookup.svelte';
+  import DnsRuntimeDomainBatch from './DnsRuntimeDomainBatch.svelte';
   import DnsRuntimePolicyForms from './DnsRuntimePolicyForms.svelte';
   import DnsRuntimeReadOnly from './DnsRuntimeReadOnly.svelte';
   import DnsRuntimeShadowControls from './DnsRuntimeShadowControls.svelte';
@@ -76,12 +76,12 @@
   <section class="dr-simple-workspace" id="drSimpleWorkspace" hidden={shell.mode!=='simple'} aria-label={rfUi("Простое управление DNS","Basic DNS management")}>
     <div class="dr-simple-intro">
       <div><span class="section-kicker">{rfUi("ПРОСТОЕ УПРАВЛЕНИЕ","SIMPLE MANAGEMENT")}</span><h2>{rfUi("Какой DNS использовать для доменов?","Which DNS should handle these domains?")}</h2><p>{rfUi("Выбери политику Keenetic, DNS-сервер и вставь домены. Ручные DoT/DoH хранятся отдельно в DNS Router и не назначаются политике Keenetic автоматически.","Select a Keenetic policy and DNS server, then enter domains. Manually configured DoT/DoH servers are stored separately and are not assigned to Keenetic policies automatically.")}</p></div>
-      <div id="rf-dns-runtime-svelte-p88-scan"><DnsRuntimeP88Actions scope="scan" /></div>
+      <div id="rf-dns-runtime-svelte-p88-scan"><DnsRuntimePolicyActions scope="scan" /></div>
     </div>
     <div class="dr-simple-layout">
       <aside class="dr-simple-side" aria-label={rfUi("Политики Keenetic","Keenetic policies")}>
         <h3>{rfUi("Политики Keenetic","Keenetic policies")}</h3><p class="dr-simple-help">{rfUi("Выбери профиль для DNS-правил · горизонтальная прокрутка","Select a profile for DNS rules · scroll horizontally")}</p>
-        <div id="rf-dns-runtime-svelte-p88-policies"><DnsRuntimeP88Views scope="policies" /></div>
+        <div id="rf-dns-runtime-svelte-p88-policies"><DnsRuntimePolicyViews scope="policies" /></div>
       </aside>
       <div class="dr-simple-main">
         <section class="dr-simple-panel">
@@ -93,30 +93,30 @@
           <p class="dr-simple-help" id="drSimpleDNSNote">{nativeDNS().length?'DNS Keenetic: '+nativeDNS().length+' · доступно для выбора: '+choices().length+'.':'В текущей политике DNS endpoints не обнаружены. Проверь настройки Keenetic.'}</p>
           <div class="dr-p89-inventory" aria-label={rfUi("Все обнаруженные DNS-серверы","All detected DNS servers")}>
             <h4>{rfUi("Все DNS-серверы выбранной политики","All DNS servers in selected policy")}</h4>
-            <div id="rf-dns-runtime-svelte-p88-inventory"><DnsRuntimeP88Views scope="inventory" /></div>
+            <div id="rf-dns-runtime-svelte-p88-inventory"><DnsRuntimePolicyViews scope="inventory" /></div>
             <p class="dr-simple-help">{rfUi("Серверы из Keenetic. Можно выбрать существующий или добавить свой.","Keenetic servers. Choose an existing server or add your own.")}</p>
           </div>
-          <div id="rf-dns-runtime-svelte-p91"><DnsRuntimeP91 /></div>
-          <div id="rf-dns-runtime-svelte-p88-probe"><DnsRuntimeP88Actions scope="probe" /></div>
+          <div id="rf-dns-runtime-svelte-p91"><DnsRuntimeLookup /></div>
+          <div id="rf-dns-runtime-svelte-p88-probe"><DnsRuntimePolicyActions scope="probe" /></div>
         </section>
         <section class="dr-simple-panel">
           <h3>{rfUi("Редактор доменов выбранного DNS","Domain editor for selected DNS")}</h3><p class="dr-simple-help">{rfUi("По одному на строку или через запятую. Поддомены включаются автоматически.","One per line or comma-separated. Subdomains are included automatically.")}</p><p id="drP10EditingLabel" class="dr-ux-editing-hint">{simple.notice||'Добавление доменов к выбранному DNS. Другие DNS не изменяются.'}</p>
           <label class="dr-simple-field"><span>{rfUi("Какие домены направлять на этот DNS?","Which domains should use this DNS?")}</span><textarea id="drSimpleDomains" rows="12" placeholder="youtube.com&#10;googlevideo.com&#10;ytimg.com" bind:value={simple.domains}></textarea></label>
-          <div id="rf-dns-runtime-svelte-p92"><DnsRuntimeP92 /></div>
+          <div id="rf-dns-runtime-svelte-p92"><DnsRuntimeDomainBatch /></div>
           <div class="dr-p92-footer">
-            <div class="dr-simple-actions"><span id="rf-dns-runtime-svelte-p88-draft" style="display:contents"><DnsRuntimeP88Actions scope="draft" /></span><div id="rf-dns-runtime-svelte-p10" class="dr-svelte-p10-actions" style="display:contents"><DnsRuntimeP10 /></div></div>
+            <div class="dr-simple-actions"><span id="rf-dns-runtime-svelte-p88-draft" style="display:contents"><DnsRuntimePolicyActions scope="draft" /></span><div id="rf-dns-runtime-svelte-p10" class="dr-svelte-p10-actions" style="display:contents"><DnsRuntimeIntegration /></div></div>
           </div>
           <p id="drP10Runtime" role="status" aria-live="polite">{simple.notice||'Проверяем фактическую активацию DNS…'}</p>
           <p class="dr-simple-state" id="drSimpleState" role="status" aria-live="polite">{simple.status||(draft.dirty?'Есть несохранённые изменения. На DNS Keenetic они не влияют.':'Конфигурация сохранена. Маршрутизация клиентского DNS автоматически НЕ включалась.')}</p>
         </section>
         <section class="dr-simple-panel">
           <div class="dr-simple-list-head"><h3>{rfUi("DNS-сервер → привязанный список доменов","DNS server → assigned domain list")}</h3><span id="drSimpleRuleCount">{ruleSummary()}</span></div>
-          <div id="rf-dns-runtime-svelte-p88-rules"><DnsRuntimeP88Views scope="rules" /></div>
+          <div id="rf-dns-runtime-svelte-p88-rules"><DnsRuntimePolicyViews scope="rules" /></div>
           <p class="dr-simple-help">{rfUi("Правила сохранены в DNS Router, но это ещё не означает, что клиенты Keenetic используют их. Активное подключение DNS — отдельный этап.","The rules have been saved in DNS Router, but Keenetic clients may not use them yet. Connecting DNS to active clients is a separate step.")}</p>
         </section>
       </div>
     </div>
-    <p class="dr-simple-bottom">{rfUi("Нужны DoT/DoH вручную, списки по ссылке, приоритеты или тестовая активация?","Need manual DoT/DoH, URL-based lists, priorities, or test activation?")} <span id="rf-dns-runtime-svelte-p88-advanced"><DnsRuntimeP88Actions scope="advanced" /></span></p>
+    <p class="dr-simple-bottom">{rfUi("Нужны DoT/DoH вручную, списки по ссылке, приоритеты или тестовая активация?","Need manual DoT/DoH, URL-based lists, priorities, or test activation?")} <span id="rf-dns-runtime-svelte-p88-advanced"><DnsRuntimePolicyActions scope="advanced" /></span></p>
   </section>
 
   <div id="drAdvancedWorkspace" hidden={shell.mode!=='advanced'}>
@@ -242,7 +242,7 @@
       <div id="rf-dns-runtime-svelte-discovery"><DnsRuntimeReadOnly kind="discovery" /></div>
     </section>
     <section class="panel">
-      <div class="panel-head"><div><span class="section-kicker">{rfUi("АППАРАТНАЯ СОВМЕСТИМОСТЬ","Hardware compatibility")}</span><h2>{rfUi("Анализ hardware evidence","Hardware diagnostics")}</h2><p>{rfUi("Вставь отчёт read-only диагностики DSTest. Данные не сохраняются на маршрутизаторе.","Paste a read-only diagnostic report. Data is not stored on the router.")}</p></div></div>
+      <div class="panel-head"><div><span class="section-kicker">{rfUi("АППАРАТНАЯ СОВМЕСТИМОСТЬ","Hardware compatibility")}</span><h2>{rfUi("Анализ hardware evidence","Hardware diagnostics")}</h2><p>{rfUi("Вставь отчёт read-only диагностики совместимости. Данные не сохраняются на маршрутизаторе.","Paste a read-only diagnostic report. Data is not stored on the router.")}</p></div></div>
       <div id="rf-dns-runtime-svelte-hardware"><DnsRuntimeReadOnly kind="hardware" /></div>
     </section>
     <div class="boundary-note">{rfUi("Доступные экспериментальные операции запускаются только через отдельные capability-флаги, включая","Experimental operations are only available with explicit capability flags, including")} <code>--shadow-lan-experimental</code> {rfUi("для LAN-listener. DNS Router не занимает порт 53 и не подменяет ndnproxy. DoT/DoH проверяют TLS-сертификаты и не используют неявный fallback.","for the LAN listener. DNS Router does not occupy port 53 or replace ndnproxy. DoT/DoH verify TLS certificates and do not use implicit fallback.")}</div>

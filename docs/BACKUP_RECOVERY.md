@@ -39,3 +39,30 @@ Use the same arguments with **resume** to finish the recorded promotion or rollb
 Full RFF recovery prepares a verified directory on a detached volume. It does not replace active `/opt`, populate the filesystem root, format a drive, change KeeneticOS or start Entware services. Do not boot or activate a partially restored tree. Hardware compatibility and power-loss durability must be checked on the actual device. Native router configuration must be saved and restored separately using vendor-supported procedures.
 
 See [Backup Center](BACKUP_CENTER_EN.md) for ordinary backup, import and scheduling.
+
+## Prepare a replacement drive with one router USB port
+
+Use only an archive from a trusted installation; a restored operating environment contains executable programs and privileged metadata. Mount the prepared ext4 target with `nosuid,nodev,noexec` on the independent host. These are temporary mount flags and the utility requires them throughout preparation.
+
+The standalone `routerforge-recovery` utility prepares the filesystem root of a replacement drive from RFF on an independent Linux host. It does not need the original Entware drive or a running RouterForge service. This is a PC-assisted workflow, not an in-router bootstrap. Keep the replacement drive disconnected from the router until the utility has completed and the drive is safely unmounted. Do not boot a partly installed tree. The existing detached inspection-directory workflow remains available.
+
+Build the independent utility from the matching source with the supported Go SDK:
+
+```sh
+CGO_ENABLED=0 go build -mod=readonly -trimpath -o routerforge-recovery ./components/recovery
+```
+
+Download the RFF from NAS or use a saved PC copy, keep its recovery key separate. No manually recorded SHA-256 is required. For an encrypted RFF use the original key; for an unencrypted RFF use a new random 64-character hexadecimal transaction key during preparation and resume. The archive inspection accepts an empty key for an unencrypted RFF. Supply keys through stdin, not command-line arguments. Inspection checks the supported recovery metadata and reports whether startup and package database entries are present; it does not prove that the router can boot them.
+
+```sh
+./routerforge-recovery inspect --archive /secure/backup.rff < /secure/recovery-key
+sudo ./routerforge-recovery prepare --archive /secure/backup.rff --volume /mnt/new-entware --transaction ID --confirm-prepared-volume < /secure/recovery-key
+```
+
+Use the same physical independence rules as the detached worker. The target must be an already mounted ext4 volume with only its native empty lost+found. It must not be a mounted active Entware volume or share the physical drive holding the archive, executable or host root. If the device identities cannot be established, the operation refuses to proceed. Virtual or stacked storage may not qualify. There is no automatic formatting or mount operation.
+
+The utility computes SHA-256 automatically; `--sha256` is optional if an independently recorded digest exists. An automatically computed digest establishes local identity, not provenance of a plaintext archive. Inspection checks the complete archive and reports up to 64 incompatible entries without extracting files. Replacement preserves regular-file SUID/SGID and directory SGID bits from trusted archives; the detached inspection-directory mode still rejects them. A structurally validated socket omission under `/opt/var/run/` or `/opt/run/` is counted separately and not recreated as a file: the corresponding service creates its socket on startup. Ordinary files, including names ending in `.sock`, are restored and verified normally. Other non-explicit omissions still block replacement. The detached inspection-directory policy is unchanged.
+
+Preparation stages and verifies the entire RFF, authenticates the recovery journal, then transfers verified top-level entries into the target filesystem root without overwriting existing entries. If interrupted after READY, use `resume` with exactly the same arguments and key; it verifies the staged and installed entries before continuing. An interrupted initial stage without READY is not automatically discarded: preserve evidence and restart on a clean prepared drive. An unrecognised or damaged journal blocks the operation. Native lost+found is preserved; an explicitly excluded volatile `/opt/tmp` is recreated empty with mode 1777. The completed operation verifies installed data and removes its authenticated staging journal before reporting `replacement_prepared`. The original archive is retained. The utility does not start applications or switch `/opt`.
+
+The `replacement_prepared` result means the supported archive contents are present at the target filesystem root. The router must still be powered off, the old drive removed, the replacement inserted and boot compatibility verified. Native KeeneticOS settings, excluded backup data and storage credentials are not recovered by this workflow. Router-side bootstrapping and automatic activation are not supported by this utility.

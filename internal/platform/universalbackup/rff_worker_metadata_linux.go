@@ -39,7 +39,13 @@ func workerAttributes(h *tar.Header) (map[string][]byte, error) {
 	return attrs, nil
 }
 
+type workerEntryPolicy func(*tar.Header) (bool, error)
+
 func workerEntry(h *tar.Header) (bool, error) {
+	return workerEntryWithPrivileges(h, false)
+}
+
+func workerEntryWithPrivileges(h *tar.Header, replacement bool) (bool, error) {
 	if why := h.PAXRecords["RF.omit"]; why != "" {
 		if why == "explicit" && strings.HasPrefix(h.Name, "opt/") {
 			return false, nil
@@ -52,8 +58,17 @@ func workerEntry(h *tar.Header) (bool, error) {
 	if h.Typeflag == tar.TypeSymlink && !offlineLinkOK(h.Name, h.Linkname) {
 		return false, fmt.Errorf("unsafe symbolic link: %w", ErrOffline)
 	}
-	if h.Mode&06000 != 0 || !time.Unix(0, h.ModTime.UnixNano()).Equal(h.ModTime) {
-		return false, fmt.Errorf("unsupported privileged mode or timestamp: %w", ErrOffline)
+	if !time.Unix(0, h.ModTime.UnixNano()).Equal(h.ModTime) {
+		return false, fmt.Errorf("unsupported timestamp: %w", ErrOffline)
+	}
+	if h.Mode&06000 != 0 {
+		// Only replacement of a trusted offline system permits these bits.
+		// The caller of InstallRFFVolume requires a nosuid,nodev,noexec mount.
+		valid := h.Typeflag == tar.TypeReg || h.Typeflag == tar.TypeLink ||
+			(h.Typeflag == tar.TypeDir && h.Mode&04000 == 0)
+		if !replacement || !valid {
+			return false, fmt.Errorf("unsupported privileged mode: %w", ErrOffline)
+		}
 	}
 	if h.Name == "opt" && (h.Uid != 0 || h.Mode&07022 != 0) {
 		return false, ErrOffline
@@ -169,7 +184,7 @@ func (f *workerFile) Close() error {
 	return workerMetadata(f.parent, f.leaf, &f.header)
 }
 
-func workerExtract(ctx context.Context, wrapper *os.File, mount string, check func() error, visit func(func(*tar.Header) (io.WriteCloser, error)) (FullResult, error)) (FullResult, error) {
+func workerExtract(ctx context.Context, wrapper *os.File, mount string, check func() error, visit func(func(*tar.Header) (io.WriteCloser, error)) (FullResult, error), policy workerEntryPolicy) (FullResult, error) {
 	var dirs []tar.Header
 	result, err := visit(func(h *tar.Header) (out io.WriteCloser, err error) {
 		defer func() {
@@ -177,7 +192,7 @@ func workerExtract(ctx context.Context, wrapper *os.File, mount string, check fu
 				err = &offlinePathError{h.Name, err}
 			}
 		}()
-		keep, err := workerEntry(h)
+		keep, err := policy(h)
 		if err != nil || !keep {
 			return nil, err
 		}
@@ -311,7 +326,16 @@ func (w workerReadback) Close() error {
 
 // Check extracted bytes and metadata against the authenticated archive before
 // issuing READY. The tree identity and fingerprint protect later transitions.
-func workerCheckStaged(ctx context.Context, w *os.File, mount string, scan func(func(*tar.Header) (io.WriteCloser, error)) (FullResult, error)) error {
+func workerCheckStaged(ctx context.Context, w *os.File, mount string, scan func(func(*tar.Header) (io.WriteCloser, error)) (FullResult, error), policy workerEntryPolicy) error {
+	return workerCheckLocated(ctx, mount, scan, func(name string) (*os.File, string, error) {
+		return workerParent(w, name, mount)
+	}, -1, false, policy)
+}
+
+// The detached installer verifies the union of staged and installed entries.
+// Only the staging root's mtime and child count need special treatment during
+// directory-entry moves; all descendants use the original read-back checks.
+func workerCheckLocated(ctx context.Context, mount string, scan func(func(*tar.Header) (io.WriteCloser, error)) (FullResult, error), locate func(string) (*os.File, string, error), rootChildren int, movingRoot bool, policy workerEntryPolicy) error {
 	children, dirs := map[string]int{}, map[string]int{}
 	inodes := map[string]uint64{}
 	links, wants := map[uint64]uint64{}, map[uint64]uint64{}
@@ -321,11 +345,11 @@ func workerCheckStaged(ctx context.Context, w *os.File, mount string, scan func(
 				err = &offlinePathError{h.Name, err}
 			}
 		}()
-		keep, err := workerEntry(h)
+		keep, err := policy(h)
 		if err != nil || !keep {
 			return nil, err
 		}
-		p, leaf, err := workerParent(w, h.Name, mount)
+		p, leaf, err := locate(h.Name)
 		if err != nil {
 			return nil, err
 		}
@@ -343,7 +367,7 @@ func workerCheckStaged(ctx context.Context, w *os.File, mount string, scan func(
 		if err != nil || id != mount {
 			return nil, ErrOffline
 		}
-		if uint32(h.Uid) != raw.Uid || uint32(h.Gid) != raw.Gid || raw.Mtim.Nano() != h.ModTime.UnixNano() || int64(raw.Mode&07777) != h.Mode {
+		if uint32(h.Uid) != raw.Uid || uint32(h.Gid) != raw.Gid || (!(movingRoot && h.Name == "opt") && raw.Mtim.Nano() != h.ModTime.UnixNano()) || int64(raw.Mode&07777) != h.Mode {
 			return nil, ErrRestorePlan
 		}
 		path := fdPath(f)
@@ -380,6 +404,9 @@ func workerCheckStaged(ctx context.Context, w *os.File, mount string, scan func(
 				return nil, err
 			}
 			dirs[h.Name] = len(names)
+			if h.Name == "opt" && rootChildren >= 0 {
+				dirs[h.Name] = rootChildren
+			}
 		case tar.TypeSymlink:
 			val, err := os.Readlink(path)
 			if kind != syscall.S_IFLNK || raw.Nlink != 1 || err != nil || val != h.Linkname {

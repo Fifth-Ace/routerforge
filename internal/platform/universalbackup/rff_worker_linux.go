@@ -238,6 +238,10 @@ func RunRFFWorkerFile(ctx context.Context, action string, f *os.File, volume, ex
 }
 
 func runRFFWorker(ctx context.Context, d *os.File, archive io.ReadSeeker, action, id, digest, key, disk string, b fb.Budget, stable func() error, progress fb.Progress) (RFFWorkerResult, error) {
+	return runRFFWorkerWithPolicy(ctx, d, archive, action, id, digest, key, disk, b, stable, progress, workerEntry)
+}
+
+func runRFFWorkerWithPolicy(ctx context.Context, d *os.File, archive io.ReadSeeker, action, id, digest, key, disk string, b fb.Budget, stable func() error, progress fb.Progress, policy workerEntryPolicy) (RFFWorkerResult, error) {
 	var zero RFFWorkerResult
 	switch action {
 	case "preflight", "status", "stage", "promote", "resume", "rollback":
@@ -307,7 +311,7 @@ func runRFFWorker(ctx context.Context, d *os.File, archive io.ReadSeeker, action
 	}
 	omissions := 0
 	result, err := scan(func(h *tar.Header) (io.WriteCloser, error) {
-		keep, err := workerEntry(h)
+		keep, err := policy(h)
 		if err != nil {
 			return nil, &offlinePathError{h.Name, err}
 		}
@@ -361,14 +365,14 @@ func runRFFWorker(ctx context.Context, d *os.File, archive io.ReadSeeker, action
 				}
 				return v(h)
 			})
-		})
+		}, policy)
 		if err != nil {
 			return zero, err
 		}
 		if result2 != result {
 			return zero, ErrRestorePlan
 		}
-		if err = workerCheckStaged(ctx, w, mount, func(v func(*tar.Header) (io.WriteCloser, error)) (FullResult, error) { return scan(v) }); err != nil {
+		if err = workerCheckStaged(ctx, w, mount, func(v func(*tar.Header) (io.WriteCloser, error)) (FullResult, error) { return scan(v) }, policy); err != nil {
 			return zero, err
 		}
 		plan.Wrapper, err = offlineIno(w)

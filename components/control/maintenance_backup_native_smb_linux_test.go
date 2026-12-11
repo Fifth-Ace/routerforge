@@ -449,3 +449,42 @@ func TestNativeBackupSamba(t *testing.T) {
 		t.Fatal("substituted binding accepted")
 	}
 }
+
+// The two sizes deliberately differ: FragmentSize is sectors per allocation unit.
+type nativeCapacityFixture struct {
+	block, fragment, available uint64
+}
+
+func (f nativeCapacityFixture) BlockSize() uint64           { return f.block }
+func (f nativeCapacityFixture) FragmentSize() uint64        { return f.fragment }
+func (f nativeCapacityFixture) TotalBlockCount() uint64     { return ^uint64(0) }
+func (f nativeCapacityFixture) FreeBlockCount() uint64      { return ^uint64(0) }
+func (f nativeCapacityFixture) AvailableBlockCount() uint64 { return f.available }
+
+func TestNativeBackupAvailableBytes(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		info    nativeCapacityFixture
+		want    uint64
+		invalid bool
+	}{
+		{"512-byte sectors", nativeCapacityFixture{4096, 8, 257215693}, 1053555478528, false},
+		{"4096-byte sectors", nativeCapacityFixture{16384, 4, 100000}, 1638400000, false},
+		{"full volume", nativeCapacityFixture{4096, 8, 0}, 0, false},
+		{"invalid block size", nativeCapacityFixture{0, 0, 5}, 0, true},
+		{"overflow", nativeCapacityFixture{4096, 8, ^uint64(0)}, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := nativeBackupAvailableBytes(tc.info)
+			if tc.invalid {
+				if got != nil {
+					t.Fatal("invalid capacity reported")
+				}
+				return
+			}
+			if got == nil || *got != tc.want {
+				t.Fatalf("capacity = %v, want %d bytes", got, tc.want)
+			}
+		})
+	}
+}

@@ -106,7 +106,13 @@ class Fixture:
         if op=='status' and self.job.get('kind')=='full-capture' and getattr(self,'capture_polls',0)<2:
             self.capture_polls=getattr(self,'capture_polls',0)+1
             self.reply(route,{'busy':True,'job':{**self.job,'state':'running','phase':'capture','entries':128,'bytes':31457280},'archives':self.archives,'full_archives':self.full,'profiles':self.profiles,'apply_journals':[],'recovery_stages':[]});return
-        if op=='status': self.reply(route,{'busy':False,'job':self.job,'archives':self.archives,'full_archives':self.full,'profiles':self.profiles,'apply_journals':[],'recovery_stages':[]});return
+        if op=='status':
+            data={'busy':False,'job':self.job,'archives':self.archives,'full_archives':self.full,'profiles':self.profiles,'apply_journals':[],'recovery_stages':[]}
+            if getattr(self,'hold_status',False):
+                self.held_status=(route,data)
+                self.hold_status=False
+                return
+            self.reply(route,data);return
         if op=='discover':self.reply(route,{'presets':[{'id':'routerforge','name':'RouterForge','paths':['/opt/etc/routerforge']}],'packages':[{'name':'nfqws2','version':'2.0'},{'name':'awg-manager','version':'1.0'}],'package_state':'available'});return
         if op=='mounts':self.reply(route,{'mounts':[self.mount]});return
         if op=='package':
@@ -443,7 +449,29 @@ def acceptance(repo, evidence, node, chrome):
                 expect(button(page,'Сохранить профиль')).to_be_disabled()
                 snap(page,'16c-smb-hints-empty-ru')
                 check('Russian storage examples and descriptions are not input values')
-                page.get_by_label('Сервер',exact=True).fill('nas.example.test')
+                # Keep the actual periodic status response pending while typing.
+                field=page.get_by_label('Сервер',exact=True)
+                field.fill('nas.example')
+                field.focus()
+                fixture.held_status=None
+                fixture.hold_status=True
+                with page.expect_request(lambda request: request.url.endswith(PREFIX+'status'),timeout=20000):
+                    pass
+                page.wait_for_timeout(200)
+                if fixture.held_status is None: raise AssertionError('status poll was not held')
+                try:
+                    expect(field).to_be_enabled(timeout=1000)
+                    expect(field).to_be_focused(timeout=1000)
+                    field.press('End')
+                    field.press_sequentially('.test')
+                    expect(field).to_have_value('nas.example.test')
+                finally:
+                    held,data=fixture.held_status
+                    fixture.reply(held,data)
+                    fixture.held_status=None
+                expect(field).to_be_focused(timeout=1000)
+                expect(field).to_have_value('nas.example.test')
+                check('background status polling preserves focused NAS input and draft')
                 page.get_by_label('Общая папка',exact=True).fill('backups')
                 page.get_by_label('Пользователь',exact=True).fill('backup')
                 page.get_by_label('Имя хранилища',exact=True).fill('Fixture NAS')

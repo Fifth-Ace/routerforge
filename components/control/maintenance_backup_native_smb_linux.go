@@ -352,13 +352,20 @@ func (s *nativeBackupShare) checkProfile(ctx context.Context, p *ub.StorageProfi
 	p.ArchiveCount = &count
 	p.FreeBytes = nil
 	if stats, err := s.Statfs(ctx, s.dir); err == nil {
-		size := stats.FragmentSize()
-		blocks := stats.AvailableBlockCount()
-		if size > 0 && blocks <= ^uint64(0)/size {
-			free := size * blocks
-			p.FreeBytes = &free
-		}
+		p.FreeBytes = nativeBackupAvailableBytes(stats)
 	}
 	p.Checked = time.Now().UTC()
 	return nil
+}
+
+// AvailableBlockCount reports allocation units available to the authenticated user.
+// The SMB fragment size is a sector count, not the byte size of an allocation unit.
+func nativeBackupAvailableBytes(stats smb.FileFsInfo) *uint64 {
+	size := stats.BlockSize()
+	blocks := stats.AvailableBlockCount()
+	if size == 0 || blocks > ^uint64(0)/size {
+		return nil
+	}
+	free := size * blocks
+	return &free
 }

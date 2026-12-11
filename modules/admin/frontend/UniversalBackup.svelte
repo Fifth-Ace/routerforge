@@ -82,11 +82,26 @@
   }
   async function update(){const r=await req('status');if(!alive)return;available=true;busy=!!r.busy;job=r.job||{};if(r.archives)archives=r.archives;if(!r.busy){fullArchives=r.full_archives||[];fullStorageError=!!r.full_storage_error;fullAvailable=Array.isArray(r.full_archives)&&!fullStorageError;}if(r.profiles)profiles=r.profiles;if(r.apply_journals)applyJournals=r.apply_journals;if(r.recovery_stages)recoveryStages=r.recovery_stages;if(!r.busy){applyJournalsError=!!r.apply_journals_error;recoveryStagesError=!!r.recovery_stages_error;}storageError=r.storage_error||'';}
   async function discover(){const r=await req('discover');if(!alive)return;presets=r.presets||[];packages=r.packages||[];packageState=r.package_state;try{const data=await getCatalog();if(alive){catalog=data;catalogError='';}}catch(e){if(alive){catalog=null;catalogError=tr('Каталог главной недоступен. Используйте список пакетов или файлы.','Home catalogue unavailable. Use packages or files.');}}}
-  async function run(fn,clear=true){if(loading||!alive)return;loading=true;if(clear){error='';notice='';}try{await fn();}catch(e){if(alive)error=e&&e.name==='AbortError'?tr('Ответ сервера не получен вовремя. Проверьте состояние операции в журнале.','The server response timed out. Check the operation status in the journal.'):String(e.message||e);}finally{if(alive)loading=false;}}
+  let pollTask=null;
+  function requestError(e){return e&&e.name==='AbortError'?tr('Ответ сервера не получен вовремя. Проверьте состояние операции в журнале.','The server response timed out. Check the operation status in the journal.'):String(e.message||e);}
+  async function run(fn,clear=true){
+    if(loading||!alive)return;
+    loading=true;
+    if(clear){error='';notice='';}
+    try{
+      // A user operation must not be dropped or race an in-flight status refresh.
+      if(pollTask)await pollTask;
+      if(alive)await fn();
+    }catch(e){if(alive)error=requestError(e);}finally{if(alive)loading=false;}
+  }
   function poll(){
     ticks++;
-    if(!alive||loading||(!busy&&(!active||ticks%6!==0||wizard||importing||selectedArchive||key||view==='schedules')))return;
-    void run(async()=>{await update();if(!busy&&!presets.length){await discover();await Promise.all([loadMounts(),loadNativeProfiles()])}},false);
+    if(!alive||loading||pollTask||(!busy&&(!active||ticks%6!==0||wizard||importing||selectedArchive||key||view==='schedules')))return;
+    // Status reads do not disable controls or remove keyboard focus.
+    pollTask=(async()=>{
+      try{await update();if(alive&&!busy&&!presets.length){await discover();if(alive)await Promise.all([loadMounts(),loadNativeProfiles()]);}}
+      catch(e){if(alive&&!loading)error=requestError(e);}
+    })().finally(()=>{pollTask=null;});
   }
   onMount(()=>{void run(async()=>{await update();if(!busy){await discover();await Promise.all([loadMounts(),loadNativeProfiles()])}});timer=setInterval(poll,2500)});
   onDestroy(()=>{alive=false;clearInterval(timer);controller?.abort();uploadXHR?.abort();key='';showKey=false});

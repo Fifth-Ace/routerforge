@@ -430,6 +430,19 @@ def acceptance(repo, evidence, node, chrome):
                 expect(page.locator('.storage-card').get_by_text('Renamed USB',exact=True)).to_have_count(0)
                 check('mounted storage profile lifecycle')
                 page.get_by_test_id('backup-storage-kind').select_option(label='SMB 2/3')
+                for label, example, value in [
+                    ('Сервер','192.168.1.50 или nas.local',''), ('Порт','445','445'),
+                    ('Общая папка','Backups',''), ('Вложенный каталог (необязательно)','RouterForge/Backups',''),
+                    ('Пользователь','backup-user',''), ('Домен (необязательно)','WORKGROUP',''),
+                    ('Пароль','Введите пароль',''), ('Имя хранилища','Домашнее хранилище',''),
+                ]:
+                    field=page.get_by_label(label,exact=True)
+                    expect(field).to_have_attribute('placeholder',example)
+                    expect(field).to_have_value(value)
+                    expect(page.locator('#'+field.get_attribute('aria-describedby'))).to_be_visible()
+                expect(button(page,'Сохранить профиль')).to_be_disabled()
+                snap(page,'16c-smb-hints-empty-ru')
+                check('Russian storage examples and descriptions are not input values')
                 page.get_by_label('Сервер',exact=True).fill('nas.example.test')
                 page.get_by_label('Общая папка',exact=True).fill('backups')
                 page.get_by_label('Пользователь',exact=True).fill('backup')
@@ -451,6 +464,18 @@ def acceptance(repo, evidence, node, chrome):
                 tab(page,'Settings')
                 page.get_by_test_id('backup-storage-kind').select_option(label='SMB 2/3')
                 expect(page.get_by_label('Password', exact=True)).to_be_visible()
+                for label, example, value in [
+                    ('Server','192.168.1.50 or nas.local',''), ('Port','445','445'),
+                    ('Share','Backups',''), ('Subdirectory (optional)','RouterForge/Backups',''),
+                    ('User','backup-user',''), ('Domain (optional)','WORKGROUP',''),
+                    ('Password','Enter password',''), ('Storage name','Home storage',''),
+                ]:
+                    field=page.get_by_label(label,exact=True)
+                    expect(field).to_have_attribute('placeholder',example)
+                    expect(field).to_have_value(value)
+                    expect(page.locator('#'+field.get_attribute('aria-describedby'))).to_be_visible()
+                expect(button(page,'Save profile')).to_be_disabled()
+                check('English storage examples and descriptions are not input values')
                 expect(page.get_by_text(re.compile('For encrypted transport, require SMB3 encryption on the NAS'))).to_be_visible()
                 snap(page,'25-smb-settings-en')
                 page.set_viewport_size({'width':390,'height':844})

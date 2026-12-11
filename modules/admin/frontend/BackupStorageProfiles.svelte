@@ -97,13 +97,20 @@
   {/if}
   {#if (!editing || configure) && native}
     <p class="storage-note">{tr('Если требуется шифрование трафика, включите обязательное шифрование SMB3 на NAS. RouterForge требует подпись SMB, а политику шифрования задаёт NAS.','For encrypted transport, require SMB3 encryption on the NAS. RouterForge requires SMB signing, and the NAS sets the transport encryption policy.')}</p>
-    <label>{tr('Сервер','Server')}<input bind:value={host} maxlength="253" disabled={disabled || busy}/></label>
-    <label>{tr('Порт','Port')}<input type="number" bind:value={port} min="1" max="65535" disabled={disabled || busy}/></label>
-    <label>{tr('Общая папка','Share')}<input bind:value={share} maxlength="64" disabled={disabled || busy}/></label>
-    <label>{tr('Вложенный каталог','Subdirectory')}<input bind:value={directory} maxlength="240" disabled={disabled || busy}/></label>
-    <label>{tr('Пользователь','User')}<input bind:value={user} maxlength="128" disabled={disabled || busy}/></label>
-    <label>{tr('Домен','Domain')}<input bind:value={domain} maxlength="128" disabled={disabled || busy}/></label>
-    <label>{tr('Пароль','Password')}<input type="password" autocomplete="new-password" bind:value={password} maxlength="512" disabled={disabled || busy}/></label>
+    <label>{tr('Сервер','Server')}<input bind:value={host} maxlength="253" disabled={disabled || busy} placeholder={tr('192.168.1.50 или nas.local','192.168.1.50 or nas.local')} aria-describedby="storage-hint-host"/></label>
+    <small class="storage-hint" id="storage-hint-host">{tr('IP-адрес или сетевое имя NAS.','IP address or network name of your NAS.')}</small>
+    <label>{tr('Порт','Port')}<input type="number" bind:value={port} min="1" max="65535" disabled={disabled || busy} placeholder="445" aria-describedby="storage-hint-port"/></label>
+    <small class="storage-hint" id="storage-hint-port">{tr('Стандартный порт SMB — 445.','The standard SMB port is 445.')}</small>
+    <label>{tr('Общая папка','Share')}<input bind:value={share} maxlength="64" disabled={disabled || busy} placeholder="Backups" aria-describedby="storage-hint-share"/></label>
+    <small class="storage-hint" id="storage-hint-share">{tr('Имя общей папки на NAS, без слэшей.','The shared folder name on the NAS, without slashes.')}</small>
+    <label>{tr('Вложенный каталог (необязательно)','Subdirectory (optional)')}<input bind:value={directory} maxlength="240" disabled={disabled || busy} placeholder="RouterForge/Backups" aria-describedby="storage-hint-directory"/></label>
+    <small class="storage-hint" id="storage-hint-directory">{tr('Путь внутри общей папки. Можно оставить пустым.','Path inside the share. Leave blank to use its root.')}</small>
+    <label>{tr('Пользователь','User')}<input bind:value={user} maxlength="128" disabled={disabled || busy} placeholder="backup-user" aria-describedby="storage-hint-user"/></label>
+    <small class="storage-hint" id="storage-hint-user">{tr('Учётная запись NAS с доступом к папке.','NAS account with access to the folder.')}</small>
+    <label>{tr('Домен (необязательно)','Domain (optional)')}<input bind:value={domain} maxlength="128" disabled={disabled || busy} placeholder="WORKGROUP" aria-describedby="storage-hint-domain"/></label>
+    <small class="storage-hint" id="storage-hint-domain">{tr('Для обычной домашней сети можно оставить пустым.','For a typical home network, leave blank.')}</small>
+    <label>{tr('Пароль','Password')}<input type="password" autocomplete="new-password" bind:value={password} maxlength="512" disabled={disabled || busy} placeholder={tr('Введите пароль','Enter password')} aria-describedby="storage-hint-password"/></label>
+    <small class="storage-hint" id="storage-hint-password">{tr('Пароль учётной записи NAS.','Password for the NAS account.')}</small>
   {:else if !editing}
     <label>{tr('Подключённый том','Mounted volume')}
       <select data-testid="backup-mounted-volume" bind:value={mountID} disabled={disabled || busy}>
@@ -114,7 +121,8 @@
       </select>
     </label>
   {/if}
-  <label>{tr('Имя хранилища','Storage name')}<input bind:value={name} maxlength="120" disabled={disabled || busy}/></label>
+  <label>{tr('Имя хранилища','Storage name')}<input bind:value={name} maxlength="120" disabled={disabled || busy} placeholder={tr('Домашнее хранилище','Home storage')} aria-describedby="storage-hint-name"/></label>
+    <small class="storage-hint" id="storage-hint-name">{tr('Имя, по которому вы узнаете хранилище в RouterForge.','A name to identify this storage in RouterForge.')}</small>
   <div class="storage-actions">
     <button class="button primary" disabled={disabled || busy || !name.trim() || ((!editing || configure) && (native ? !host.trim() || !Number.isInteger(port) || port < 1 || port > 65535 || !share.trim() || !user || !password : !mountID))} onclick={save}>{editing && !configure ? tr('Сохранить имя','Save name') : tr('Сохранить профиль','Save profile')}</button>
     {#if editing}<button class="button" disabled={busy} onclick={() => { editing = ''; configure = false; password = ''; name = ''; }}>{tr('Отмена','Cancel')}</button>{/if}
@@ -134,6 +142,8 @@
   .storage-form { gap:.7rem }
   label { font-size:.9rem }
   input, select { box-sizing:border-box; width:100%; min-width:0; max-width:100%; min-height:2.4rem; border:1px solid var(--rf-border,#30353e); border-radius:6px; background:var(--rf-bg,#191c21); color:inherit; padding:.35rem .55rem; font:inherit }
+  input::placeholder { color:var(--rf-muted,#a1aab8); opacity:.78 }
+  .storage-hint { color:var(--rf-muted,#a1aab8); font-size:.78rem; line-height:1.35; margin-top:-.35rem; overflow-wrap:anywhere }
   .storage-actions { display:flex; flex-wrap:wrap; gap:.4rem }
   .storage-actions .button { border:1px solid var(--rf-border,#30353e); border-radius:6px; background:var(--rf-surface-2,#1b1e22); color:inherit; font:inherit; cursor:pointer; padding:.4rem .65rem; min-height:2.25rem; max-width:100%; white-space:normal }
   .storage-actions .primary { border-color:var(--rf-accent-border,#397b30); background:var(--rf-accent-soft,#1a2d1b); color:var(--rf-accent,#69d84f) }

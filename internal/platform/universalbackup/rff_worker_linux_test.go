@@ -55,6 +55,23 @@ func TestRFFWorkerDetachedLifecycle(t *testing.T) {
 			if err := os.Mkdir(filepath.Join(src, "tmp"), 0700); err != nil {
 				t.Fatal(err)
 			}
+			// A full copy must include an unregistered application and its dependencies.
+			applicationFiles := map[string]string{
+				"bin/third-party":                    "application executable",
+				"etc/third-party/settings.conf":      "enabled=1",
+				"var/lib/third-party/application.db": "offline database fixture",
+				"lib/libthird-party.so":              "bundled dependency",
+				"lib/opkg/status":                    "Package: third-party\nStatus: install ok installed\n",
+			}
+			for name, contents := range applicationFiles {
+				path := filepath.Join(src, name)
+				if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(contents), 0640); err != nil {
+					t.Fatal(err)
+				}
+			}
 			root, err := openRoot(src)
 			if err != nil {
 				t.Fatal(err)
@@ -122,6 +139,17 @@ func TestRFFWorkerDetachedLifecycle(t *testing.T) {
 			status, err := run("status", captured.SHA256, key, stable)
 			if err != nil || status.State != "staged" {
 				t.Fatalf("staging status: %+v %v", status, err)
+			}
+			for name, contents := range applicationFiles {
+				path := filepath.Join(wrapper, "opt", name)
+				data, err := os.ReadFile(path)
+				if err != nil || string(data) != contents {
+					t.Fatalf("full restore of %q: contents %q, error %v", name, data, err)
+				}
+				info, err := os.Stat(path)
+				if err != nil || info.Mode().Perm() != 0640 {
+					t.Fatalf("full restore of %q: metadata %v, error %v", name, info, err)
+				}
 			}
 			prior, err := os.Stat(filepath.Join(wrapper, "opt", "app"))
 			if err != nil {

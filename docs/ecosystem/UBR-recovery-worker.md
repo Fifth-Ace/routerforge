@@ -4,7 +4,7 @@
 
 - **Recover files.** Open a saved selective backup or upload an archive. Verification checks the archive before preview. The existing selective-file transaction checks conflicts and creates a safety copy before a separately confirmed application. Its journal supports inspecting or rolling back bounded changes.
 - **Recover Entware.** Upload and verify an archive on separate upload storage, choose a prepared independent ext4 volume and stage the verified data there. Publish the recovered directory for inspection, resume a journalled operation, or reverse its publication.
-- **Replace the drive.** For a readable source drive, use [offline RFOM migration](UBR-offline-migration.md) from a trusted independent Linux installation. Preserve the old drive, the RFOM and its key for rollback. The procedure requires manual activation.
+- **Migrate a readable drive offline.** The separate [RFOM procedure](UBR-offline-migration.md) remains available from independent Linux.
 
 ## Recover Entware from Backup Center
 
@@ -37,3 +37,30 @@ Use the same arguments with **resume** to finish the recorded promotion or rollb
 ## Platform and hardware gates
 
 The archive-transfer worker and RFOM remain separate. New-drive formatting, vendor bootstrap, filesystem-root installation and activation need a reviewed device-pinned workflow. They are outside this CLI. Local tests use disposable files and cover stage, metadata, journal, promotion, restart and reverse transitions. Physical USB identity, real power-loss durability and activation remain hardware acceptance work.
+
+### DEFERRED — publication into active Entware
+
+The offline worker prepares a separate inspected tree. Publication into active /opt and automatic activation are deferred. KeeneticOS can fall back to running Entware startup scripts if the configured startup script is absent. No verified gate prevents all Entware services and event handlers from starting during an interrupted publication. Backup, verification, selective restoration and offline extraction are independent of this gate.
+
+Публикация в действующем /opt и автоматическая активация отложены. При отсутствии штатного скрипта запуска KeeneticOS может запустить сценарии Entware напрямую. Для прерванной публикации пока нет проверенной блокировки всех сервисов и обработчиков. Создание и проверка копий, выборочное восстановление и извлечение на отдельный том доступны независимо.
+## Краткая инструкция
+
+1. Откройте **Создать копию → Все приложения и данные**. Этот режим читает постоянное дерево Entware, включая файлы программ вне каталога RouterForge. Проверьте перечень пропусков. Файловая копия работающей базы данных может потребовать восстановления средствами самой базы.
+2. Выберите шифрование и скачайте готовый архив на компьютер. Храните ключ шифрования отдельно. Архив без шифрования проверяется на целостность.
+3. Откройте **Восстановить**. Для отдельных файлов используйте предварительный просмотр и подтверждение выбранных изменений. Для полного дерева выберите подготовку восстановления системы, загрузите RFF, проверьте его и выберите отдельный подготовленный ext4-том. Когда требуется ключ журнала для открытого архива, сохраните его вместе с идентификатором операции.
+4. После подготовки проверьте извлечённое дерево в каталоге rff-restored-ID. Операции продолжения и отката относятся к этой подготовке. Сервисы из извлечённого дерева не запускаются.
+5. Для автоматизации выберите профиль, расписание и одно из доступных хранилищ. Создание профиля само по себе не включает расписание.
+## Reproduce the local browser acceptance
+
+Install the Admin frontend dependencies, then run from the repository root with Node and Python available. Use a fresh evidence directory.
+
+```sh
+npm --prefix modules/admin/frontend install --no-package-lock
+python -m pip install playwright==1.56.0
+python -m playwright install chromium
+python tests/backup_center_browser_acceptance.py --evidence /path/to/evidence
+```
+
+Pass --chromium with a local Chromium executable to use an existing installation. The runner starts its own loopback Vite server, prepares and removes its own test entry points, and saves PNGs and a JSON report. The API fixture checks the complete schedule-create request and disabled outcome. Chromium sends the RFF body over HTTP with throttling and exercises partial progress, cancellation, retry and completion. The capture fixture checks that the active job yields to the verified result. These checks do not require a router or evidence from an earlier run.
+
+Для локальной браузерной приёмки выполните команды выше из корня репозитория и укажите новый каталог evidence. Отчёт и снимки отражают сценарии с локальной API-фикстурой. Проверка загрузки использует реальную HTTP-передачу в loopback. Проверка на DSTest проводится отдельно.

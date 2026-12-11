@@ -335,6 +335,15 @@ func TestRFFReplacementPrivilegedPolicy(t *testing.T) {
 func TestRFFReplacementReportsAllPolicyBlockers(t *testing.T) {
 	ctx := context.Background()
 	source := t.TempDir()
+	// The normal CI job is unprivileged, while recovery acceptance runs as root.
+	// Keep the archive root mode deterministic and assert its actual owner policy.
+	if err := os.Chmod(source, 0755); err != nil {
+		t.Fatal(err)
+	}
+	var sourceStat unix.Stat_t
+	if err := unix.Stat(source, &sourceStat); err != nil {
+		t.Fatal(err)
+	}
 	for _, n := range []string{"first", "second"} {
 		if err := os.Symlink("/etc/passwd", filepath.Join(source, n)); err != nil {
 			t.Fatal(err)
@@ -358,9 +367,27 @@ func TestRFFReplacementReportsAllPolicyBlockers(t *testing.T) {
 		t.Fatal(err)
 	}
 	preview, err := InspectRFFReplacement(ctx, name, "", "", nil)
-	if !errors.Is(err, ErrOffline) || preview.Archive.SHA256 != captured.SHA256 || preview.BlockerCount != 2 || len(preview.Blockers) != 2 {
-		t.Fatalf("complete metadata audit: %+v %v", preview, err)
+	want := map[string]string{
+		"opt/first":  "unsafe symbolic link: " + ErrOffline.Error(),
+		"opt/second": "unsafe symbolic link: " + ErrOffline.Error(),
 	}
+	if sourceStat.Uid != 0 {
+		want["opt"] = ErrOffline.Error()
+	}
+	if !errors.Is(err, ErrOffline) || preview.Archive.SHA256 != captured.SHA256 || preview.BlockerCount != len(want) || len(preview.Blockers) != len(want) {
+		t.Fatalf("complete metadata audit (source UID %d): %+v %v", sourceStat.Uid, preview, err)
+	}
+	for _, blocker := range preview.Blockers {
+		reason, ok := want[blocker.Path]
+		if !ok || blocker.Reason != reason {
+			t.Fatalf("unexpected metadata blocker: %+v", blocker)
+		}
+		delete(want, blocker.Path)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing metadata blockers: %v", want)
+	}
+	t.Logf("source UID %d: exact metadata blockers verified", sourceStat.Uid)
 }
 
 func TestRFFReplacementRuntimeSocketPolicy(t *testing.T) {

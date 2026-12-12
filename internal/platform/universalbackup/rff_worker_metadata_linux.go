@@ -324,6 +324,21 @@ func (w workerReadback) Close() error {
 	return nil
 }
 
+// The permission bits of ordinary Linux symlinks are not used for access
+// checks. Mainline Linux creates them with 0777; the native Keenetic target
+// has returned 0755 for the same archived link. Accept either observed native
+// representation, or the exact archived ordinary mode, only for a real
+// symlink. Owner, target, link count, timestamps, attributes and mount identity
+// are verified separately. All other entry types retain exact mode checks.
+func workerReadbackModeMatches(h *tar.Header, rawMode uint32) bool {
+	actual := int64(rawMode & 07777)
+	if h.Typeflag != tar.TypeSymlink {
+		return actual == h.Mode
+	}
+	return rawMode&syscall.S_IFMT == syscall.S_IFLNK && h.Mode&^0777 == 0 &&
+		(actual == h.Mode || actual == 0777 || actual == 0755)
+}
+
 // Check extracted bytes and metadata against the authenticated archive before
 // issuing READY. The tree identity and fingerprint protect later transitions.
 func workerCheckStaged(ctx context.Context, w *os.File, mount string, scan func(func(*tar.Header) (io.WriteCloser, error)) (FullResult, error), policy workerEntryPolicy) error {
@@ -375,14 +390,8 @@ func workerCheckLocated(ctx context.Context, mount string, scan func(func(*tar.H
 		}
 		path := fdPath(f)
 		link := h.Typeflag == tar.TypeSymlink
-		expectedMode := h.Mode
-		if link {
-			// Linux symlinks always have mode 0777. Some existing RFF headers
-			// carry a different mode, which Linux cannot apply to the link.
-			expectedMode = 0777
-		}
-		if int64(raw.Mode&07777) != expectedMode {
-			return nil, fmt.Errorf("%w: mode (archive %#o, expected %#o, got %#o)", ErrRestorePlan, h.Mode, expectedMode, raw.Mode&07777)
+		if !workerReadbackModeMatches(h, raw.Mode) {
+			return nil, fmt.Errorf("%w: mode (archive %#o, got %#o; type %#o)", ErrRestorePlan, h.Mode, raw.Mode&07777, raw.Mode&syscall.S_IFMT)
 		}
 		if link {
 			path = filepath.Join(fdPath(p), leaf)

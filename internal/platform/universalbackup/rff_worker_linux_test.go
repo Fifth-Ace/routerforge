@@ -307,3 +307,35 @@ func TestWorkerReadbackLegacySymlinkMode(t *testing.T) {
 		t.Fatalf("changed target accepted: %v", err)
 	}
 }
+
+func TestWorkerReadbackNativeSymlinkModes(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		kind    byte
+		archive int64
+		raw     uint32
+		want    bool
+	}{
+		{"keenetic-exact", tar.TypeSymlink, 0755, syscall.S_IFLNK | 0755, true},
+		{"wsl-normalized", tar.TypeSymlink, 0755, syscall.S_IFLNK | 0777, true},
+		{"keenetic-from-wsl", tar.TypeSymlink, 0777, syscall.S_IFLNK | 0755, true},
+		{"wsl-exact", tar.TypeSymlink, 0777, syscall.S_IFLNK | 0777, true},
+		{"other-exact-ordinary", tar.TypeSymlink, 0700, syscall.S_IFLNK | 0700, true},
+		{"unexpected-link-mode", tar.TypeSymlink, 0777, syscall.S_IFLNK | 0644, false},
+		{"wrong-type", tar.TypeSymlink, 0755, syscall.S_IFREG | 0755, false},
+		{"wrong-type-normalized", tar.TypeSymlink, 0755, syscall.S_IFREG | 0777, false},
+		{"special-link-bits", tar.TypeSymlink, 0755, syscall.S_IFLNK | 04755, false},
+		{"special-archive-bits", tar.TypeSymlink, 04755, syscall.S_IFLNK | 0755, false},
+		{"regular-exact", tar.TypeReg, 0755, syscall.S_IFREG | 0755, true},
+		{"regular-mismatch", tar.TypeReg, 0755, syscall.S_IFREG | 0777, false},
+		{"directory-mismatch", tar.TypeDir, 0755, syscall.S_IFDIR | 0777, false},
+		{"hardlink-mismatch", tar.TypeLink, 0755, syscall.S_IFREG | 0777, false},
+		{"fifo-mismatch", tar.TypeFifo, 0600, syscall.S_IFIFO | 0755, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := workerReadbackModeMatches(&tar.Header{Typeflag: tc.kind, Mode: tc.archive}, tc.raw); got != tc.want {
+				t.Fatalf("mode check=%t, want %t", got, tc.want)
+			}
+		})
+	}
+}

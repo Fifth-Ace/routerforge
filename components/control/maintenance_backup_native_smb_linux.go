@@ -26,6 +26,30 @@ var smbHost = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$`)
 var smbSegment = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9 _.-]{0,63}$`)
 var errNativeBackup = errors.New("BACKUP_NATIVE_SMB_UNAVAILABLE_OR_UNSAFE")
 
+// Only fixed diagnostic codes cross the API boundary. Do not expose server
+// responses, usernames, addresses or credentials from transport errors.
+type nativeBackupStageError string
+
+func (e nativeBackupStageError) Error() string { return string(e) }
+func (e nativeBackupStageError) Unwrap() error { return errNativeBackup }
+
+const (
+	nativeSessionError    nativeBackupStageError = "BACKUP_SMB_SESSION_FAILED"
+	nativeShareError      nativeBackupStageError = "BACKUP_SMB_SHARE_FAILED"
+	nativeDirectoryError  nativeBackupStageError = "BACKUP_SMB_DIRECTORY_FAILED"
+	nativeBindingError    nativeBackupStageError = "BACKUP_SMB_BINDING_FAILED"
+	nativeListingError    nativeBackupStageError = "BACKUP_SMB_LIST_FAILED"
+	nativeCredentialError nativeBackupStageError = "BACKUP_STORAGE_LOCAL_CREDENTIAL_FAILED"
+)
+
+func nativeBackupProfileError(err error) string {
+	var stage nativeBackupStageError
+	if errors.As(err, &stage) {
+		return stage.Error()
+	}
+	return "BACKUP_STORAGE_PROFILE_UNAVAILABLE"
+}
+
 type nativeBackupShare struct {
 	*smb.Share
 	session *smb.Session
@@ -58,12 +82,12 @@ func openNativeBackup(ctx context.Context, e ub.SMBEndpoint, secret []byte, crea
 		RequireMessageSigning: true, TransportDialer: smb.TCPDialer{Port: e.Port}, IOPipelineDepth: 1}
 	session, err := dialer.Dial(timed, e.Host)
 	if err != nil {
-		return nil, errNativeBackup
+		return nil, nativeSessionError
 	}
 	share, err := session.Mount(timed, e.Share)
 	if err != nil {
 		session.Close()
-		return nil, errNativeBackup
+		return nil, nativeShareError
 	}
 	s := &nativeBackupShare{Share: share, session: session}
 	if e.Directory != "" {
@@ -72,7 +96,7 @@ func openNativeBackup(ctx context.Context, e ub.SMBEndpoint, secret []byte, crea
 			info, err := s.Lstat(timed, path)
 			if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 				s.close()
-				return nil, errNativeBackup
+				return nil, nativeDirectoryError
 			}
 			s.dir = path
 		}
@@ -81,13 +105,13 @@ func openNativeBackup(ctx context.Context, e ub.SMBEndpoint, secret []byte, crea
 	if create {
 		if err := share.Mkdir(timed, path, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 			s.close()
-			return nil, errNativeBackup
+			return nil, nativeDirectoryError
 		}
 	}
 	info, err := share.Lstat(timed, path)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		s.close()
-		return nil, errNativeBackup
+		return nil, nativeDirectoryError
 	}
 	s.dir = path
 	return s, nil
@@ -228,17 +252,17 @@ func (s *universalBackupService) withNativeProfile(ctx context.Context, p ub.Sto
 	}
 	secret, err := s.store.OpenStorageCredential(p.ID, p.SMB.SealedCredential)
 	if err != nil {
-		return errNativeBackup
+		return nativeCredentialError
 	}
 	defer clear(secret)
 	share, err := openNativeBackup(ctx, *p.SMB, secret, false)
 	if err != nil {
-		return errNativeBackup
+		return err
 	}
 	defer share.close()
 	marker, err := share.binding(ctx, false)
 	if err != nil || marker != p.Binding {
-		return errNativeBackup
+		return nativeBindingError
 	}
 	return work(share)
 }
@@ -346,7 +370,7 @@ func (s *nativeBackupShare) retire(ctx context.Context, binding string, old ub.S
 func (s *nativeBackupShare) checkProfile(ctx context.Context, p *ub.StorageProfile) error {
 	rows, err := s.archives(ctx)
 	if err != nil {
-		return err
+		return nativeListingError
 	}
 	count := len(rows)
 	p.ArchiveCount = &count

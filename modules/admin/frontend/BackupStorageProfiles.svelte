@@ -13,6 +13,8 @@
 
   let configure = false, native = false, host = '', port = 445, share = '', directory = '', user = '', domain = '', password = '';
 
+  $: if (!native) password = "";
+
   async function request(action, payload = {}) {
     if (busy) return;
     busy = true;
@@ -30,6 +32,7 @@
       const data = await response.json();
       if (!response.ok) throw Error(data.error);
       profiles = data.profiles || [];
+      if (action === 'create-native' || action === 'edit-native') password = '';
       if (action) void onchange();
       if (action === 'check') confirmed = payload.id;
       if (action === 'create' || action === 'create-native' || action === 'edit-native' || action === 'rename') {
@@ -38,8 +41,21 @@
         configure = false;
       }
     } catch (e) {
-      error = e.message === 'BACKUP_STORAGE_PROFILE_IN_USE'
-        ? tr('Профиль используется в расписании.','A schedule still uses this profile.')
+      const messages = {
+        BACKUP_STORAGE_PROFILE_IN_USE: tr('Профиль используется в расписании.','A schedule still uses this profile.'),
+        BACKUP_STORAGE_PROFILE_DUPLICATE: tr('Это хранилище уже добавлено.','This storage is already registered.'),
+        BACKUP_STORAGE_LOCAL_PROFILE_FAILED: tr('Не удалось прочитать или сохранить профиль на роутере. Проверьте накопитель Entware.','Cannot read or save the profile on the router. Check the Entware drive.'),
+        BACKUP_STORAGE_LOCAL_CREDENTIAL_FAILED: tr('Не удалось сохранить или открыть учётные данные на роутере. Проверьте накопитель Entware.','Cannot save or open credentials on the router. Check the Entware drive.'),
+        BACKUP_SMB_SESSION_FAILED: tr('Не удалось установить SMB-сеанс. Проверьте доступность порта, имя пользователя, пароль и поддержку подписи SMB.','Cannot establish an SMB session. Check port reachability, username, password and SMB signing.'),
+        BACKUP_SMB_SHARE_FAILED: tr('Нет доступа к общей папке SMB. Проверьте её имя и разрешения на NAS.','Cannot access the SMB share. Check its name and NAS permissions.'),
+        BACKUP_SMB_DIRECTORY_FAILED: tr('Не удалось открыть каталог резервных копий. Проверьте вложенный путь и права на чтение и запись.','Cannot open the backup directory. Check the subdirectory and read/write permissions.'),
+        BACKUP_SMB_BINDING_FAILED: tr('Не удалось проверить идентификатор хранилища. Проверьте доступ к существующему каталогу резервных копий.','Cannot verify storage identity. Check access to the existing backup directory.'),
+        BACKUP_SMB_LIST_FAILED: tr('Не удалось получить список резервных копий на NAS. Проверьте доступ к каталогу.','Cannot list backups on the NAS. Check directory access.'),
+        BACKUP_BUSY: tr('Выполняется другая операция резервного копирования.','Another backup operation is running.'),
+        INVALID_REQUEST: tr('Проверьте параметры подключения.','Check the connection settings.')
+      };
+      error = Object.prototype.hasOwnProperty.call(messages, e.message)
+        ? messages[e.message]
         : tr('Хранилище недоступно или операция отклонена.','Storage is unavailable or the action was rejected.');
     } finally {
       busy = false;
@@ -52,7 +68,6 @@
     if (editing && !configure) void request('rename', { id: editing, name: name.trim() });
     else if (native) {
       void request(editing ? 'edit-native' : 'create-native', { ...(editing ? { id: editing } : {}), name: name.trim(), smb: { host: host.trim(), port, share: share.trim(), directory: directory.trim(), user, domain }, password });
-      password = '';
     } else void request('create', { mount_id: mountID, name: name.trim() });
   }
 </script>

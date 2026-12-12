@@ -63,7 +63,7 @@ func (s *universalBackupService) storageProfiles(w http.ResponseWriter, r *http.
 	defer s.mu.Unlock()
 	rows, err := s.store.LoadStorageProfiles()
 	if err != nil {
-		writeJSON(w, 503, map[string]string{"error": "BACKUP_STORAGE_PROFILE_UNAVAILABLE"})
+		writeJSON(w, 503, map[string]string{"error": "BACKUP_STORAGE_LOCAL_PROFILE_FAILED"})
 		return
 	}
 	writeJSON(w, 200, map[string]any{"profiles": storageProfileViews(rows)})
@@ -108,10 +108,11 @@ func (s *universalBackupService) changeStorageProfile(w http.ResponseWriter, r *
 		writeJSON(w, 409, map[string]string{"error": "BACKUP_BUSY"})
 		return
 	}
-	unavailable := func() { writeJSON(w, 409, map[string]string{"error": "BACKUP_STORAGE_PROFILE_UNAVAILABLE"}) }
+	profileError := func(code string) { writeJSON(w, 409, map[string]string{"error": code}) }
+	unavailable := func() { profileError("BACKUP_STORAGE_PROFILE_UNAVAILABLE") }
 	rows, err := s.store.LoadStorageProfiles()
 	if err != nil {
-		unavailable()
+		profileError("BACKUP_STORAGE_LOCAL_PROFILE_FAILED")
 		return
 	}
 	mountID := ""
@@ -129,13 +130,13 @@ func (s *universalBackupService) changeStorageProfile(w http.ResponseWriter, r *
 		defer cancel()
 		share, err := openNativeBackup(ctx, *q.SMB, secret, creating)
 		if err != nil {
-			unavailable()
+			profileError(nativeBackupProfileError(err))
 			return
 		}
 		defer share.close()
 		binding, err := share.binding(ctx, creating)
 		if err != nil {
-			unavailable()
+			profileError(nativeBindingError.Error())
 			return
 		}
 		id := q.ID
@@ -144,7 +145,7 @@ func (s *universalBackupService) changeStorageProfile(w http.ResponseWriter, r *
 			if profile.ID == id && profile.SMB != nil && profile.Binding == binding {
 				index = i
 			} else if profile.Binding == binding {
-				unavailable()
+				profileError("BACKUP_STORAGE_PROFILE_DUPLICATE")
 				return
 			}
 		}
@@ -162,13 +163,13 @@ func (s *universalBackupService) changeStorageProfile(w http.ResponseWriter, r *
 
 		sealed, err := s.store.SealStorageCredential(id, secret)
 		if err != nil {
-			unavailable()
+			profileError(nativeCredentialError.Error())
 			return
 		}
 		q.SMB.SealedCredential = sealed
 		profile := ub.StorageProfile{ID: id, Name: q.Name, Kind: "smb-native", Binding: binding, SMB: q.SMB}
 		if err := share.checkProfile(ctx, &profile); err != nil {
-			unavailable()
+			profileError(nativeBackupProfileError(err))
 			return
 		}
 		if creating {
@@ -232,7 +233,7 @@ func (s *universalBackupService) changeStorageProfile(w http.ResponseWriter, r *
 				err := s.withNativeProfile(ctx, rows[idx], func(share *nativeBackupShare) error { return share.checkProfile(ctx, &rows[idx]) })
 				cancel()
 				if err != nil {
-					unavailable()
+					profileError(nativeBackupProfileError(err))
 					return
 				}
 				rows[idx].Checked = time.Now().UTC()
@@ -272,7 +273,7 @@ func (s *universalBackupService) changeStorageProfile(w http.ResponseWriter, r *
 		rows[checked].FreeBytes = probe.FreeBytes
 	}
 	if err := s.store.SaveStorageProfiles(rows); err != nil {
-		unavailable()
+		profileError("BACKUP_STORAGE_LOCAL_PROFILE_FAILED")
 		return
 	}
 	writeJSON(w, 200, map[string]any{"profiles": storageProfileViews(rows), "mount_id": mountID})

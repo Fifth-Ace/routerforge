@@ -47,49 +47,69 @@ type Result struct {
 }
 type Store struct{ Root, Dir string }
 
-// The destination is an existing trusted parent plus one private directory.
-// Directory descriptors keep all operations on the selected inode.
+// Walk from the pinned Entware root. A fresh installation need not already
+// contain var/lib/routerforge. Read-only calls never create directories.
+// Never follow a child symlink or cross a mount boundary, even during creation.
 func (s Store) dir(create bool) (*os.File, error) {
-	if !within(s.Root, s.Dir) || s.Root == s.Dir {
+	if !filepath.IsAbs(s.Root) || filepath.Clean(s.Root) != s.Root || filepath.Clean(s.Dir) != s.Dir || !within(s.Root, s.Dir) || s.Root == s.Dir {
 		return nil, ErrStorage
-	}
-	parent, e := openRoot(filepath.Dir(s.Dir))
-	if e != nil {
-		return nil, e
-	}
-	defer parent.Close()
-	if create {
-		if e = os.Mkdir(filepath.Join(fdPath(parent), filepath.Base(s.Dir)), 0700); e != nil && !os.IsExist(e) {
-			return nil, e
-		}
-	}
-	f, e := openAt(parent, filepath.Base(s.Dir))
-	if e != nil {
-		return nil, e
-	}
-	defer f.Close()
-	st, e := f.Stat()
-	if e != nil || !st.IsDir() || st.Mode().Perm() != 0700 {
-		return nil, ErrStorage
-	}
-	raw, ok := st.Sys().(*syscall.Stat_t)
-	if !ok || raw.Uid != uint32(os.Geteuid()) {
-		return nil, ErrStorage
-	}
-	id, e := mountID(f)
-	if e != nil {
-		return nil, e
 	}
 	base, e := openRoot(s.Root)
 	if e != nil {
 		return nil, e
 	}
-	defer base.Close()
 	rootID, e := mountID(base)
-	if e != nil || id != rootID {
-		return nil, ErrStorage
+	if e != nil {
+		base.Close()
+		return nil, e
 	}
-	return os.Open(fdPath(f))
+	parent := base
+	defer func() { parent.Close() }()
+	parts := strings.Split(strings.TrimPrefix(s.Dir, s.Root+"/"), "/")
+	for i, part := range parts {
+		last := i == len(parts)-1
+		if create {
+			// Only create below directories controlled by the service user.
+			st, e := parent.Stat()
+			if e != nil || !st.IsDir() || st.Mode().Perm()&0022 != 0 {
+				return nil, ErrStorage
+			}
+			raw, ok := st.Sys().(*syscall.Stat_t)
+			if !ok || raw.Uid != uint32(os.Geteuid()) {
+				return nil, ErrStorage
+			}
+		}
+		f, e := openAt(parent, part)
+		if os.IsNotExist(e) && create {
+			mode := os.FileMode(0755)
+			if last {
+				mode = 0700
+			}
+			if e = os.Mkdir(filepath.Join(fdPath(parent), part), mode); e != nil && !os.IsExist(e) {
+				return nil, e
+			}
+			f, e = openAt(parent, part)
+		}
+		if e != nil {
+			return nil, e
+		}
+		st, e := f.Stat()
+		id, mountErr := mountID(f)
+		if e != nil || !st.IsDir() || mountErr != nil || id != rootID {
+			f.Close()
+			return nil, ErrStorage
+		}
+		if last {
+			raw, ok := st.Sys().(*syscall.Stat_t)
+			if !ok || raw.Uid != uint32(os.Geteuid()) || st.Mode().Perm() != 0700 {
+				f.Close()
+				return nil, ErrStorage
+			}
+		}
+		parent.Close()
+		parent = f
+	}
+	return os.Open(fdPath(parent))
 }
 func (s Store) archives(d *os.File) ([]Archive, error) {
 	out := []Archive{}

@@ -3,9 +3,11 @@
 package universalbackup
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -266,5 +268,42 @@ func TestRFFWorkerRejectsOrdinaryVolume(t *testing.T) {
 	}
 	if _, err := RunRFFWorker(context.Background(), "stage", src, root, strings.Repeat("9", 32), strings.Repeat("0", 64), strings.Repeat("a", 64), nil); err == nil {
 		t.Fatal("ordinary directory accepted as independent filesystem")
+	}
+}
+
+func TestWorkerReadbackLegacySymlinkMode(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "getty")
+	if err := os.Symlink("busybox", path); err != nil {
+		t.Fatal(err)
+	}
+	d, err := os.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	mount, err := mountID(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := tar.Header{Name: "opt/getty", Typeflag: tar.TypeSymlink, Mode: 0755, Uid: os.Geteuid(), Gid: os.Getegid(), ModTime: fi.ModTime(), Linkname: "busybox"}
+	locate := func(string) (*os.File, string, error) { f, e := os.Open(root); return f, "getty", e }
+	scan := func(v func(*tar.Header) (io.WriteCloser, error)) (FullResult, error) {
+		_, e := v(&h)
+		return FullResult{}, e
+	}
+	check := func() error {
+		return workerCheckLocated(context.Background(), mount, scan, locate, -1, false, workerEntry)
+	}
+	if err := check(); err != nil {
+		t.Fatal(err)
+	}
+	h.Linkname = "different"
+	if err := check(); !errors.Is(err, ErrRestorePlan) {
+		t.Fatalf("changed target accepted: %v", err)
 	}
 }

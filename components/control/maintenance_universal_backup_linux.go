@@ -100,7 +100,23 @@ func (s *universalBackupService) register(mux *http.ServeMux) {
 		op := op
 		mux.HandleFunc(universalBackupAPI+"/rff-"+op, mutationOnly(func(w http.ResponseWriter, r *http.Request) { s.rffAction(w, r, op) }))
 	}
-	for _, op := range []string{"full-capture", "full-verify", "full-preview", "full-stage", "full-delete", "full-export", "full-import"} {
+	mux.HandleFunc(universalBackupAPI+"/full-current-status", adminFileAccessOnly(false, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RawQuery != "" {
+			writeJSON(w, 400, map[string]string{"error": "INVALID_QUERY"})
+			return
+		}
+		state, err := ub.CurrentRestoreStatus()
+		if err != nil {
+			writeJSON(w, 409, map[string]string{"error": "BACKUP_CURRENT_JOURNAL_UNAVAILABLE"})
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 200, map[string]string{"state": state})
+	}))
+	mux.HandleFunc(universalBackupAPI+"/full-current-discard", mutationOnly(s.discardCurrentRestore))
+	mux.HandleFunc(universalBackupAPI+"/full-current-activate", mutationOnly(s.activateCurrentRestore))
+	mux.HandleFunc(universalBackupAPI+"/full-current-forget", mutationOnly(s.forgetCurrentRestore))
+	for _, op := range []string{"full-capture", "full-verify", "full-preview", "full-stage", "full-current-prepare", "full-delete", "full-export", "full-import"} {
 		op := op
 		mux.HandleFunc(universalBackupAPI+"/"+op, mutationOnly(func(w http.ResponseWriter, r *http.Request) { s.fullAction(w, r, op) }))
 	}
@@ -542,4 +558,72 @@ func (s *universalBackupService) work(ctx context.Context, cancel context.Cancel
 	s.job.Entries = result.Files
 	s.job.Bytes = result.Bytes
 	log.Printf("universal-backup kind=%s state=%s entries=%d bytes=%d", op, s.job.State, result.Files, result.Bytes)
+}
+
+func (s *universalBackupService) discardCurrentRestore(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Confirm string `json:"confirm"`
+	}
+	if r.URL.RawQuery != "" || decodeMutationJSON(w, r, &body) != nil || body.Confirm != "DISCARD_CURRENT_RESTORE" {
+		writeJSON(w, 400, map[string]string{"error": "INVALID_REQUEST"})
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cancel != nil {
+		writeJSON(w, 409, map[string]string{"error": "BACKUP_BUSY"})
+		return
+	}
+	if err := ub.CancelCurrentRestore(); err != nil {
+		writeJSON(w, 409, map[string]string{"error": "BACKUP_CURRENT_DISCARD_UNSAFE"})
+		return
+	}
+	if s.job.Kind == "full-current-prepare" {
+		s.job = universalBackupJob{}
+	}
+	writeJSON(w, 200, map[string]string{"state": "idle"})
+}
+
+func (s *universalBackupService) activateCurrentRestore(w http.ResponseWriter, r *http.Request) {
+	s.finishCurrentRestore(w, r, "ACTIVATE_CURRENT_RESTORE", true)
+}
+
+func (s *universalBackupService) forgetCurrentRestore(w http.ResponseWriter, r *http.Request) {
+	s.finishCurrentRestore(w, r, "FORGET_CURRENT_RESTORE_SAFETY_COPY", false)
+}
+
+func (s *universalBackupService) finishCurrentRestore(w http.ResponseWriter, r *http.Request, confirmation string, activate bool) {
+	var body struct {
+		Confirm string `json:"confirm"`
+	}
+	if r.URL.RawQuery != "" || decodeMutationJSON(w, r, &body) != nil || body.Confirm != confirmation {
+		writeJSON(w, 400, map[string]string{"error": "INVALID_REQUEST"})
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cancel != nil {
+		writeJSON(w, 409, map[string]string{"error": "BACKUP_BUSY"})
+		return
+	}
+	release, err := acquireAdminPackageMutation()
+	if err != nil || release == nil {
+		writeJSON(w, 409, map[string]string{"error": "BACKUP_PACKAGE_MUTATION_BUSY"})
+		return
+	}
+	defer release()
+	if activate {
+		if err = ub.LaunchCurrentRestore(r.Context()); err != nil {
+			writeJSON(w, 409, map[string]string{"error": "BACKUP_CURRENT_ACTIVATION_UNAVAILABLE"})
+			return
+		}
+		writeJSON(w, 202, map[string]string{"state": "activation_pending"})
+		return
+	}
+	if err = ub.ForgetCurrentRestore(); err != nil {
+		writeJSON(w, 409, map[string]string{"error": "BACKUP_CURRENT_FORGET_UNSAFE"})
+		return
+	}
+	s.job = universalBackupJob{}
+	writeJSON(w, 200, map[string]string{"state": "idle"})
 }

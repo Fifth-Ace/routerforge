@@ -40,6 +40,17 @@ func TestUniversalFullBackupHTTP(t *testing.T) {
 		mux.ServeHTTP(w, r)
 		return w
 	}
+	prepare := `{"confirm":"PREPARE_CURRENT_RESTORE","name":"full-` + strings.Repeat("b", 32) + `.rff","digest":"` + key + `"}`
+	if w := request("POST", "/full-current-prepare", prepare, false, ""); w.Code != 403 {
+		t.Fatal(w.Code)
+	}
+	if w := request("POST", "/full-current-prepare", prepare, true, ""); w.Code != 409 || !strings.Contains(w.Body.String(), "BACKUP_FULL_PREVIEW_REQUIRED") {
+		t.Fatal(w.Code, w.Body)
+	}
+	if w := request("POST", "/full-current-discard", `{"confirm":"DISCARD_CURRENT_RESTORE"}`, false, ""); w.Code != 403 {
+		t.Fatal(w.Code)
+	}
+
 	body := `{"confirm":"CAPTURE_LIVE_ENTWARE","key":"` + key + `"}`
 	if w := request("POST", "/full-capture", body, false, ""); w.Code != 403 {
 		t.Fatal(w.Code)

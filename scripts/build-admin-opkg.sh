@@ -29,8 +29,10 @@ mkdir -p "$DIST" "$WORK/data/opt/bin" "$WORK/data/opt/etc/init.d" \
   routerforge_go build -trimpath \
       -ldflags="-s -w -X main.version=$PKG_VERSION" \
       -o "$WORK/data/opt/bin/routerforge-admin" ./components/control
+  routerforge_go build -trimpath -ldflags="-s -w" \
+      -o "$WORK/data/opt/bin/routerforge-current-restore-worker" ./components/current-restore-worker
 )
-chmod 0755 "$WORK/data/opt/bin/routerforge-admin"
+chmod 0755 "$WORK/data/opt/bin/routerforge-admin" "$WORK/data/opt/bin/routerforge-current-restore-worker"
 sh "$ROOT/scripts/upx-pack.sh" "$TARGET" "$WORK/data/opt/bin/routerforge-admin"
 cp "$ROOT/components/control/packaging/S91routerforge-admin" "$WORK/data/opt/etc/init.d/S91routerforge-admin"
 chmod 0755 "$WORK/data/opt/etc/init.d/S91routerforge-admin"

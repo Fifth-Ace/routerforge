@@ -367,11 +367,23 @@ func workerCheckLocated(ctx context.Context, mount string, scan func(func(*tar.H
 		if err != nil || id != mount {
 			return nil, ErrOffline
 		}
-		if uint32(h.Uid) != raw.Uid || uint32(h.Gid) != raw.Gid || (!(movingRoot && h.Name == "opt") && raw.Mtim.Nano() != h.ModTime.UnixNano()) || int64(raw.Mode&07777) != h.Mode {
-			return nil, ErrRestorePlan
+		if uint32(h.Uid) != raw.Uid || uint32(h.Gid) != raw.Gid {
+			return nil, fmt.Errorf("%w: owner (expected %d:%d, got %d:%d)", ErrRestorePlan, h.Uid, h.Gid, raw.Uid, raw.Gid)
+		}
+		if !(movingRoot && h.Name == "opt") && raw.Mtim.Nano() != h.ModTime.UnixNano() {
+			return nil, fmt.Errorf("%w: mtime (expected %d, got %d)", ErrRestorePlan, h.ModTime.UnixNano(), raw.Mtim.Nano())
 		}
 		path := fdPath(f)
 		link := h.Typeflag == tar.TypeSymlink
+		expectedMode := h.Mode
+		if link {
+			// Linux symlinks always have mode 0777. Some existing RFF headers
+			// carry a different mode, which Linux cannot apply to the link.
+			expectedMode = 0777
+		}
+		if int64(raw.Mode&07777) != expectedMode {
+			return nil, fmt.Errorf("%w: mode (archive %#o, expected %#o, got %#o)", ErrRestorePlan, h.Mode, expectedMode, raw.Mode&07777)
+		}
 		if link {
 			path = filepath.Join(fdPath(p), leaf)
 		}
@@ -381,12 +393,12 @@ func workerCheckLocated(ctx context.Context, mount string, scan func(func(*tar.H
 		}
 		expected, err := workerAttributes(h)
 		if err != nil || len(attrs) != len(expected) {
-			return nil, ErrRestorePlan
+			return nil, fmt.Errorf("%w: xattr count or encoding", ErrRestorePlan)
 		}
 		for name, val := range expected {
 			got, ok := attrs[name]
 			if !ok || !bytes.Equal(val, got) {
-				return nil, ErrRestorePlan
+				return nil, fmt.Errorf("%w: xattr value mismatch", ErrRestorePlan)
 			}
 		}
 		if h.Name != "opt" {
@@ -397,7 +409,7 @@ func workerCheckLocated(ctx context.Context, mount string, scan func(func(*tar.H
 		switch h.Typeflag {
 		case tar.TypeDir:
 			if kind != syscall.S_IFDIR {
-				return nil, ErrRestorePlan
+				return nil, fmt.Errorf("%w: directory type", ErrRestorePlan)
 			}
 			names, err := offlineList(f, MaxEntries*16)
 			if err != nil {
@@ -410,20 +422,20 @@ func workerCheckLocated(ctx context.Context, mount string, scan func(func(*tar.H
 		case tar.TypeSymlink:
 			val, err := os.Readlink(path)
 			if kind != syscall.S_IFLNK || raw.Nlink != 1 || err != nil || val != h.Linkname {
-				return nil, ErrRestorePlan
+				return nil, fmt.Errorf("%w: symlink type, link count or target", ErrRestorePlan)
 			}
 		case tar.TypeFifo:
 			if kind != syscall.S_IFIFO || raw.Nlink != 1 {
-				return nil, ErrRestorePlan
+				return nil, fmt.Errorf("%w: FIFO type or link count", ErrRestorePlan)
 			}
 		case tar.TypeLink:
 			if kind != syscall.S_IFREG || inodes[h.Linkname] != ino {
-				return nil, ErrRestorePlan
+				return nil, fmt.Errorf("%w: hardlink type or inode", ErrRestorePlan)
 			}
 			wants[ino]++
 		case tar.TypeReg:
 			if kind != syscall.S_IFREG || raw.Size != h.Size || wants[ino] != 0 {
-				return nil, ErrRestorePlan
+				return nil, fmt.Errorf("%w: regular file type, size or inode alias", ErrRestorePlan)
 			}
 			inodes[h.Name] = ino
 			links[ino], wants[ino] = uint64(raw.Nlink), 1

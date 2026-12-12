@@ -106,6 +106,9 @@ class Fixture:
         if op=='status' and self.job.get('kind')=='full-capture' and getattr(self,'capture_polls',0)<2:
             self.capture_polls=getattr(self,'capture_polls',0)+1
             self.reply(route,{'busy':True,'job':{**self.job,'state':'running','phase':'capture','entries':128,'bytes':31457280},'archives':self.archives,'full_archives':self.full,'profiles':self.profiles,'apply_journals':[],'recovery_stages':[]});return
+        if op=='full-current-status':
+            self.reply(route,{'state':getattr(self,'current_volume','idle')})
+            return
         if op=='status':
             data={'busy':False,'job':self.job,'archives':self.archives,'full_archives':self.full,'profiles':self.profiles,'apply_journals':[],'recovery_stages':[]}
             if getattr(self,'hold_status',False):
@@ -124,6 +127,40 @@ class Fixture:
                 self.unexpected.append('selective capture destination mismatch');self.reply(route,{'error':'FIXTURE_PAYLOAD_INVALID'},400);return
             self.job={'id':'8'*32,'kind':'capture','state':'verified','external_copied':True,'result':{'archive':self.archives[0],'sha256':'a'*64,'skipped':0,'excluded':0}}
             self.reply(route,{'id':self.job['id'],'kind':'capture','state':'running'},202);return
+        if op=='full-preview':
+            if body!={'confirm':'PREVIEW_FULL_BACKUP','name':FULL['name'],'key':''}:
+                self.unexpected.append('current-volume preview contract');self.reply(route,{},400);return
+            self.job={'id':'7'*32,'kind':op,'state':'full_verified','full':self.full_result,
+                      'full_preview':{'Sample':[],'Total':0,'ExcludedTmp':True}}
+            self.reply(route,{'id':self.job['id'],'kind':op,'state':'running'},202)
+            return
+        if op=='full-current-prepare':
+            if body!={'confirm':'PREPARE_CURRENT_RESTORE','name':FULL['name'],'digest':DIGEST,'key':''}:
+                self.unexpected.append('current-volume prepare contract');self.reply(route,{},400);return
+            self.current_volume='prepared'
+            self.job={'id':'6'*32,'kind':op,'state':'current_prepared'}
+            self.reply(route,{'id':self.job['id'],'kind':op,'state':'running'},202)
+            return
+        if op=='full-current-activate':
+            if body!={'confirm':'ACTIVATE_CURRENT_RESTORE'}:
+                self.unexpected.append('current-volume activation contract');self.reply(route,{},400);return
+            self.current_volume='restored'
+            self.job={}
+            self.reply(route,{'state':'activation_pending'},202)
+            return
+        if op=='full-current-forget':
+            if body!={'confirm':'FORGET_CURRENT_RESTORE_SAFETY_COPY'}:
+                self.unexpected.append('current-volume safety copy contract');self.reply(route,{},400);return
+            self.current_volume='idle'
+            self.reply(route,{'state':'idle'})
+            return
+        if op=='full-current-discard':
+            if body!={'confirm':'DISCARD_CURRENT_RESTORE'}:
+                self.unexpected.append('discard preparation contract');self.reply(route,{},400);return
+            self.current_volume='idle'
+            self.job={}
+            self.reply(route,{'state':'idle'})
+            return
         if op=='full-capture':
             if body.get('confirm')!='CAPTURE_LIVE_ENTWARE' or body.get('encrypt') is not False or body.get('profile')!='maximum' or body.get('key')!='' or body.get('mount_id')!=MID or body.get('remote_only') is not False:
                 self.unexpected.append('full-capture payload mismatch');self.reply(route,{'error':'FIXTURE_PAYLOAD_INVALID'},400);return
@@ -290,7 +327,40 @@ def acceptance(repo, evidence, node, chrome):
                 button(page,'Полные').click();expect(page.get_by_test_id('backup-row')).to_have_count(3);button(page,'Выборочные').click();expect(page.get_by_test_id('backup-row')).to_have_count(1);button(page,'Все').click();check('archive type filters')
                 page.get_by_role('textbox',name='Поиск копий').fill('111111');expect(page.get_by_test_id('backup-row')).to_have_count(1);page.get_by_role('textbox',name='Поиск копий').fill('');check('archive search')
                 page.get_by_test_id('backup-row').first.get_by_role('button',name='Другие действия').click();expect(button(page,'Проверить копию')).to_be_visible();check('archive advanced actions')
-                page.get_by_test_id('backup-row').first.get_by_role('button',name='Восстановить файлы').click();expect(page.locator('.ubr-restore-wizard')).to_be_visible();check('existing full-file recovery route');button(page,'Назад к копиям').click()
+                page.get_by_test_id('backup-row').first.get_by_role('button',name='Восстановить файлы').click();expect(page.locator('.ubr-restore-wizard')).to_be_visible();check('existing full-file recovery route')
+                button(page,'Проверить и открыть содержимое').click()
+                button(page,'Подготовить для текущего тома').click()
+                expect(page.get_by_text('Дерево и пакеты управления проверены. Для переключения подтвердите восстановление.',exact=True)).to_be_visible(timeout=30000)
+                snap(page,'02b-current-volume-prepared-ru')
+                button(page,'Удалить подготовку').click()
+                expect(button(page,'Удалить подготовку')).to_have_count(0)
+                check('current-volume prepare and discard API contracts')
+                fixture.current_volume='prepared'
+                button(page,'Восстановить полную копию').click()
+                expect(page.get_by_text('Система восстановлена',exact=True)).to_be_visible(timeout=30000)
+                snap(page,'02c-current-volume-restored-ru')
+                page.reload()
+                tab(page,'Настройки')
+                button(page,'История операций',False).click()
+                expect(page.get_by_text('Система восстановлена',exact=True)).to_be_visible(timeout=30000)
+                button(page,'Удалить страховочную копию').click()
+                expect(button(page,'Удалить страховочную копию')).to_have_count(0)
+                check('current-volume activation, persisted outcome and safety-copy cleanup')
+                fixture.current_volume='restored_unverified'
+                page.reload()
+                tab(page,'Настройки')
+                button(page,'История операций',False).click()
+                expect(page.get_by_text('RouterForge работает, но не все сторонние службы имеют проверяемый статус. Проверьте их перед удалением страховочной копии.',exact=True)).to_be_visible(timeout=30000)
+                check('current-volume unverified third-party health warning')
+                fixture.current_volume='activation_failed'
+                page.reload()
+                tab(page,'Настройки')
+                button(page,'История операций',False).click()
+                expect(page.get_by_text('Восстановление не запущено',exact=True)).to_be_visible(timeout=30000)
+                expect(button(page,'Удалить подготовку')).to_be_visible()
+                check('current-volume terminal activation failure')
+                fixture.current_volume='idle'
+
                 tab(page,'Обзор');button(page,'Создать копию',False).first.click();expect(page.get_by_test_id('backup-wizard')).to_be_visible();snap(page,'03-create-choice-ru')
                 button(page,re.compile('^Все приложения и данные'),False).click();expect(page.get_by_text('Что войдёт в копию?',exact=True)).to_be_visible();snap(page,'04-create-contents-ru');button(page,'Продолжить').click()
                 expect(page.get_by_text('Как защитить копию?',exact=True)).to_be_visible();check('full backup wizard protection');snap(page,'05-create-protection-ru')

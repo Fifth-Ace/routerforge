@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -70,12 +71,14 @@ func (s *universalBackupService) fullAction(w http.ResponseWriter, r *http.Reque
 		valid = q.Confirm == "VERIFY_FULL_BACKUP" && ub.IsFullArchive(q.Name) && (q.Key == "" || ub.ValidKey(q.Key)) && q.Profile == "" && q.Encrypt == nil
 	case "full-preview":
 		valid = q.Confirm == "PREVIEW_FULL_BACKUP" && ub.IsFullArchive(q.Name) && (q.Key == "" || ub.ValidKey(q.Key)) && q.Profile == "" && q.Encrypt == nil
+	case "full-current-prepare":
+		valid = q.Confirm == "PREPARE_CURRENT_RESTORE" && ub.IsFullArchive(q.Name) && (q.Key == "" || ub.ValidKey(q.Key)) && ub.ValidKey(q.Digest) && q.Profile == "" && q.Encrypt == nil
 	case "full-stage":
 		valid = q.Confirm == "STAGE_FULL_BACKUP" && ub.IsFullArchive(q.Name) && (q.Key == "" || ub.ValidKey(q.Key)) && ub.ValidKey(q.Digest) && q.Profile == "" && q.Encrypt == nil
 	case "full-delete":
 		valid = q.Confirm == "DELETE_FULL_BACKUP" && ub.IsFullArchive(q.Name) && q.Key == "" && q.Profile == "" && q.Encrypt == nil
 	}
-	if !valid || (op != "full-import" && q.Size != 0) || (op != "full-stage" && q.Digest != "") ||
+	if !valid || (op != "full-import" && q.Size != 0) || (op != "full-stage" && op != "full-current-prepare" && q.Digest != "") ||
 		(q.MountID != "" && ((op != "full-capture" && op != "full-export" && op != "full-import") || !recoveryMountRE.MatchString(q.MountID))) ||
 		(q.StorageProfileID != "" && (q.MountID != "" || !recoveryMountRE.MatchString(q.StorageProfileID) || (op != "full-capture" && op != "full-export" && op != "full-import"))) ||
 		(q.RemoteOnly && (op != "full-capture" || !external)) {
@@ -88,8 +91,12 @@ func (s *universalBackupService) fullAction(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, 409, map[string]string{"error": "BACKUP_BUSY"})
 		return
 	}
-	if op == "full-stage" && (s.job.Kind != "full-preview" || s.job.FullPreview == nil || s.job.Full == nil || s.job.Full.Archive.Name != q.Name || s.job.Full.SHA256 != q.Digest) {
+	if (op == "full-stage" || op == "full-current-prepare") && (s.job.Kind != "full-preview" || s.job.FullPreview == nil || s.job.Full == nil || s.job.Full.Archive.Name != q.Name || s.job.Full.SHA256 != q.Digest) {
 		writeJSON(w, 409, map[string]string{"error": "BACKUP_FULL_PREVIEW_REQUIRED"})
+		return
+	}
+	if op == "full-current-prepare" && s.job.Full.Format.Encrypted != (q.Key != "") {
+		writeJSON(w, 400, map[string]string{"error": "INVALID_ENCRYPTION_KEY_OR_DESTINATION"})
 		return
 	}
 	if op == "full-delete" {
@@ -151,6 +158,13 @@ func (s *universalBackupService) fullWork(ctx context.Context, cancel context.Ca
 		})
 	} else if op == "full-preview" {
 		result, preview, e = s.store.FullPreview(ctx, q.Name, q.Key, progress)
+	} else if op == "full-current-prepare" {
+		var fd *os.File
+		fd, e = s.store.FullOpen(q.Name)
+		if e == nil {
+			result.FullResult, e = ub.PrepareCurrentRestore(ctx, fd, q.Key, q.Digest, version, func(n int, b int64) { progress("prepare", n, b) })
+			fd.Close()
+		}
 	} else if op == "full-stage" {
 		result, stage, e = s.store.FullStage(ctx, q.Name, q.Key, q.Digest, progress)
 	} else {
@@ -199,6 +213,9 @@ func (s *universalBackupService) fullWork(ctx context.Context, cancel context.Ca
 	s.job.Phase = "complete"
 	if localRetained {
 		s.job.Full = &result
+	}
+	if op == "full-current-prepare" {
+		s.job.State = "current_prepared"
 	}
 	if op == "full-preview" {
 		s.job.FullPreview = &preview

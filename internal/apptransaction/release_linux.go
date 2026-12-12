@@ -189,6 +189,35 @@ func fetchDevPlan(ctx context.Context, client *http.Client, id, expectedCommit s
 	return Plan{}, fmt.Errorf("release index unavailable: %w", last)
 }
 
+// FetchInstalledDevControlPlan only accepts the official index for the
+// installed release. Older rolling releases without that index fail closed.
+func FetchInstalledDevControlPlan(ctx context.Context, id, installedVersion string) (Plan, error) {
+	if _, err := devRevision(installedVersion); err != nil {
+		return Plan{}, err
+	}
+	var raw boundedBytes
+	if _, err := fetchRelease(ctx, releasetransport.Client(15*time.Second), releaseBase+releasetransport.DevFullIndexAsset, indexLimit, &raw); err != nil {
+		return Plan{}, err
+	}
+	var index releaseIndex
+	if err := json.Unmarshal(raw, &index); err != nil {
+		return Plan{}, err
+	}
+	if !commit.MatchString(index.Commit) || len(index.Components) != 12 {
+		return Plan{}, errors.New("invalid official Dev release")
+	}
+	plan, err := FreezeDevPlan(raw, id, index.Commit, []string{"routerforge-core", "routerforge-admin"})
+	if err != nil {
+		return Plan{}, err
+	}
+	for _, pkg := range plan.Packages {
+		if pkg.Version != installedVersion {
+			return Plan{}, errors.New("official IPKs for the installed control version are unavailable")
+		}
+	}
+	return plan, nil
+}
+
 type boundedBytes []byte
 
 func (b *boundedBytes) Write(p []byte) (int, error) { *b = append(*b, p...); return len(p), nil }

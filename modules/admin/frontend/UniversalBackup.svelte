@@ -16,7 +16,7 @@
   let sourceMode = '';
   let wizardStep=1, recoveryBusy=false;
   $: archiveRows=[...fullArchives.map(a=>({a,full:true})),...archives.map(a=>({a,full:false}))].sort((a,b)=>Date.parse(b.a.created_at)-Date.parse(a.a.created_at));
-  function openBackupRow(r){if(r.full)openFullRestore(r.a);else openArchive(r.a,'inspect');}
+  function openBackupRow(r){if(r.full)openSystemRestore(r.a);else openArchive(r.a,'inspect');}
   function verifyBackupRow(r){if(r.full)openFullRestore(r.a);else openArchive(r.a,'verify');}
   function deleteBackupRow(r){if(r.full)void fullDelete(r.a);else void remove(r.a);}
   function wizardBack(){if(busy||loading)return;clearFeedback();if(wizardStep===2){reset();clearKey();fullAck=false;sourceMode='';picker=false;wizardStep=1;}else if(wizardStep>2){wizardStep--;fullAck=false;}}
@@ -80,7 +80,7 @@
       const data=await response.json();if(!response.ok)throw Error(data.error||`HTTP ${response.status}`);return data;
     }catch(e){if(body&&alive){available=false;clearKey();}throw e;}finally{clearTimeout(timeout);if(controller===c)controller=null;}
   }
-  async function update(){const r=await req('status');void refreshCurrentRestore();if(!alive)return;available=true;busy=!!r.busy;job=r.job||{};if(r.archives)archives=r.archives;if(!r.busy){fullArchives=r.full_archives||[];fullStorageError=!!r.full_storage_error;fullAvailable=Array.isArray(r.full_archives)&&!fullStorageError;}if(r.profiles)profiles=r.profiles;if(r.apply_journals)applyJournals=r.apply_journals;if(r.recovery_stages)recoveryStages=r.recovery_stages;if(!r.busy){applyJournalsError=!!r.apply_journals_error;recoveryStagesError=!!r.recovery_stages_error;}storageError=r.storage_error||'';}
+  async function update(){const r=await req('status');await refreshCurrentRestore();if(!alive)return;available=true;busy=!!r.busy;job=r.job||{};if(r.archives)archives=r.archives;if(!r.busy){fullArchives=r.full_archives||[];fullStorageError=!!r.full_storage_error;fullAvailable=Array.isArray(r.full_archives)&&!fullStorageError;}if(r.profiles)profiles=r.profiles;if(r.apply_journals)applyJournals=r.apply_journals;if(r.recovery_stages)recoveryStages=r.recovery_stages;if(!r.busy){applyJournalsError=!!r.apply_journals_error;recoveryStagesError=!!r.recovery_stages_error;}storageError=r.storage_error||'';if(view==='restore'&&job.id===systemJobID&&job.kind==='full-current-prepare-direct'&&job.state==='failed'&&job.error==='BACKUP_INVALID_KEY_OR_ENCRYPTED_ARCHIVE')systemKeyRequired=true;}
   async function discover(){const r=await req('discover');if(!alive)return;presets=r.presets||[];packages=r.packages||[];packageState=r.package_state;try{const data=await getCatalog();if(alive){catalog=data;catalogError='';}}catch(e){if(alive){catalog=null;catalogError=tr('Каталог главной недоступен. Используйте список пакетов или файлы.','Home catalogue unavailable. Use packages or files.');}}}
   let pollTask=null;
   function requestError(e){return e&&e.name==='AbortError'?tr('Ответ сервера не получен вовремя. Проверьте состояние операции в журнале.','The server response timed out. Check the operation status in the journal.'):String(e.message||e);}
@@ -96,14 +96,14 @@
   }
   function poll(){
     ticks++;
-    if(!alive||loading||pollTask||(!busy&&(!active||ticks%6!==0||wizard||importing||selectedArchive||key||view==='schedules')))return;
+    if(!alive||loading||pollTask||(!busy&&(!active||(view!=='restore'&&(ticks%6!==0||wizard||importing||selectedArchive||key||view==='schedules')))))return;
     // Status reads do not disable controls or remove keyboard focus.
     pollTask=(async()=>{
       try{await update();if(alive&&!busy&&!presets.length){await discover();if(alive)await Promise.all([loadMounts(),loadNativeProfiles()]);}}
-      catch(e){if(alive&&!loading)error=requestError(e);}
+      catch(e){if(alive&&!loading){restoreStatusKnown=false;if(!['activation_pending','switching'].includes(currentRestoreState))error=requestError(e);}}
     })().finally(()=>{pollTask=null;});
   }
-  onMount(()=>{void run(async()=>{await update();if(!busy){await discover();await Promise.all([loadMounts(),loadNativeProfiles()])}});timer=setInterval(poll,2500)});
+  onMount(()=>{void run(async()=>{await update();if((restoreStatusKnown&&currentRestoreState!=='idle')||job.kind==='full-current-prepare-direct')view='restore';if(!busy){await discover();await Promise.all([loadMounts(),loadNativeProfiles()])}});timer=setInterval(poll,2500)});
   onDestroy(()=>{alive=false;clearInterval(timer);controller?.abort();uploadXHR?.abort();key='';showKey=false});
   function edit(p,saved=false){profileId=saved?p.id:'';name=p.name;pathText=p.paths.join('\n');notice='';}
   function reset(){profileId='';name='';pathText='';notice='';selectedApps=[];hints=[];omissions=0;}
@@ -124,22 +124,29 @@
     });
   }
   async function fullVerify(preview=false){if(!fullSelected||disabled||(fullVerifyEncrypted&&!validKey))return;await run(async()=>{job=await req(preview?'full-preview':'full-verify',{confirm:preview?'PREVIEW_FULL_BACKUP':'VERIFY_FULL_BACKUP',name:fullSelected.name,key:fullVerifyEncrypted?key:''});busy=true;fullSelected=null;clearKey();view='journal';});}
-  let currentRestoreState='';
+  let currentRestoreState='', restoreStatusKnown=false;
   async function refreshCurrentRestore(){
-    try {const response=await req('full-current-status');if(alive)currentRestoreState=response.state;}
-    catch { /* Keep the last known state while Core/Admin restart. */ }
+    try {const response=await req('full-current-status');if(alive){currentRestoreState=response.state;restoreStatusKnown=typeof response.state==='string'&&response.state.length>0;}}
+    catch { if(alive)restoreStatusKnown=false; /* Keep the last known state while Core/Admin restart. */ }
   }
   async function discardCurrentVolume(){
     if(disabled||!confirm(tr('Удалить подготовленные данные восстановления?','Discard staged recovery data?')))return;
     await run(async()=>{await req('full-current-discard',{confirm:'DISCARD_CURRENT_RESTORE'});await update();await refreshCurrentRestore();});
   }
 
-  async function activateCurrentVolume(){
-    if(disabled||!confirm(tr('Восстановить систему на текущем томе? Версии RouterForge Core и Admin сохранятся для управления восстановлением. Их пользовательские настройки будут восстановлены из копии. Допустимые сторонние стартовые файлы будут принадлежать root. Веб-интерфейс может быть временно недоступен.','Restore the system on this volume? The current RouterForge Core and Admin versions will be retained to manage recovery. Their user settings will be restored from the backup. Eligible third-party startup files will be root-owned. The web interface may be temporarily unavailable.')))return;
-    currentRestoreState='activation_pending';
-    try{await req('full-current-activate',{confirm:'ACTIVATE_CURRENT_RESTORE'});}
-    catch{notice=tr('Соединение прервано или запуск отклонён. Проверьте состояние восстановления.','The connection was interrupted or activation was rejected. Check recovery status.');}
-    await refreshCurrentRestore();
+  async function activateCurrentVolume(fromReady=false){
+    if(disabled||!restoreStatusKnown||!['prepared','activation_pending'].includes(currentRestoreState))return;
+    const explicitReady=fromReady===true&&view==='restore'&&currentRestoreState==='prepared';
+    const expectedState=currentRestoreState,expectedJob=job.id||'';
+    if(!explicitReady&&!confirm(tr('Восстановить систему? Приложения и настройки на текущем накопителе будут заменены данными копии. Версии Core и Admin сохранятся; допустимые сторонние стартовые файлы будут принадлежать root. KeeneticOS не изменится. Веб-интерфейс может временно отключиться.','Restore the system? Apps and settings on the current drive will be replaced by the backup. Core and Admin versions are retained; eligible third-party startup files will be root-owned. KeeneticOS is unchanged. The web interface may briefly disconnect.')))return;
+    await run(async()=>{
+      await update();
+      if(!restoreStatusKnown||busy||currentRestoreState!==expectedState||(explicitReady&&(job.id||'')!==expectedJob))throw Error(tr('Состояние восстановления изменилось. Проверьте результат перед повтором.','Recovery state changed. Check the result before retrying.'));
+      currentRestoreState='activation_pending';
+      try{await req('full-current-activate',{confirm:'ACTIVATE_CURRENT_RESTORE'});}
+      catch{notice=tr('Соединение прервано или запуск отклонён. Состояние обновится автоматически.','The connection was interrupted or activation was rejected. Status will refresh automatically.');}
+      await refreshCurrentRestore();
+    });
   }
   async function forgetCurrentVolume(){
     if(disabled||!confirm(tr('Удалить страховочную копию предыдущего дерева?','Delete the safety copy of the previous tree?')))return;
@@ -152,6 +159,84 @@
     if(!confirm(tr('Подготовить полную копию на текущем томе? Для безопасного запуска допустимые сторонние стартовые файлы с владельцем не root будут подготовлены с владельцем root. Исходный архив и работающая система не изменятся.', 'Prepare a full recovery on this volume? For safe startup, eligible third-party startup files owned by non-root users will be staged with root ownership. The original archive and running system will not be changed.')))return;
     await run(async()=>{job=await req('full-current-prepare',{confirm:'PREPARE_CURRENT_RESTORE',name:full.archive.name,digest:full.sha256,key:full.format.encrypted?key:''});busy=true;clearKey();view='journal';});
   }
+
+  // The simple workflow delegates verify/import + preparation to one backend
+  // job. The only destructive request is the separately confirmed activation.
+  let systemSource='local',systemArchive='',systemExternalRows=[],systemKeyRequired=false,systemJobID='',systemLoadingCopies=false;
+  $: systemRows=systemSource==='local'?fullArchives:systemExternalRows;
+  $: systemCopy=systemRows.find(a=>a.name===systemArchive);
+  $: systemEncrypted=systemSource==='computer'?!!uploadFormat?.encrypted:systemCopy?.format?.encrypted===true||systemKeyRequired;
+  $: systemUnknownKey=systemSource!=='computer'&&!!systemCopy&&typeof systemCopy.format?.encrypted!=='boolean'&&!systemKeyRequired;
+  $: systemFileReady=!!uploadFile&&uploadFile.size>0&&uploadFile.size<=maxUploadBytes&&uploadFile.name.toLowerCase().endsWith('.rff')&&!!uploadFormat?.label?.startsWith('RFF');
+  $: systemReady=(systemSource==='computer'?systemFileReady:!!systemCopy)&&(systemEncrypted?validKey:!key||validKey);
+  function systemCopyTitle(a){
+    const date=new Date(a.created_at);
+    const label=Number.isFinite(date.getTime())?date.toLocaleString(locale==='ru'?'ru-RU':'en-GB',{day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit'}):a.name;
+    return `${label} · ${bytes(a.size)}${a.format?.encrypted===true?' · '+tr('с ключом','encrypted'):''}`;
+  }
+  async function readSystemCopies(source){
+    systemExternalRows=[];systemArchive='';systemKeyRequired=false;clearKey();
+    if(source==='local'||source==='computer')return;
+    systemLoadingCopies=true;
+    try{
+      const rows=await req('external-archives?'+new URLSearchParams(destination(source)));
+      if(alive&&view==='restore'&&systemSource===source)systemExternalRows=(Array.isArray(rows)?rows:[]).filter(a=>typeof a.name==='string'&&a.name.endsWith('.rff')&&a.size>0&&a.size<=maxUploadBytes).sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
+    }finally{systemLoadingCopies=false;}
+  }
+  function chooseSystemSource(source){
+    systemSource=source;systemArchive='';systemJobID='';systemKeyRequired=false;uploadFile=null;uploadFormat=null;clearKey();clearFeedback();
+    void run(()=>readSystemCopies(source));
+  }
+  function chooseSystemArchive(name){systemArchive=name;systemJobID='';systemKeyRequired=false;clearKey();clearFeedback();}
+  function openSystemRestore(a=null){
+    switchView('restore');systemSource='local';systemArchive='';systemExternalRows=[];systemKeyRequired=false;systemJobID='';uploadFile=null;uploadFormat=null;
+    void run(async()=>{
+      await update();if(!alive||view!=='restore'||busy||!restoreStatusKnown||currentRestoreState!=='idle')return;
+      if(a){if(fullArchives.some(x=>x.name===a.name))systemArchive=a.name;return;}
+      if(fullArchives.length)return;
+      await Promise.all([loadMounts(),loadNativeProfiles()]);
+      if(!alive||view!=='restore')return;
+      const sources=mounts.filter(m=>m.same_filesystem!==true);
+      systemSource=nativeProfiles.length?'nas:'+nativeProfiles[0].id:(sources.length?sources[0].id:'computer');
+      await readSystemCopies(systemSource);
+    });
+  }
+  async function startSystemPreparation(){
+    if(disabled||!systemReady||!restoreStatusKnown||currentRestoreState!=='idle')return;
+    const source=systemSource, chosen=systemCopy, file=uploadFile;
+    let recoveryKey=(systemEncrypted||systemUnknownKey)?key:'';
+    await run(async()=>{
+      try{
+        await update();
+        if(!alive||!active||view!=='restore')return;
+        if(busy||!restoreStatusKnown||currentRestoreState!=='idle')throw Error(tr('Сначала завершите предыдущую операцию восстановления.','Finish the previous recovery operation first.'));
+        let body={confirm:'PREPARE_SELECTED_FULL_RESTORE',key:recoveryKey};
+        if(source==='computer'){
+          uploading=true;
+          try{
+            const uploaded=await uploadRequest(file,recoveryKey);
+            if(!alive||!active||view!=='restore')return;
+            if(!uploaded.full?.archive?.name||uploaded.state!=='full_verified'||uploaded.full.format?.encrypted!==(recoveryKey!==''))throw Error(tr('Выберите полную резервную копию RFF.','Choose a full RFF backup.'));
+            body={...body,name:uploaded.full.archive.name};
+            // Retain the imported copy for a retry without another PC upload.
+            systemSource='local';systemArchive=body.name;uploadFile=null;uploadFormat=null;
+            await update();
+            if(busy||!restoreStatusKnown||currentRestoreState!=='idle')throw Error(tr('Состояние восстановления изменилось.','Recovery state changed.'));
+          }finally{uploading=false;uploadXHR=null;}
+        }else{
+          if(!chosen?.name)throw Error(tr('Выберите копию.','Choose a backup.'));
+          body={...body,name:chosen.name,...(source==='local'?{}:{...destination(source),size:chosen.size})};
+        }
+        if(!alive||!active||view!=='restore')return;
+        job=await req('full-current-prepare-direct',body);
+        systemJobID=job.id;busy=true;
+      }finally{recoveryKey='';clearKey();}
+    });
+  }
+  function simpleProgressLabel(uploading,phase){
+    return uploading?tr('Загружаем копию с компьютера','Uploading the backup from your computer'):phase==='receive'?tr('Получаем копию из хранилища','Receiving your backup'):phase==='verify'?tr('Проверяем резервную копию','Checking your backup'):tr('Готовим приложения и настройки','Preparing apps and settings');
+  }
+  function simpleFailure(code){return ({BACKUP_INVALID_KEY_OR_ENCRYPTED_ARCHIVE:tr('Копия защищена ключом, либо ключ неверный. Укажите ключ восстановления и повторите.','The backup needs a recovery key, or the key was incorrect. Enter it and retry.'),BACKUP_CURRENT_RESTORE_PENDING:tr('Сначала завершите предыдущее восстановление.','Finish the previous recovery first.'),BACKUP_CURRENT_JOURNAL_UNAVAILABLE:tr('Не удаётся прочитать состояние восстановления. Обновите страницу.','Cannot read the recovery status. Refresh the page.')})[code]||fullError(code);}
 
   async function fullStage(){
     const full=job.full;
@@ -303,7 +388,7 @@
   {#if error}<p class="err" role="alert">{error}{#if !available} · {tr('Обновите состояние перед повтором.','Refresh state before retrying.')}{/if}</p>{/if}
   {#if storageError}<p class="err" role="alert">{storageError}</p>{/if}
   {#if notice}<p class="notice" role="status">{notice}</p>{/if}
-  {#if job.id && view!=='journal' && view!=='entware' && (busy||job.state==='failed')}<div class="ubr-operation choice" role="status"><div class="head"><div><strong>{busy?tr('Операция выполняется','Operation running'):tr('Последняя операция','Last operation')}</strong><small>{busy&&job.kind?.startsWith('full-')?fullPhase(job.phase):stateName(job.state)} · {job.entries||0} {tr('объектов','entries')} · {bytes(job.bytes)}</small></div><button class="button" disabled={loading} onclick={()=>switchView('journal')}>{tr('Подробности','Details')}</button></div>{#if busy}<progress aria-label={tr('Операция выполняется','Operation running')}></progress>{/if}</div>{/if}
+  {#if job.id && view!=='journal' && view!=='entware' && view!=='restore' && (busy||job.state==='failed')}<div class="ubr-operation choice" role="status"><div class="head"><div><strong>{busy?tr('Операция выполняется','Operation running'):tr('Последняя операция','Last operation')}</strong><small>{busy&&job.kind?.startsWith('full-')?fullPhase(job.phase):stateName(job.state)} · {job.entries||0} {tr('объектов','entries')} · {bytes(job.bytes)}</small></div><button class="button" disabled={loading} onclick={()=>switchView('journal')}>{tr('Подробности','Details')}</button></div>{#if busy}<progress aria-label={tr('Операция выполняется','Operation running')}></progress>{/if}</div>{/if}
   {#if wizard}
     <div class="wizard ubr-create ubr-flow" data-testid="backup-wizard">
       <div class="head"><div><strong class="ubr-flow-title">{creatingScheduleProfile?tr('Набор для расписания','Backup schedule selection'):tr('Новая резервная копия','New backup')}</strong>{#if !creatingScheduleProfile}<small>{tr('Шаг','Step')} {wizardStep} / 4</small>{/if}</div><button class="button" disabled={loading} onclick={()=>creatingScheduleProfile?switchView('schedules'):closeWizard()}>{tr('Закрыть','Close')}</button></div>
@@ -380,21 +465,48 @@
       {/if}
     </div>
   {:else if view==='overview'}
-    <BackupHub {locale} rows={archiveRows} {available} storageOK={available&&!storageError&&!fullStorageError} {disabled} uploadDisabled={disabled||archives.length>=16} onCreate={()=>newBackup()} onRestore={()=>switchView('restore')} onAll={()=>switchView('archives')} onUpload={openImport} onOpen={openBackupRow} onDownload={download} onVerify={verifyBackupRow} onExport={r=>{if(r.full){openFullRestore(r.a);fullExporting=true;}else openArchive(r.a,'export');}} onDelete={deleteBackupRow}/>
+    <BackupHub {locale} rows={archiveRows} {available} storageOK={available&&!storageError&&!fullStorageError} {disabled} uploadDisabled={disabled||archives.length>=16} onCreate={()=>newBackup()} onRestore={()=>openSystemRestore()} onAll={()=>switchView('archives')} onUpload={openImport} onOpen={openBackupRow} onFiles={r=>openFullRestore(r.a)} onDownload={download} onVerify={verifyBackupRow} onExport={r=>{if(r.full){openFullRestore(r.a);fullExporting=true;}else openArchive(r.a,'export');}} onDelete={deleteBackupRow}/>
   {:else if view==='restore'}
-    <div class="wizard ubr-flow"><div class="head"><div><strong class="ubr-flow-title">{tr('Восстановление из резервной копии','Recover from backup')}</strong><small>{tr('Что хотите вернуть?','What would you like to recover?')}</small></div><button class="button" onclick={()=>switchView('overview')}>{tr('Назад','Back')}</button></div>
-      <div class="ubr-choice-grid">
-        <button class="ubr-choice-card" disabled={disabled} onclick={()=>switchView('archives')}><BackupIcon name="folder" size={24}/><span><strong>{tr('Файлы и данные приложений','Files and application data')}</strong><small>{tr('Выберите сохранённую копию или загрузите свою.','Choose a saved backup or upload your own.')}</small></span><BackupIcon name="chevron" size={17}/></button>
-        <button class="ubr-choice-card" disabled={disabled} onclick={()=>switchView('entware')}><BackupIcon name="restore" size={24}/><span><strong>{tr('Подготовить восстановление системы','Prepare system recovery')}</strong><small>{tr('Проверить полную копию и развернуть файлы на отдельном накопителе.','Verify a full backup and prepare files on a separate drive.')}</small></span><BackupIcon name="chevron" size={17}/></button>
-      </div>
-      <small>{tr('Перед записью данных копия проверяется. Изменения требуют отдельного подтверждения.','The backup is checked before data is written. Changes require separate confirmation.')}</small>
+    <div class="wizard ubr-flow ubr-simple-restore" data-testid="simple-restore">
+      <div class="head"><div><strong class="ubr-flow-title">{tr('Восстановить систему','Restore system')}</strong><small>{tr('Верните приложения, настройки и данные из полной резервной копии.','Recover apps, settings and data from a full backup.')}</small></div><button class="button" disabled={loading||busy} onclick={()=>switchView('overview')}>{tr('Назад','Back')}</button></div>
+      {#if busy||uploading}
+        <div class="choice" role="status"><strong>{simpleProgressLabel(uploading,job.phase)}</strong><small>{tr('RouterForge всё проверит и подготовит автоматически. Действующая система пока не меняется.','RouterForge checks and prepares everything automatically. Your live system is not changed yet.')}</small>
+          {#if uploading}<progress max={uploadTotal||1} value={uploadLoaded} aria-label={tr('Загрузка копии','Uploading backup')}></progress><small>{bytes(uploadLoaded)} / {bytes(uploadTotal)}</small><button class="button" onclick={()=>uploadXHR?.abort()}>{tr('Отменить','Cancel')}</button>
+          {:else}<progress aria-label={tr('Подготовка восстановления','Preparing recovery')}></progress><small>{bytes(job.bytes)}{#if job.bytes_per_second} · {bytes(job.bytes_per_second)}/s{/if}</small><button class="button" disabled={loading||job.state==='cancelling'} onclick={cancel}>{tr('Отменить','Cancel')}</button>{/if}
+        </div>
+      {:else if !restoreStatusKnown}
+        <div class="choice" role="status"><strong>{tr('Проверяем состояние восстановления','Checking recovery status')}</strong><small>{tr('При временном отключении роутера состояние обновится автоматически.','If the router disconnects temporarily, status will refresh automatically.')}</small></div>
+      {:else if currentRestoreState==='prepared'}
+        <div class="choice" role="status"><strong>{tr('Всё готово к восстановлению','Ready to restore')}</strong><small>{tr('Копия проверена. RouterForge вернёт приложения и настройки и сам перезапустит службы. Текущие данные будут заменены; настройки KeeneticOS останутся прежними.','The backup is verified. RouterForge will restore apps and settings and restart services. Current data will be replaced; KeeneticOS settings are unchanged.')}</small>{#if job.kind==='full-current-prepare-direct'&&job.full?.archive}<small>{systemCopyTitle(job.full.archive)}</small>{/if}<small>{tr('Версии Core и Admin сохраняются. Допустимые сторонние стартовые файлы будут принадлежать root.','Core and Admin versions are retained. Eligible third-party startup files will be root-owned.')}</small><button class="button primary" disabled={disabled} onclick={()=>activateCurrentVolume(true)}>{tr('Восстановить систему','Restore system')}</button><button class="button" disabled={disabled} onclick={discardCurrentVolume}>{tr('Отменить подготовку','Discard preparation')}</button></div>
+      {:else if ['activation_pending','switching'].includes(currentRestoreState)}
+        <div class="choice" role="status"><strong>{tr('Восстанавливаем систему','Restoring system')}</strong><progress aria-label={tr('Восстановление','Recovery')}></progress><small>{tr('Не выключайте роутер. Интерфейс может временно отключиться и обновится после переподключения.','Do not power off the router. The interface may disconnect temporarily and will update after reconnection.')}</small>{#if currentRestoreState==='activation_pending'}<details><summary>{tr('Если запуск не начался','If recovery did not start')}</summary><button class="button" disabled={disabled} onclick={activateCurrentVolume}>{tr('Повторить запуск','Retry activation')}</button></details>{/if}</div>
+      {:else if ['restored','rolled_back','restored_unverified','rolled_back_unverified'].includes(currentRestoreState)}
+        <div class="choice" role="status"><strong>{currentRestoreState.startsWith('restored')?tr('Система восстановлена','System restored'):tr('Прежняя система возвращена','Previous system recovered')}</strong><small>{tr('Проверьте приложения и настройки. Страховочная копия сохранена.','Check your apps and settings. The safety copy is retained.')}</small>{#if currentRestoreState.endsWith('_unverified')}<small class="warning">{tr('RouterForge работает, но не все сторонние службы имеют проверяемый статус. Проверьте их перед удалением страховочной копии.','RouterForge is running, but not every third-party service has a verifiable status. Check them before deleting the safety copy.')}</small>{/if}<button class="button primary" onclick={()=>switchView('overview')}>{tr('Готово','Done')}</button><details><summary>{tr('Страховочная копия','Safety copy')}</summary><button class="button" disabled={disabled} onclick={forgetCurrentVolume}>{tr('Удалить страховочную копию','Delete safety copy')}</button></details></div>
+      {:else if currentRestoreState==='recovery_required'}
+        <div class="choice" role="alert"><strong class="err">{tr('Восстановление прервано','Recovery interrupted')}</strong><small>{tr('Данные для восстановления сохранены. Не удаляйте их и не запускайте повторное восстановление.','Recovery data is retained. Do not remove it or start another recovery.')}</small><button class="button" onclick={()=>switchView('journal')}>{tr('Подробности','Details')}</button></div>
+      {:else if ['incomplete','activation_failed'].includes(currentRestoreState)}
+        <div class="choice" role="alert"><strong>{tr('Восстановление не началось','Recovery did not start')}</strong><small>{tr('Действующая система не заменена. Отмените незавершённую подготовку перед повтором.','The live system was not replaced. Discard the incomplete preparation before retrying.')}</small><button class="button" disabled={disabled} onclick={discardCurrentVolume}>{tr('Отменить подготовку','Discard preparation')}</button></div>
+      {:else if currentRestoreState==='idle'}
+        <label>{tr('Где находится копия?','Where is your backup?')}<select bind:value={systemSource} disabled={disabled} onchange={(e)=>chooseSystemSource(e.currentTarget.value)}><option value="local">{tr('На роутере','On the router')}</option><option value="computer">{tr('На компьютере','On your computer')}</option>{#each nativeProfiles as p (p.id)}<option value={'nas:'+p.id}>{p.name} · NAS</option>{/each}{#each otherMounts as m (m.id)}<option value={m.id}>{m.label||m.point} · USB / SMB</option>{/each}</select></label>
+        {#if !nativeProfiles.length}<button class="button" disabled={disabled} onclick={()=>switchView('storage')}>{tr('Подключить сетевое хранилище','Connect network storage')}</button>{/if}
+        {#if systemSource==='computer'}<label>{tr('Резервная копия','Backup file')}<input type="file" accept=".rff" disabled={disabled} onchange={selectUpload}/></label>{#if uploadFile&&!systemFileReady}<small class="warning">{tr('Выберите полную копию RFF поддерживаемого размера.','Choose a full RFF backup of a supported size.')}</small>{/if}
+        {:else if systemLoadingCopies||loading}<small role="status">{tr('Ищем резервные копии…','Finding backups…')}</small>
+        {:else if systemRows.length}<label>{tr('Какую копию восстановить?','Which backup should be restored?')}<select bind:value={systemArchive} disabled={disabled} onchange={(e)=>chooseSystemArchive(e.currentTarget.value)}><option value="">{tr('Выберите дату копии','Choose the backup date')}</option>{#each systemRows as a (a.name)}<option value={a.name}>{systemCopyTitle(a)}</option>{/each}</select></label>
+        {:else}<small>{tr('Полные копии не найдены. Выберите другое хранилище или файл с компьютера.','No full backups found. Choose another storage location or a file from your computer.')}</small>{/if}
+        {#if systemEncrypted}<label>{tr('Ключ восстановления','Recovery key')}<input type="password" maxlength="64" autocomplete="off" bind:value={key} disabled={disabled}/></label>
+        {:else if systemUnknownKey}<details><summary>{tr('Копия защищена ключом?','Is the backup encrypted?')}</summary><label>{tr('Ключ восстановления','Recovery key')}<input type="password" maxlength="64" autocomplete="off" bind:value={key} disabled={disabled}/></label></details>{/if}
+        <small>{tr('Мы проверим копию и подготовим систему. До окончательного подтверждения ничего не будет заменено.','We will verify the backup and prepare the system. Nothing will be replaced until you confirm.')}</small>
+        <button class="button primary" disabled={disabled||!systemReady} onclick={startSystemPreparation}>{tr('Продолжить','Continue')}</button>
+        <details class="ubr-advanced"><summary>{tr('Другие варианты восстановления','Other recovery options')}</summary><div class="stack"><button class="button" disabled={disabled} onclick={()=>switchView('archives')}>{tr('Восстановить отдельные файлы','Recover individual files')}</button><button class="button" disabled={disabled} onclick={()=>switchView('entware')}>{tr('Подготовить отдельный накопитель','Prepare a separate drive')}</button><button class="button" disabled={disabled} onclick={()=>switchView('storage')}>{tr('Настроить хранилище NAS','Configure NAS storage')}</button></div></details>
+      {:else}<small class="warning">{tr('Неизвестное состояние восстановления. Обновите страницу.','Unknown recovery state. Refresh the page.')}</small>{/if}
+      {#if !busy&&!uploading&&job.kind==='full-current-prepare-direct'&&job.state==='failed'}<div class="choice" role="alert"><strong>{simpleFailure(job.error)}</strong>{#if job.error_detail}<details><summary>{tr('Технические сведения','Technical details')}</summary><code>{job.error_detail}</code></details>{/if}{#if currentRestoreState==='idle'&&job.full?.archive?.name&&systemSource!=='local'}<button class="button" disabled={disabled} onclick={()=>openSystemRestore(job.full.archive)}>{tr('Повторить с сохранённой копией','Retry with the saved copy')}</button>{/if}</div>{/if}
     </div>
   {:else if view==='entware'}
     <div class="head"><button class="button" disabled={recoveryBusy} onclick={()=>switchView('restore')}>{tr('Назад к восстановлению','Back to recovery')}</button></div>
     <RFFRecovery {locale} bind:operationBusy={recoveryBusy}/>
   {:else if view==='archives'}
     {#if !importing&&!fullSelected&&!selectedArchive}
-      <BackupHub mode="archives" {locale} rows={archiveRows} {available} storageOK={available&&!storageError&&!fullStorageError} {disabled} uploadDisabled={disabled||archives.length>=16} onCreate={()=>newBackup()} onRestore={()=>switchView('restore')} onAll={()=>switchView('archives')} onUpload={openImport} onOpen={openBackupRow} onDownload={download} onVerify={verifyBackupRow} onExport={r=>{if(r.full){openFullRestore(r.a);fullExporting=true;}else openArchive(r.a,'export');}} onDelete={deleteBackupRow}/>
+      <BackupHub mode="archives" {locale} rows={archiveRows} {available} storageOK={available&&!storageError&&!fullStorageError} {disabled} uploadDisabled={disabled||archives.length>=16} onCreate={()=>newBackup()} onRestore={()=>openSystemRestore()} onAll={()=>switchView('archives')} onUpload={openImport} onOpen={openBackupRow} onFiles={r=>openFullRestore(r.a)} onDownload={download} onVerify={verifyBackupRow} onExport={r=>{if(r.full){openFullRestore(r.a);fullExporting=true;}else openArchive(r.a,'export');}} onDelete={deleteBackupRow}/>
     {:else}
       <div class="head"><button class="button" disabled={loading||uploading} onclick={()=>switchView('archives')}>{tr('Назад к копиям','Back to backups')}</button></div>
     {/if}
@@ -403,7 +515,7 @@
      {#if fullSelected}
        <div class="wizard ubr-restore-wizard ubr-flow">
          <div class="head"><strong>{fullExporting?tr('Копировать полную копию','Copy full backup'):tr('Восстановление файлов из полной копии','Recover files from full backup')}</strong><button class="button" disabled={loading} onclick={()=>{closeWizard();}}>{tr('Закрыть','Close')}</button></div>
-         {#if !fullExporting}<div class="choice"><strong>{tr('Сначала проверим архив','First, verify the archive')}</strong><small>{tr('После проверки можно просмотреть содержимое и извлечь файлы в закрытый каталог на текущем Entware. Действующие файлы и службы не изменяются.','After verification, you can preview the contents and extract files into a private directory on the current Entware volume. Live files and services are not changed.')}</small><small class="warning">{tr('Этот сценарий восстанавливает файлы. Подготовка данных для новой системы находится в разделе «Восстановить».','This workflow recovers files. To prepare data for a new system, use Recover.')}</small></div>{/if}
+         {#if !fullExporting}<div class="choice"><strong>{tr('Сначала проверим архив','First, verify the archive')}</strong><small>{tr('После проверки можно просмотреть содержимое и извлечь файлы в закрытый каталог на текущем Entware. Действующие файлы и службы не изменяются.','After verification, you can preview the contents and extract files into a private directory on the current Entware volume. Live files and services are not changed.')}</small><small class="warning">{tr('Для восстановления всей системы используйте главный экран «Восстановить».','To restore the entire system, use Recover on the main screen.')}</small></div>{/if}
          <small>{fullSelected.name}</small>
          {#if fullSelected.format}<small>RFF v{fullSelected.format.version||2} · {fullSelected.format.encrypted?tr('Зашифрован','Encrypted'):tr('Без шифрования','Unencrypted')}</small>{:else}<label class="check"><input type="checkbox" bind:checked={fullVerifyEncrypted} onchange={clearKey}/>{tr('Архив зашифрован','Archive is encrypted')}</label>{/if}
          {#if fullVerifyEncrypted}<label>{tr('Файл ключа восстановления','Recovery key file')}<input type="file" accept=".txt" disabled={disabled} onchange={readFullKey}/></label><details><summary>{tr('Ввести ключ вручную','Enter key manually')}</summary><input aria-label={tr('Ключ восстановления','Recovery key')} type="password" autocomplete="off" bind:value={key} maxlength="64" disabled={disabled}/></details>{/if}

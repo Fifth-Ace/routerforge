@@ -12,6 +12,7 @@
   export let onAll=()=>{};
   export let onUpload=()=>{};
   export let onOpen=()=>{};
+  export let onFiles=()=>{};
   export let onDownload=()=>{};
   export let onVerify=()=>{};
   export let onExport=()=>{};
@@ -34,12 +35,13 @@
     </div>
     <span class="archive-size">{size(r.a.size)}</span>
     <div class="archive-actions">
-      {#if !compact}<button class="button" disabled={disabled} onclick={()=>onOpen(r)}>{tr('Восстановить файлы','Recover files')}</button>{/if}
+      {#if !compact}<button class="button" disabled={disabled} onclick={()=>onOpen(r)}>{r.full?tr('Восстановить систему','Restore system'):tr('Восстановить файлы','Recover files')}</button>{/if}
       <button class="button icon-action" title={tr('Скачать на компьютер','Download to computer')} aria-label={tr('Скачать на компьютер','Download to computer')} disabled={disabled} onclick={()=>onDownload(r.a)}><BackupIcon name="download" size={17}/></button>
       {#if !compact}<button class="button icon-action" title={tr('Другие действия','More actions')} aria-label={tr('Другие действия','More actions')} aria-expanded={menu===r.a.name} onclick={()=>menu=menu===r.a.name?'':r.a.name}><BackupIcon name="more" size={18}/></button>{/if}
     </div>
     {#if !compact&&menu===r.a.name}
       <div class="archive-menu">
+        {#if r.full}<button class="button" disabled={disabled} onclick={()=>{menu='';onFiles(r);}}>{tr('Восстановить файлы','Recover files')}</button>{/if}
         <button class="button" disabled={disabled} onclick={()=>{menu='';onVerify(r);}}>{tr('Проверить копию','Verify backup')}</button>
         <button class="button" disabled={disabled} onclick={()=>{menu='';onExport(r);}}>{tr('Копировать в другое хранилище','Copy to another storage')}</button>
         <button class="button" disabled={disabled} onclick={()=>{menu='';onDelete(r);}}>{tr('Удалить копию','Delete backup')}</button>
@@ -62,7 +64,7 @@
     </div>
     <div class="primary-actions">
       <button class="hub-action featured" disabled={disabled} onclick={onCreate}><span class="action-icon"><BackupIcon name="archive" size={26}/></span><span><strong>{tr('Создать копию','Create backup')}</strong><small>{tr('Сохранить все приложения или только нужные данные.','Save all applications or just the data you need.')}</small></span><BackupIcon name="chevron" size={18}/></button>
-      <button class="hub-action" disabled={disabled} onclick={onRestore}><span class="action-icon"><BackupIcon name="restore" size={26}/></span><span><strong>{tr('Восстановить','Recover')}</strong><small>{tr('Вернуть данные из сохранённой копии.','Recover data from a saved backup.')}</small></span><BackupIcon name="chevron" size={18}/></button>
+      <button class="hub-action" disabled={disabled} onclick={onRestore}><span class="action-icon"><BackupIcon name="restore" size={26}/></span><span><strong>{tr('Восстановить','Recover')}</strong><small>{tr('Выбрать копию и вернуть систему.','Choose a backup and restore the system.')}</small></span><BackupIcon name="chevron" size={18}/></button>
     </div>
     <div class="list-heading"><h3>{tr('Последние копии','Recent backups')}</h3><button class="text-action" onclick={onAll}>{tr('Все копии','All backups')} <BackupIcon name="chevron" size={15}/></button></div>
     <div class="backup-list">{#each rows.slice(0,3) as r (r.a.name)}{@render archiveRow(r,true)}{:else}<div class="empty-state">{tr('Здесь появятся созданные копии.','Your backups will appear here.')}</div>{/each}</div>

@@ -116,7 +116,7 @@ func (s *universalBackupService) register(mux *http.ServeMux) {
 	mux.HandleFunc(universalBackupAPI+"/full-current-discard", mutationOnly(s.discardCurrentRestore))
 	mux.HandleFunc(universalBackupAPI+"/full-current-activate", mutationOnly(s.activateCurrentRestore))
 	mux.HandleFunc(universalBackupAPI+"/full-current-forget", mutationOnly(s.forgetCurrentRestore))
-	for _, op := range []string{"full-capture", "full-verify", "full-preview", "full-stage", "full-current-prepare", "full-delete", "full-export", "full-import"} {
+	for _, op := range []string{"full-capture", "full-verify", "full-preview", "full-stage", "full-current-prepare", "full-current-prepare-direct", "full-delete", "full-export", "full-import"} {
 		op := op
 		mux.HandleFunc(universalBackupAPI+"/"+op, mutationOnly(func(w http.ResponseWriter, r *http.Request) { s.fullAction(w, r, op) }))
 	}
@@ -578,7 +578,7 @@ func (s *universalBackupService) discardCurrentRestore(w http.ResponseWriter, r 
 		writeJSON(w, 409, map[string]string{"error": "BACKUP_CURRENT_DISCARD_UNSAFE"})
 		return
 	}
-	if s.job.Kind == "full-current-prepare" {
+	if s.job.Kind == "full-current-prepare" || s.job.Kind == "full-current-prepare-direct" {
 		s.job = universalBackupJob{}
 	}
 	writeJSON(w, 200, map[string]string{"state": "idle"})

@@ -73,7 +73,7 @@ class Fixture:
             self.reply(route,{'profiles':self.storage_profiles})
             return
         if op=='external-archives':
-            if parse_qs(u.query) != {'mount_id': [MID]}:
+            if parse_qs(u.query) not in ({'mount_id': [MID]}, {'storage_profile_id':['1'*64]}):
                 self.unexpected.append('mounted archive list contract mismatch')
                 self.reply(route,{'error':'FIXTURE_PAYLOAD_INVALID'},400)
                 return
@@ -106,6 +106,10 @@ class Fixture:
         if op=='status' and self.job.get('kind')=='full-capture' and getattr(self,'capture_polls',0)<2:
             self.capture_polls=getattr(self,'capture_polls',0)+1
             self.reply(route,{'busy':True,'job':{**self.job,'state':'running','phase':'capture','entries':128,'bytes':31457280},'archives':self.archives,'full_archives':self.full,'profiles':self.profiles,'apply_journals':[],'recovery_stages':[]});return
+        if op=='status' and self.job.get('kind')=='full-current-prepare-direct' and getattr(self,'direct_polls',0)<2:
+            self.direct_polls+=1
+            self.reply(route,{'busy':True,'job':{**self.job,'state':'running','phase':'receive' if self.direct_polls==1 else 'prepare','bytes':1048576}})
+            return
         if op=='full-current-status':
             self.reply(route,{'state':getattr(self,'current_volume','idle')})
             return
@@ -133,6 +137,20 @@ class Fixture:
             self.job={'id':'7'*32,'kind':op,'state':'full_verified','full':self.full_result,
                       'full_preview':{'Sample':[],'Total':0,'ExcludedTmp':True}}
             self.reply(route,{'id':self.job['id'],'kind':op,'state':'running'},202)
+            return
+        if op=='full-current-prepare-direct':
+            expected=getattr(self,'expected_direct',None)
+            if method!='POST' or expected is None or body!=expected or getattr(self,'current_volume','idle')!='idle':
+                self.unexpected.append('simple current-volume preparation contract');self.reply(route,{},400);return
+            self.direct_polls=0
+            self.counter+=1
+            ident=format(self.counter+4096,'032x')
+            if getattr(self,'direct_requires_key',False) and not body.get('key'):
+                self.job={'id':ident,'kind':op,'state':'failed','phase':'verify','error':'BACKUP_INVALID_KEY_OR_ENCRYPTED_ARCHIVE'}
+            else:
+                self.current_volume='prepared'
+                self.job={'id':ident,'kind':op,'state':'current_prepared','phase':'complete','full':self.full_result}
+            self.reply(route,{'id':ident,'kind':op,'state':'running','phase':'prepare'},202)
             return
         if op=='full-current-prepare':
             if body!={'confirm':'PREPARE_CURRENT_RESTORE','name':FULL['name'],'digest':DIGEST,'key':''}:
@@ -260,7 +278,7 @@ export default {
         if (req.method !== 'POST' ||
             req.headers['content-type'] !== 'application/octet-stream' ||
             req.headers['x-routerforge-backup-upload'] !== 'IMPORT_BACKUP_UPLOAD' ||
-            req.headers['x-routerforge-backup-format'] !== 'recovery-rff') {
+            !['recovery-rff','auto'].includes(req.headers['x-routerforge-backup-format'])) {
           res.writeHead(400).end(JSON.stringify({error:'FIXTURE_PAYLOAD_INVALID'}));
           return;
         }
@@ -270,10 +288,11 @@ export default {
           setTimeout(() => {
             const complete = bytes === 262144;
             res.writeHead(complete ? 200 : 400, {'content-type':'application/json'});
-            res.end(JSON.stringify(complete ? {
-              id:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-              worker_format:{version:2,encrypted:false,compression:'zstd',profile:'balanced'}
-            } : {error:'FIXTURE_PAYLOAD_INVALID'}));
+            const format={version:2,encrypted:false,compression:'zstd',profile:'balanced'};
+            const full={archive:{name:'backup-'+'1'.repeat(32)+'.rff',size:211183206,created_at:'2026-12-10T00:31:43+03:00'},format,sha256:'c'.repeat(64),bytes:401709466};
+            res.end(JSON.stringify(complete ? (req.headers['x-routerforge-backup-format']==='auto' ? {
+              id:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',kind:'full-import',state:'full_verified',full
+            } : {id:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',worker_format:format}) : {error:'FIXTURE_PAYLOAD_INVALID'}));
           }, 600);
         });
       });
@@ -327,7 +346,7 @@ def acceptance(repo, evidence, node, chrome):
                 button(page,'Полные').click();expect(page.get_by_test_id('backup-row')).to_have_count(3);button(page,'Выборочные').click();expect(page.get_by_test_id('backup-row')).to_have_count(1);button(page,'Все').click();check('archive type filters')
                 page.get_by_role('textbox',name='Поиск копий').fill('111111');expect(page.get_by_test_id('backup-row')).to_have_count(1);page.get_by_role('textbox',name='Поиск копий').fill('');check('archive search')
                 page.get_by_test_id('backup-row').first.get_by_role('button',name='Другие действия').click();expect(button(page,'Проверить копию')).to_be_visible();check('archive advanced actions')
-                page.get_by_test_id('backup-row').first.get_by_role('button',name='Восстановить файлы').click();expect(page.locator('.ubr-restore-wizard')).to_be_visible();check('existing full-file recovery route')
+                page.get_by_test_id('backup-row').first.get_by_role('button',name='Восстановить файлы',exact=True).click();expect(page.locator('.ubr-restore-wizard')).to_be_visible();check('existing full-file recovery route')
                 button(page,'Проверить и открыть содержимое').click()
                 button(page,'Подготовить для текущего тома').click()
                 expect(page.get_by_text('Дерево и пакеты управления проверены. Для переключения подтвердите восстановление.',exact=True)).to_be_visible(timeout=30000)
@@ -336,6 +355,7 @@ def acceptance(repo, evidence, node, chrome):
                 expect(button(page,'Удалить подготовку')).to_have_count(0)
                 check('current-volume prepare and discard API contracts')
                 fixture.current_volume='prepared'
+                button(page,'Обновить',True).click()
                 button(page,'Восстановить полную копию').click()
                 expect(page.get_by_text('Система восстановлена',exact=True)).to_be_visible(timeout=30000)
                 snap(page,'02c-current-volume-restored-ru')
@@ -360,6 +380,77 @@ def acceptance(repo, evidence, node, chrome):
                 expect(button(page,'Удалить подготовку')).to_be_visible()
                 check('current-volume terminal activation failure')
                 fixture.current_volume='idle'
+                fixture.job={}
+                page.reload();expect(page.get_by_role('button',name=re.compile('^Создать копию')).first).to_be_enabled(timeout=30000)
+                button(page,'Восстановить',False).first.click()
+                simple=page.get_by_test_id('simple-restore');expect(simple).to_be_visible()
+                expect(simple.get_by_label('Где находится копия?')).to_have_value('local')
+                simple.get_by_label('Какую копию восстановить?').select_option(FULL['name'])
+                expect(simple.get_by_label('Ключ восстановления')).to_have_count(0)
+                fixture.expected_direct={'confirm':'PREPARE_SELECTED_FULL_RESTORE','name':FULL['name'],'key':''}
+                start=len(fixture.requests)
+                simple.get_by_role('button',name='Продолжить',exact=True).click()
+                expect(simple.get_by_text('Всё готово к восстановлению',exact=True)).to_be_visible(timeout=30000)
+                expect(simple.get_by_role('button',name='Восстановить систему',exact=True)).to_be_enabled()
+                mutations=[a for m,a,_ in fixture.requests[start:] if m=='POST']
+                check('simple local / one server preparation / no preview or activation',mutations==['full-current-prepare-direct'])
+                snap(page,'02d-simple-local-ready-ru')
+                # The default dialog handler accepts. Check reload before final activation;
+                # no browser-side automation may send the destructive request on reconnect.
+                page.reload()
+                simple=page.get_by_test_id('simple-restore')
+                expect(simple.get_by_text('Всё готово к восстановлению',exact=True)).to_be_visible(timeout=30000)
+                check('simple prepared state survives reload / no auto-activation',not any(m=='POST' and a=='full-current-activate' for m,a,_ in fixture.requests[start:]))
+                simple.get_by_role('button',name='Восстановить систему',exact=True).click()
+                expect(simple.get_by_text('Система восстановлена',exact=True)).to_be_visible(timeout=30000)
+                check('simple restore requires explicit final activation',[a for m,a,_ in fixture.requests[start:] if m=='POST']==['full-current-prepare-direct','full-current-activate'])
+                simple.get_by_text('Страховочная копия',exact=True).click();simple.get_by_role('button',name='Удалить страховочную копию').click()
+                expect(simple.get_by_role('button',name='Продолжить',exact=True)).to_be_visible(timeout=30000)
+                # Direct from configured NAS; no separate import, preview or manual extraction.
+                fixture.storage_profiles=[{'id':'1'*64,'name':'Fixture NAS','kind':'smb-native','checked':'2026-12-10T00:31:43+03:00'}]
+                tab(page,'Обзор');button(page,'Обновить',True).click();button(page,'Восстановить',False).first.click()
+                simple=page.get_by_test_id('simple-restore')
+                simple.get_by_label('Где находится копия?').select_option('nas:'+'1'*64)
+                simple.get_by_label('Какую копию восстановить?').select_option(FULL['name'])
+                fixture.expected_direct={'confirm':'PREPARE_SELECTED_FULL_RESTORE','name':FULL['name'],'key':'','storage_profile_id':'1'*64,'size':FULL['size']}
+                start=len(fixture.requests)
+                snap(page,'02e-simple-nas-ru')
+                simple.get_by_role('button',name='Продолжить',exact=True).click()
+                expect(simple.get_by_text('Всё готово к восстановлению',exact=True)).to_be_visible(timeout=30000)
+                check('simple NAS / one direct preparation',[a for m,a,_ in fixture.requests[start:] if m=='POST']==['full-current-prepare-direct'])
+                simple.get_by_role('button',name='Отменить подготовку').click()
+                expect(simple.get_by_role('button',name='Продолжить',exact=True)).to_be_visible(timeout=30000)
+                # USB source and optional key: request key only when archive rejects empty key.
+                simple.get_by_label('Где находится копия?').select_option(MID)
+                simple.get_by_label('Какую копию восстановить?').select_option(FULL['name'])
+                fixture.expected_direct={'confirm':'PREPARE_SELECTED_FULL_RESTORE','name':FULL['name'],'key':'','mount_id':MID,'size':FULL['size']}
+                fixture.direct_requires_key=True
+                simple.get_by_role('button',name='Продолжить',exact=True).click()
+                expect(simple.get_by_label('Ключ восстановления')).to_be_visible(timeout=30000)
+                expect(simple.get_by_role('button',name='Продолжить',exact=True)).to_be_disabled()
+                simple.get_by_label('Ключ восстановления').fill('e'*64)
+                fixture.expected_direct['key']='e'*64
+                simple.get_by_role('button',name='Продолжить',exact=True).click()
+                expect(simple.get_by_text('Всё готово к восстановлению',exact=True)).to_be_visible(timeout=30000)
+                check('simple USB / prompts for key on encrypted backup')
+                fixture.direct_requires_key=False
+                simple.get_by_role('button',name='Отменить подготовку').click()
+                expect(simple.get_by_role('button',name='Продолжить',exact=True)).to_be_visible(timeout=30000)
+                # PC source uses the real loopback upload path followed by direct preparation.
+                simple.get_by_label('Где находится копия?').select_option('computer')
+                payload=b'RFRFF\n'+bytes([2,1,6,0])+bytes(262144-10)
+                simple.locator('input[type=file]').set_input_files({'name':'test.rff','mimeType':'application/octet-stream','buffer':payload})
+                fixture.expected_direct={'confirm':'PREPARE_SELECTED_FULL_RESTORE','name':FULL['name'],'key':''}
+                start=len(fixture.requests)
+                simple.get_by_role('button',name='Продолжить',exact=True).click()
+                expect(simple.get_by_text('Всё готово к восстановлению',exact=True)).to_be_visible(timeout=30000)
+                mutations=[a for m,a,_ in fixture.requests[start:] if m=='POST']
+                check('simple PC / streamed upload followed by one direct preparation',mutations==['upload','full-current-prepare-direct'])
+                simple.get_by_role('button',name='Отменить подготовку').click()
+                expect(simple.get_by_role('button',name='Продолжить',exact=True)).to_be_visible(timeout=30000)
+                fixture.storage_profiles=[]
+                fixture.expected_direct=None
+                fixture.job={}
 
                 tab(page,'Обзор');button(page,'Создать копию',False).first.click();expect(page.get_by_test_id('backup-wizard')).to_be_visible();snap(page,'03-create-choice-ru')
                 button(page,re.compile('^Все приложения и данные'),False).click();expect(page.get_by_text('Что войдёт в копию?',exact=True)).to_be_visible();snap(page,'04-create-contents-ru');button(page,'Продолжить').click()
@@ -389,8 +480,8 @@ def acceptance(repo, evidence, node, chrome):
                 snap(page,'08c-selective-external-result-ru')
                 check('selective capture publishes to chosen storage in one request')
 
-                tab(page,'Обзор');button(page,'Восстановить',False).first.click();expect(page.get_by_text('Что хотите вернуть?',exact=True)).to_be_visible();snap(page,'09-recovery-choice-ru')
-                button(page,re.compile('^Подготовить восстановление системы'),False).click()
+                tab(page,'Обзор');button(page,'Восстановить',False).first.click();expect(page.get_by_test_id('simple-restore')).to_be_visible();snap(page,'09-recovery-choice-ru')
+                page.get_by_text('Другие варианты восстановления',exact=True).click();button(page,'Подготовить отдельный накопитель').click()
                 flow=page.get_by_test_id('recovery-flow')
                 expect(flow).to_be_visible()
                 snap(page,'10-recovery-upload-ru')
@@ -557,7 +648,7 @@ def acceptance(repo, evidence, node, chrome):
                 page.set_viewport_size({'width':390,'height':844});open_page(page);check('mobile overview no overflow',no_overflow(page));snap(page,'17-overview-mobile-ru');button(page,'Все копии').click();check('mobile archives no overflow',no_overflow(page));snap(page,'18-archives-mobile-ru');tab(page,'Обзор');button(page,'Создать копию',False).first.click();button(page,re.compile('^Все приложения и данные'),False).click();check('mobile wizard no overflow',no_overflow(page));snap(page,'19-create-mobile-ru')
                 page.set_viewport_size({'width':1440,'height':1000});open_page(page,'en');expect(page.get_by_text('Recent backups',exact=True)).to_be_visible();snap(page,'20-overview-en');check('English overview');button(page,'All backups').click();expect(page.get_by_text('Your backups',exact=True)).to_be_visible();snap(page,'21-archives-en');check('English archives')
                 tab(page,'Overview');button(page,'Create backup',False).first.click();expect(page.get_by_test_id('backup-wizard')).to_be_visible();snap(page,'22-create-en');check('English create wizard')
-                open_page(page,'en');button(page,'Recover',False).first.click();expect(page.get_by_text('What would you like to recover?',exact=True)).to_be_visible();snap(page,'23-recovery-en');check('English recovery wizard')
+                open_page(page,'en');button(page,'Recover',False).first.click();expect(page.get_by_test_id('simple-restore').get_by_label('Where is your backup?')).to_be_visible();snap(page,'23-recovery-en');check('English recovery wizard')
                 tab(page,'Automation');button(page,'New schedule').click();snap(page,'24-automation-en');check('English automation wizard')
                 tab(page,'Settings')
                 page.get_by_test_id('backup-storage-kind').select_option(label='SMB 2/3')

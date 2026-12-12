@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	fb "github.com/Fifth-Ace/routerforge/internal/platform/fullbackup"
 	ub "github.com/Fifth-Ace/routerforge/internal/platform/universalbackup"
 )
 
@@ -49,6 +51,22 @@ func TestUniversalFullBackupHTTP(t *testing.T) {
 	}
 	if w := request("POST", "/full-current-discard", `{"confirm":"DISCARD_CURRENT_RESTORE"}`, false, ""); w.Code != 403 {
 		t.Fatal(w.Code)
+	}
+
+	// The new direct route still requires admin authorization and rejects
+	// client-supplied digests, ambiguous sources and external length errors.
+	directName := "full-" + strings.Repeat("b", 32) + ".rff"
+	direct := `{"confirm":"PREPARE_SELECTED_FULL_RESTORE","name":"` + directName + `"}`
+	if w := request("POST", "/full-current-prepare-direct", direct, false, ""); w.Code != 403 {
+		t.Fatal(w.Code)
+	}
+	for _, suffix := range []string{`,"digest":"` + key + `"`, `,"size":1`, `,"remote_only":true`, `,"mount_id":"` + key + `"`, `,"mount_id":"` + key + `","storage_profile_id":"` + key + `","size":1`} {
+		if w := request("POST", "/full-current-prepare-direct", strings.TrimSuffix(direct, "}")+suffix+"}", true, ""); w.Code != 400 {
+			t.Fatal(w.Code, w.Body)
+		}
+	}
+	if w := request("POST", "/full-current-prepare-direct", strings.Replace(direct, "PREPARE_SELECTED_FULL_RESTORE", "ACTIVATE_CURRENT_RESTORE", 1), true, ""); w.Code != 400 {
+		t.Fatal(w.Code, w.Body)
 	}
 
 	body := `{"confirm":"CAPTURE_LIVE_ENTWARE","key":"` + key + `"}`
@@ -175,5 +193,65 @@ func TestUniversalFullBackupHTTPReportsCaptureDiagnostics(t *testing.T) {
 	}
 	if strings.Contains(job.ErrorDetail, key) {
 		t.Fatal("recovery key leaked into error detail")
+	}
+}
+
+// Exercise the real local archive verifier with a preparation spy. Native
+// activation is intentionally not called by this test or by the direct job.
+func TestUniversalPrepareSelectedFullRestore(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "data"), []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := &universalBackupService{store: ub.Store{Root: root, Dir: filepath.Join(root, "store")}}
+	ctx := context.Background()
+	key := strings.Repeat("ab", 32)
+	for _, encrypted := range []bool{false, true} {
+		t.Run(map[bool]string{false: "plain", true: "encrypted"}[encrypted], func(t *testing.T) {
+			secret := ""
+			if encrypted {
+				secret = key
+			}
+			captured, err := s.store.FullCaptureRFF(ctx, secret, nil, ub.RFFOptions{Encrypted: encrypted, Profile: "fast"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			q := fullBackupRequest{Name: captured.Archive.Name, Key: secret}
+			calls := 0
+			prepare := func(_ context.Context, fd *os.File, gotKey, digest, gotVersion string, report fb.Progress) (ub.FullResult, error) {
+				calls++
+				if fd == nil || gotKey != secret || digest != captured.SHA256 || gotVersion != version {
+					t.Fatal("wrong verified identity or key")
+				}
+				if report != nil {
+					report(1, 7)
+				}
+				return captured.FullResult, nil
+			}
+			progress := func(string, int, int64) {}
+			result, err := s.prepareSelectedFullRestore(ctx, q, progress, prepare)
+			if err != nil || calls != 1 || result.SHA256 != captured.SHA256 || result.Archive.Name != q.Name {
+				t.Fatal(err, calls, result.Archive.Name)
+			}
+			calls = 0
+			bad := q
+			bad.Name = "full-" + strings.Repeat("f", 32) + ".rff"
+			if _, err = s.prepareSelectedFullRestore(ctx, bad, progress, prepare); err == nil || calls != 0 {
+				t.Fatal("missing copy was prepared")
+			}
+			if encrypted {
+				bad = q
+				bad.Key = strings.Repeat("cd", 32)
+				if _, err = s.prepareSelectedFullRestore(ctx, bad, progress, prepare); !errors.Is(err, ub.ErrEncryption) || calls != 0 {
+					t.Fatal("wrong key was prepared", err)
+				}
+			}
+			badPrepare := func(context.Context, *os.File, string, string, string, fb.Progress) (ub.FullResult, error) {
+				return ub.FullResult{}, nil
+			}
+			if _, err = s.prepareSelectedFullRestore(ctx, q, progress, badPrepare); !errors.Is(err, ub.ErrRestorePlan) {
+				t.Fatal("mismatched result accepted", err)
+			}
+		})
 	}
 }

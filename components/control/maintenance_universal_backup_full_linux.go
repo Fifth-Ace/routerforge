@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	fb "github.com/Fifth-Ace/routerforge/internal/platform/fullbackup"
 	ub "github.com/Fifth-Ace/routerforge/internal/platform/universalbackup"
 )
 
@@ -71,6 +72,8 @@ func (s *universalBackupService) fullAction(w http.ResponseWriter, r *http.Reque
 		valid = q.Confirm == "VERIFY_FULL_BACKUP" && ub.IsFullArchive(q.Name) && (q.Key == "" || ub.ValidKey(q.Key)) && q.Profile == "" && q.Encrypt == nil
 	case "full-preview":
 		valid = q.Confirm == "PREVIEW_FULL_BACKUP" && ub.IsFullArchive(q.Name) && (q.Key == "" || ub.ValidKey(q.Key)) && q.Profile == "" && q.Encrypt == nil
+	case "full-current-prepare-direct":
+		valid = q.Confirm == "PREPARE_SELECTED_FULL_RESTORE" && ub.IsFullArchive(q.Name) && (q.Key == "" || ub.ValidKey(q.Key)) && q.Profile == "" && q.Encrypt == nil && !q.RemoteOnly && q.Digest == "" && ((!external && q.Size == 0) || (external && q.Size > 0 && q.Size <= ub.MaxArchiveBytes))
 	case "full-current-prepare":
 		valid = q.Confirm == "PREPARE_CURRENT_RESTORE" && ub.IsFullArchive(q.Name) && (q.Key == "" || ub.ValidKey(q.Key)) && ub.ValidKey(q.Digest) && q.Profile == "" && q.Encrypt == nil
 	case "full-stage":
@@ -78,9 +81,9 @@ func (s *universalBackupService) fullAction(w http.ResponseWriter, r *http.Reque
 	case "full-delete":
 		valid = q.Confirm == "DELETE_FULL_BACKUP" && ub.IsFullArchive(q.Name) && q.Key == "" && q.Profile == "" && q.Encrypt == nil
 	}
-	if !valid || (op != "full-import" && q.Size != 0) || (op != "full-stage" && op != "full-current-prepare" && q.Digest != "") ||
-		(q.MountID != "" && ((op != "full-capture" && op != "full-export" && op != "full-import") || !recoveryMountRE.MatchString(q.MountID))) ||
-		(q.StorageProfileID != "" && (q.MountID != "" || !recoveryMountRE.MatchString(q.StorageProfileID) || (op != "full-capture" && op != "full-export" && op != "full-import"))) ||
+	if !valid || (op != "full-import" && op != "full-current-prepare-direct" && q.Size != 0) || (op != "full-stage" && op != "full-current-prepare" && q.Digest != "") ||
+		(q.MountID != "" && ((op != "full-capture" && op != "full-export" && op != "full-import" && op != "full-current-prepare-direct") || !recoveryMountRE.MatchString(q.MountID))) ||
+		(q.StorageProfileID != "" && (q.MountID != "" || !recoveryMountRE.MatchString(q.StorageProfileID) || (op != "full-capture" && op != "full-export" && op != "full-import" && op != "full-current-prepare-direct"))) ||
 		(q.RemoteOnly && (op != "full-capture" || !external)) {
 		writeJSON(w, 400, map[string]string{"error": "INVALID_FULL_BACKUP_REQUEST"})
 		return
@@ -98,6 +101,17 @@ func (s *universalBackupService) fullAction(w http.ResponseWriter, r *http.Reque
 	if op == "full-current-prepare" && s.job.Full.Format.Encrypted != (q.Key != "") {
 		writeJSON(w, 400, map[string]string{"error": "INVALID_ENCRYPTION_KEY_OR_DESTINATION"})
 		return
+	}
+	if op == "full-current-prepare-direct" {
+		state, err := ub.CurrentRestoreStatus()
+		if err != nil {
+			writeJSON(w, 409, map[string]string{"error": "BACKUP_CURRENT_JOURNAL_UNAVAILABLE"})
+			return
+		}
+		if state != "idle" {
+			writeJSON(w, 409, map[string]string{"error": "BACKUP_CURRENT_RESTORE_PENDING"})
+			return
+		}
 	}
 	if op == "full-delete" {
 		if e := s.store.FullDelete(q.Name); e != nil {
@@ -158,6 +172,8 @@ func (s *universalBackupService) fullWork(ctx context.Context, cancel context.Ca
 		})
 	} else if op == "full-preview" {
 		result, preview, e = s.store.FullPreview(ctx, q.Name, q.Key, progress)
+	} else if op == "full-current-prepare-direct" {
+		result, e = s.prepareSelectedFullRestore(ctx, q, progress, ub.PrepareCurrentRestore)
 	} else if op == "full-current-prepare" {
 		var fd *os.File
 		fd, e = s.store.FullOpen(q.Name)
@@ -172,7 +188,7 @@ func (s *universalBackupService) fullWork(ctx context.Context, cancel context.Ca
 	}
 	localRetained := result.Archive.Name != ""
 	externalCopied := false
-	if e == nil && (q.MountID != "" || q.StorageProfileID != "") && op != "full-import" {
+	if e == nil && (q.MountID != "" || q.StorageProfileID != "") && op != "full-import" && op != "full-current-prepare-direct" {
 		s.mu.Lock()
 		s.job.TransferTotal = result.Archive.Size
 		s.mu.Unlock()
@@ -193,7 +209,7 @@ func (s *universalBackupService) fullWork(ctx context.Context, cancel context.Ca
 	s.cancel = nil
 	s.job.BytesPerSecond = 0
 	s.job.ExternalCopied = externalCopied
-	if (q.MountID != "" || q.StorageProfileID != "") && localRetained {
+	if (q.MountID != "" || q.StorageProfileID != "" || op == "full-current-prepare-direct") && localRetained {
 		s.job.Full = &result
 	}
 	if e != nil {
@@ -214,7 +230,7 @@ func (s *universalBackupService) fullWork(ctx context.Context, cancel context.Ca
 	if localRetained {
 		s.job.Full = &result
 	}
-	if op == "full-current-prepare" {
+	if op == "full-current-prepare" || op == "full-current-prepare-direct" {
 		s.job.State = "current_prepared"
 	}
 	if op == "full-preview" {
@@ -225,6 +241,47 @@ func (s *universalBackupService) fullWork(ctx context.Context, cancel context.Ca
 	}
 	s.job.Entries = result.Entries
 	s.job.Bytes = result.Bytes
+}
+
+// Prepare a selected copy as one serialized server job. The verified digest is
+// supplied to the unchanged recovery engine, not accepted from the browser.
+// This function never arms the worker or replaces live files.
+func (s *universalBackupService) prepareSelectedFullRestore(ctx context.Context, q fullBackupRequest, progress ub.FullProgress, prepare func(context.Context, *os.File, string, string, string, fb.Progress) (ub.FullResult, error)) (ub.FullArchiveResult, error) {
+	var result ub.FullArchiveResult
+	var err error
+	if q.MountID != "" || q.StorageProfileID != "" {
+		progress("receive", 0, 0)
+		err = s.readFullExternal(ctx, q, func(reader io.Reader) error {
+			result, err = s.store.FullImportExact(ctx, reader, q.Key, q.Size, progress)
+			return err
+		})
+	} else {
+		result, err = s.store.FullVerifyLocal(ctx, q.Name, q.Key, progress)
+	}
+	if err != nil {
+		return result, err
+	}
+	if err = ctx.Err(); err != nil {
+		return result, err
+	}
+	if !ub.IsFullArchive(result.Archive.Name) || !ub.ValidKey(result.SHA256) || result.Format.Encrypted != (q.Key != "") {
+		return result, ub.ErrRestorePlan
+	}
+	fd, err := s.store.FullOpen(result.Archive.Name)
+	if err != nil {
+		return result, err
+	}
+	defer fd.Close()
+	progress("prepare", 0, 0)
+	prepared, err := prepare(ctx, fd, q.Key, result.SHA256, version, func(n int, b int64) { progress("prepare", n, b) })
+	if err != nil {
+		return result, err
+	}
+	if prepared.SHA256 != result.SHA256 || prepared.Format.Encrypted != result.Format.Encrypted {
+		return result, ub.ErrRestorePlan
+	}
+	result.FullResult = prepared
+	return result, nil
 }
 
 func (s *universalBackupService) transferFullBackup(ctx context.Context, q fullBackupRequest, result ub.FullArchiveResult, progress ub.FullProgress) error {

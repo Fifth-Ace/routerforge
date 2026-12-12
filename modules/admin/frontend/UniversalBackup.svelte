@@ -6,6 +6,7 @@
   import BackupHub from './BackupHub.svelte';
   import BackupIcon from './BackupIcon.svelte';
   import BackupOperationProgress from './BackupOperationProgress.svelte';
+  import { isRecoveryResult, shouldOpenRecovery } from './backup-progress.mjs';
   import { getCatalog, getAdminFiles } from '$lib/api.js';
   import { backupPath, detectedApps, mergeBackupPaths } from './backup-catalog.mjs';
   import { markUnauthorized } from '$lib/stores/auth.js';
@@ -104,7 +105,7 @@
       catch(e){if(alive&&!loading){restoreStatusKnown=false;if(!['activation_pending','switching'].includes(currentRestoreState))error=requestError(e);}}
     })().finally(()=>{pollTask=null;});
   }
-  onMount(()=>{void run(async()=>{await update();if((restoreStatusKnown&&currentRestoreState!=='idle')||job.kind==='full-current-prepare-direct')view='restore';if(!busy){await discover();await Promise.all([loadMounts(),loadNativeProfiles()])}});timer=setInterval(poll,2500)});
+  onMount(()=>{void run(async()=>{await update();if(shouldOpenRecovery(currentRestoreState,restoreStatusKnown,job,busy))view='restore';if(!busy){await discover();await Promise.all([loadMounts(),loadNativeProfiles()])}});timer=setInterval(poll,2500)});
   onDestroy(()=>{alive=false;clearInterval(timer);controller?.abort();uploadXHR?.abort();key='';showKey=false});
   function edit(p,saved=false){profileId=saved?p.id:'';name=p.name;pathText=p.paths.join('\n');notice='';}
   function reset(){profileId='';name='';pathText='';notice='';selectedApps=[];hints=[];omissions=0;}
@@ -468,6 +469,11 @@
       {/if}
     </div>
   {:else if view==='overview'}
+    {#if restoreStatusKnown&&isRecoveryResult(currentRestoreState)}
+      <div class="choice">
+        <div class="head"><div><strong>{tr('Последнее восстановление','Last recovery')}</strong><small>{currentRestoreState.startsWith('restored')?tr('Система восстановлена','System restored'):tr('Прежняя система возвращена','Previous system recovered')}{#if currentRestoreState.endsWith('_unverified')} · {tr('Требует внимания','Needs attention')}{/if}</small></div><button class="button" disabled={loading||busy} onclick={()=>switchView('restore')}>{tr('Подробности','Details')}</button></div>
+      </div>
+    {/if}
     <BackupHub {locale} rows={archiveRows} {available} storageOK={available&&!storageError&&!fullStorageError} {disabled} uploadDisabled={disabled||archives.length>=16} onCreate={()=>newBackup()} onRestore={()=>openSystemRestore()} onAll={()=>switchView('archives')} onUpload={openImport} onOpen={openBackupRow} onFiles={r=>openFullRestore(r.a)} onDownload={download} onVerify={verifyBackupRow} onExport={r=>{if(r.full){openFullRestore(r.a);fullExporting=true;}else openArchive(r.a,'export');}} onDelete={deleteBackupRow}/>
   {:else if view==='restore'}
     <div class="wizard ubr-flow ubr-simple-restore" data-testid="simple-restore">

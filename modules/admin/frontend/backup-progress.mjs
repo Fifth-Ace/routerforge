@@ -76,3 +76,14 @@ export function progressETA(seconds,locale='ru'){
   const s=Math.max(0,Math.ceil(seconds)),h=Math.floor(s/3600),m=Math.floor(s%3600/60),r=s%60;
   return h?`${h} ${locale==='ru'?'ч':'h'} ${m} ${locale==='ru'?'мин':'min'}`:m?`${m} ${locale==='ru'?'мин':'min'} ${r} ${locale==='ru'?'с':'s'}`:`${r} ${locale==='ru'?'с':'s'}`;
 }
+
+// A finished transaction is history, not an active wizard. The server may
+// retain its result until the user separately removes the safety copy.
+export function isRecoveryResult(state) {
+  return ['restored','restored_unverified','rolled_back','rolled_back_unverified'].includes(state);
+}
+export function shouldOpenRecovery(state, statusKnown, job={}, busy=false) {
+  if(statusKnown && isRecoveryResult(state)) return false;
+  if(statusKnown && state && state!=='idle') return true;
+  return job.kind==='full-current-prepare-direct' && (busy || job.state==='failed' || (!statusKnown && job.state==='current_prepared'));
+}

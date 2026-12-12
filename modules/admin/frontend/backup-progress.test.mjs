@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { backupProgress as p, progressBytes, progressETA } from './backup-progress.mjs';
+import { backupProgress as p, progressBytes, progressETA, isRecoveryResult, shouldOpenRecovery } from './backup-progress.mjs';
 const restore=(o={})=>p({mode:'restore',...o});
 const capture=(o={})=>p({mode:'capture',...o,job:{kind:'full-capture',...o.job}});
 const states=x=>x.steps.map(s=>s.status);
@@ -72,4 +72,35 @@ test('selective capture can show bytes without fictional phases',()=>{
 });
 test('formatting and English localization',()=>{
   assert.equal(progressBytes(1572864),'1.5 MiB');assert.equal(progressETA(65,'en'),'1 min 5 s');assert.equal(progressETA(null),'—');assert.equal(restore({locale:'en',restoreState:'restored'}).title,'System restored');
+});
+
+test('terminal recovery results stay in overview on refresh, including stale direct jobs',()=>{
+  for(const state of ['restored','restored_unverified','rolled_back','rolled_back_unverified']) {
+    assert.equal(isRecoveryResult(state),true);
+    assert.equal(shouldOpenRecovery(state,true),false);
+    assert.equal(shouldOpenRecovery(state,true,{kind:'full-current-prepare-direct',state:'current_prepared'}),false);
+    assert.equal(shouldOpenRecovery(state,true,{kind:'full-current-prepare-direct',state:'failed'}),false);
+    assert.equal(shouldOpenRecovery(state,true,{kind:'full-capture',state:'running'},true),false);
+  }
+});
+test('unfinished and interrupted recovery still automatically opens the wizard',()=>{
+  for(const state of ['prepared','activation_pending','switching','recovery_required','incomplete','activation_failed']) {
+    assert.equal(isRecoveryResult(state),false);
+    assert.equal(shouldOpenRecovery(state,true),true);
+  }
+});
+test('direct preparation while idle is active only with a running job; stale completion stays closed',()=>{
+  const kind='full-current-prepare-direct';
+  assert.equal(shouldOpenRecovery('idle',true,{kind,state:'running'},true),true);
+  assert.equal(shouldOpenRecovery('idle',true,{kind,state:'current_prepared'}),false);
+  assert.equal(shouldOpenRecovery('idle',true,{kind,state:'failed'}),true);
+  assert.equal(shouldOpenRecovery('idle',true,{kind:'full-capture',state:'running'},true),false);
+  assert.equal(shouldOpenRecovery('idle',true),false);
+});
+test('unknown status does not hide a direct preparation in progress or awaiting confirmation',()=>{
+  const kind='full-current-prepare-direct';
+  assert.equal(shouldOpenRecovery('',false,{kind,state:'running'},true),true);
+  assert.equal(shouldOpenRecovery('',false,{kind,state:'current_prepared'}),true);
+  assert.equal(shouldOpenRecovery('',false,{kind,state:'failed'}),true);
+  assert.equal(shouldOpenRecovery('',false),false);
 });

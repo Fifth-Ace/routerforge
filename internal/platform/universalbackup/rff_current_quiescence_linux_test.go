@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Fifth-Ace/routerforge/internal/safety"
 	"golang.org/x/sys/unix"
 )
 
@@ -115,7 +116,10 @@ func TestCurrentProcDetectsRealOpenDescriptor(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", "read line")
+	cmd, err := safety.CommandContext(ctx, "/bin/sh", "-c", "read line")
+	if err != nil {
+		t.Fatal(err)
+	}
 	cmd.ExtraFiles = []*os.File{f}
 	pipe, err := cmd.StdinPipe()
 	if err != nil {

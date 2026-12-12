@@ -21,6 +21,7 @@ import (
 	"time"
 
 	fb "github.com/Fifth-Ace/routerforge/internal/platform/fullbackup"
+	"github.com/Fifth-Ace/routerforge/internal/safety"
 	"golang.org/x/sys/unix"
 )
 
@@ -48,7 +49,10 @@ func (b *currentConfigOutput) Write(p []byte) (int, error) {
 func currentNativeContract(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/bin/ndmc", "-c", "show running-config")
+	cmd, err := safety.CommandContext(ctx, "/bin/ndmc", "-c", "show running-config")
+	if err != nil {
+		return fmt.Errorf("cannot create native OPKG configuration query: %w", err)
+	}
 	cmd.Dir = "/"
 	cmd.Env = []string{"PATH=/bin:/sbin:/usr/bin:/usr/sbin"}
 	cmd.WaitDelay = 2 * time.Second

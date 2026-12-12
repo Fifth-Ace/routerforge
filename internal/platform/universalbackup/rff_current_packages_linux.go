@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"runtime"
 	"sort"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Fifth-Ace/routerforge/internal/apptransaction"
+	"github.com/Fifth-Ace/routerforge/internal/safety"
 	"golang.org/x/sys/unix"
 )
 
@@ -332,7 +332,10 @@ func currentRunOfflineOPKG(ctx context.Context, root *os.File, targets []string,
 	defer cancel()
 	args := []string{"--offline-root", "/", "-f", "/opkg.conf", "--force-reinstall", "--force-downgrade", "install"}
 	args = append(args, targets...)
-	cmd := exec.CommandContext(ctx, "/opkg", args...)
+	cmd, err := safety.CommandContext(ctx, "/opkg", args...)
+	if err != nil {
+		return fmt.Errorf("offline OPKG command: %w", err)
+	}
 	cmd.Dir = "/"
 	cmd.SysProcAttr = &syscall.SysProcAttr{Chroot: fdPath(root)}
 	cmd.Env = []string{"PATH=/bin", "TMPDIR=/tmp", "LC_ALL=C"}

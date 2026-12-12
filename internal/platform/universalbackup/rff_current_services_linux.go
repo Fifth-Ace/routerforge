@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Fifth-Ace/routerforge/internal/safety"
 	"golang.org/x/sys/unix"
 )
 
@@ -339,10 +340,14 @@ func currentRunServiceAt(ctx context.Context, dir string, spec currentServiceSpe
 	defer cancel()
 	path := filepath.Join(dir, spec.Name)
 	var cmd *exec.Cmd
+	var err error
 	if strings.HasSuffix(spec.Name, ".sh") {
-		cmd = exec.CommandContext(ctx, "/bin/sh", "-c", `script=$1; shift; . "$script"`, "rc.unslung", path, action, caller)
+		cmd, err = safety.CommandContext(ctx, "/bin/sh", "-c", `script=$1; shift; . "$script"`, "rc.unslung", path, action, caller)
 	} else {
-		cmd = exec.CommandContext(ctx, path, action, caller)
+		cmd, err = safety.CommandContext(ctx, path, action, caller)
+	}
+	if err != nil {
+		return -1, "", err
 	}
 	cmd.Dir = "/"
 	cmd.Env = []string{"PATH=/opt/sbin:/opt/bin:/opt/usr/sbin:/opt/usr/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LD_LIBRARY_PATH="}
@@ -351,7 +356,7 @@ func currentRunServiceAt(ctx context.Context, dir string, spec currentServiceSpe
 	if action == "check" {
 		cmd.Stdout = &output
 	}
-	err := cmd.Run()
+	err = cmd.Run()
 	if ctx.Err() != nil {
 		return -1, "", ctx.Err()
 	}

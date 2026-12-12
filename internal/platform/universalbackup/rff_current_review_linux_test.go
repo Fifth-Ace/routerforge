@@ -423,6 +423,11 @@ func TestCurrentReviewNormalizeStagedStartupOwners(t *testing.T) {
 					t.Fatal(e)
 				}
 			}
+			if scenario == "eligible" {
+				if e := unix.Setxattr(p, "user.rf-test", []byte("keep"), 0); e != nil {
+					t.Fatal(e)
+				}
+			}
 			var before, after unix.Stat_t
 			if err = unix.Stat(p, &before); err != nil {
 				t.Fatal(err)
@@ -463,12 +468,144 @@ func TestCurrentReviewNormalizeStagedStartupOwners(t *testing.T) {
 			if e != nil || string(got) != string(body) {
 				t.Fatal(string(got), e)
 			}
+			var attr [16]byte
+			n, e := unix.Getxattr(p, "user.rf-test", attr[:])
+			if e != nil || string(attr[:n]) != "keep" {
+				t.Fatalf("user xattr not retained: %d %v", n, e)
+			}
 			var receipt []currentStartupOwnerChange
 			if e = currentSwapLoad(l.work, currentStartupOwnerReceipt, key, &receipt); e != nil || len(receipt) != 1 || receipt[0].PreviousUID != 1001 || receipt[0].Path != "etc/init.d/S99test" {
 				t.Fatal(receipt, e)
 			}
 			if _, e = currentServiceInventory(l, l.stage); e != nil {
 				t.Fatal(e)
+			}
+		})
+	}
+}
+
+// Exercise the exact native error branch without requiring a Keenetic kernel.
+// A real ACL is covered separately by NormalizeStagedStartupOwners/acl.
+func TestCurrentReviewStartupOwnerAttributeAdmission(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "script-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	for _, tc := range []struct {
+		name           string
+		attrs          map[string][]byte
+		listErr        error
+		aclErr, capErr error
+		ok             bool
+	}{
+		{"absent", nil, nil, unix.ENODATA, unix.ENODATA, true},
+		{"native-acl-unsupported", nil, nil, unix.EOPNOTSUPP, unix.ENODATA, true},
+		{"native-both-unsupported", map[string][]byte{"user.test": []byte("kept")}, nil, unix.EOPNOTSUPP, unix.EOPNOTSUPP, true},
+		{"actual-acl", nil, nil, nil, unix.ENODATA, false},
+		{"actual-capability", nil, nil, unix.ENODATA, nil, false},
+		{"listed-acl", map[string][]byte{"system.posix_acl_access": {1}}, nil, unix.EOPNOTSUPP, unix.ENODATA, false},
+		{"listed-capability", map[string][]byte{"security.capability": {1}}, nil, unix.ENODATA, unix.EOPNOTSUPP, false},
+		{"enumeration-unsupported", nil, unix.EOPNOTSUPP, unix.EOPNOTSUPP, unix.ENODATA, false},
+		{"enumeration-denied", nil, unix.EACCES, unix.ENODATA, unix.ENODATA, false},
+		{"probe-denied", nil, nil, unix.EACCES, unix.ENODATA, false},
+		{"probe-io", nil, nil, unix.ENODATA, unix.EIO, false},
+		{"probe-invalid", nil, nil, unix.EINVAL, unix.ENODATA, false},
+		{"probe-bad-fd", nil, nil, unix.EBADF, unix.ENODATA, false},
+		{"probe-range", nil, nil, unix.ERANGE, unix.ENODATA, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			list := func(path string, link bool) (map[string][]byte, error) {
+				if path != fdPath(f) || link {
+					t.Fatal("not a pinned regular file")
+				}
+				return tc.attrs, tc.listErr
+			}
+			get := func(fd int, name string, b []byte) (int, error) {
+				if fd != int(f.Fd()) || b != nil {
+					t.Fatal("invalid attribute probe")
+				}
+				if name == "system.posix_acl_access" {
+					return 0, tc.aclErr
+				}
+				if name == "security.capability" {
+					return 0, tc.capErr
+				}
+				t.Fatalf("unexpected attribute %s", name)
+				return 0, unix.EINVAL
+			}
+			got, err := currentStartupOwnerAttrs(f, list, get)
+			if (err == nil) != tc.ok {
+				t.Fatalf("got %v, want success=%v", err, tc.ok)
+			}
+			if tc.ok && !reflect.DeepEqual(got, tc.attrs) {
+				t.Fatal("attributes not retained")
+			}
+			if !tc.ok && !errors.Is(err, ErrOffline) {
+				t.Fatal("wrong failure contract", err)
+			}
+		})
+	}
+}
+
+func TestCurrentReviewIncompletePreparationStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name, marker, want         string
+		key, corrupt, armed, ready bool
+	}{
+		{name: "missing-key", want: "incomplete"},
+		{name: "key-before-worker-receipt", key: true, want: "incomplete"},
+		{name: "corrupt-worker-receipt", key: true, corrupt: true},
+		{name: "activation-intent", key: true, marker: currentActivationReceipt, want: "recovery_required"},
+		{name: "namespace-plan", key: true, marker: currentSwapPlanFile, want: "recovery_required"},
+		{name: "reverse-plan", key: true, marker: currentSwapReverseFile, want: "recovery_required"},
+		{name: "boot-attempt", key: true, marker: currentBootAttemptFile, want: "recovery_required"},
+		{name: "boot-outcome", key: true, marker: currentBootOutcomeFile, want: "recovery_required"},
+		{name: "activation-failed", key: true, marker: currentActivationFailureFile, want: "recovery_required"},
+		{name: "armed-guard", key: true, armed: true, want: "recovery_required"},
+		{name: "complete-receipt", key: true, ready: true, want: "prepared"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, f, key := currentSwapFixture(t)
+			l, err := currentSwapOpenLayout(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.close()
+			if !tc.armed {
+				if err = currentGuardDisarm(l, l.live); err != nil {
+					t.Fatal(err)
+				}
+			}
+			work := filepath.Join(root, currentSwapWork)
+			if tc.key {
+				if err = os.WriteFile(filepath.Join(work, currentKeyFile), key, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.corrupt {
+				if err = os.WriteFile(filepath.Join(work, currentWorkerReceipt), []byte("{}"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.marker != "" {
+				if err = os.WriteFile(filepath.Join(work, tc.marker), []byte("{}"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.ready {
+				digest := strings.Repeat("a", 64)
+				if err = currentSwapSave(l.work, currentWorkerReceipt, key, currentWorkerPlan{1, digest, digest}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := currentRestoreStatusAt(f)
+			if tc.corrupt {
+				if err == nil || got != "" {
+					t.Fatalf("corrupt receipt classified as %q: %v", got, err)
+				}
+			} else if err != nil || got != tc.want {
+				t.Fatalf("status=%q err=%v want=%q", got, err, tc.want)
 			}
 		})
 	}

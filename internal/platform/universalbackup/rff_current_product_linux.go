@@ -273,6 +273,13 @@ func currentWorkerCredentials(l currentSwapLayout) ([]byte, currentWorkerPlan, e
 		return nil, plan, ErrOffline
 	}
 	err = currentSwapLoad(l.work, currentWorkerReceipt, key, &plan)
+	// The key is created before package preparation; the authenticated worker
+	// receipt is published only after the stage is complete. Preserve absence
+	// so status can distinguish incomplete preparation from a corrupt receipt.
+	if errors.Is(err, unix.ENOENT) {
+		clear(key)
+		return nil, plan, err
+	}
 	if err != nil || plan.Version != 1 || !currentHexDigest(plan.Worker) || !currentHexDigest(plan.Archive) {
 		clear(key)
 		return nil, plan, ErrRestorePlan
@@ -525,12 +532,35 @@ func RunCurrentRestoreBoot(ctx context.Context, action, caller string) (resultEr
 }
 
 // CurrentRestoreStatus reads the authenticated transaction status from disk.
+// Missing credentials can describe a failed preparation, but only the absence
+// of an activation intent, mutation receipts and an armed guard permits discard.
+func currentIncompleteRestoreStatus(l currentSwapLayout) (string, error) {
+	if err := currentNoNamespaceMutation(l); err != nil {
+		return "recovery_required", nil
+	}
+	for _, name := range []string{currentActivationReceipt, currentActivationFailureFile} {
+		ino, err := currentSwapInode(l, l.work, name)
+		if err != nil || ino != 0 {
+			return "recovery_required", nil
+		}
+	}
+	armed, peer, err := currentLiveGuard(l)
+	if err != nil || armed || peer {
+		return "recovery_required", nil
+	}
+	return "incomplete", nil
+}
+
 func CurrentRestoreStatus() (string, error) {
 	live, err := os.Open("/opt")
 	if err != nil {
 		return "", err
 	}
 	defer live.Close()
+	return currentRestoreStatusAt(live)
+}
+
+func currentRestoreStatusAt(live *os.File) (string, error) {
 	l, err := currentSwapOpenLayout(live)
 	if errors.Is(err, unix.ENOENT) {
 		work, err := currentSwapOpen(live, currentSwapWork, unix.O_PATH)
@@ -549,7 +579,7 @@ func CurrentRestoreStatus() (string, error) {
 	defer l.close()
 	key, _, err := currentWorkerCredentials(l)
 	if errors.Is(err, unix.ENOENT) {
-		return "incomplete", nil
+		return currentIncompleteRestoreStatus(l)
 	}
 	if err != nil {
 		return "", err

@@ -3,10 +3,12 @@
 package universalbackup
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,6 +49,33 @@ type currentStartupOwnerChange struct {
 	GID         uint32 `json:"gid"`
 }
 
+// A native filesystem can report ENOTSUP for an absent ACL namespace.
+// A successful, bounded enumeration using the existing RFF read-back policy
+// is required before accepting that response. Do not equate inaccessible
+// attributes, failed enumeration, or present privilege attributes with absence.
+func currentStartupOwnerAttrs(f *os.File, list func(string, bool) (map[string][]byte, error), get func(int, string, []byte) (int, error)) (map[string][]byte, error) {
+	attrs, err := list(fdPath(f), false)
+	if err != nil {
+		return nil, fmt.Errorf("startup ownership normalization: extended attribute inventory failed (%v): %w", err, ErrOffline)
+	}
+	for name := range attrs {
+		if !strings.HasPrefix(name, "user.") {
+			return nil, fmt.Errorf("startup ownership normalization: unsupported extended attribute %q: %w", name, ErrOffline)
+		}
+	}
+	for _, name := range []string{"system.posix_acl_access", "security.capability"} {
+		n, err := get(int(f.Fd()), name, nil)
+		if n <= 0 && (errors.Is(err, unix.ENODATA) || errors.Is(err, unix.EOPNOTSUPP)) {
+			continue
+		}
+		if err == nil {
+			return nil, fmt.Errorf("startup ownership normalization: extended access attribute %s present (%d bytes): %w", name, n, ErrOffline)
+		}
+		return nil, fmt.Errorf("startup ownership normalization: extended access attribute %s unreadable (%v): %w", name, err, ErrOffline)
+	}
+	return attrs, nil
+}
+
 // Only the freshly extracted private stage may be repaired. The original
 // live tree, boot guard, control scripts, links and linked inodes are never
 // normalized. A restored root-executed file must not remain writable by a
@@ -55,10 +84,9 @@ func currentNormalizeStartupOwner(f *os.File, st unix.Stat_t) error {
 	if st.Uid == 0 || st.Nlink != 1 || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&07022 != 0 || st.Mode&0100 == 0 || st.Size < 1 {
 		return ErrOffline
 	}
-	for _, attr := range []string{"system.posix_acl_access", "security.capability"} {
-		if _, err := unix.Fgetxattr(int(f.Fd()), attr, nil); !errors.Is(err, unix.ENODATA) {
-			return fmt.Errorf("startup ownership normalization: extended access attribute %s present or unreadable: %w", attr, ErrOffline)
-		}
+	attrs, err := currentStartupOwnerAttrs(f, workerReadAttrs, unix.Fgetxattr)
+	if err != nil {
+		return err
 	}
 	if err := unix.Fchown(int(f.Fd()), 0, -1); err != nil {
 		return err
@@ -69,6 +97,13 @@ func currentNormalizeStartupOwner(f *os.File, st unix.Stat_t) error {
 	after, err := currentSwapStat(f)
 	if err != nil || after.Uid != 0 || after.Gid != st.Gid || after.Dev != st.Dev || after.Ino != st.Ino || after.Mode != st.Mode || after.Nlink != st.Nlink || after.Size != st.Size || after.Mtim != st.Mtim {
 		return fmt.Errorf("startup ownership normalization read-back: %w", ErrOffline)
+	}
+	afterAttrs, err := currentStartupOwnerAttrs(f, workerReadAttrs, unix.Fgetxattr)
+	if err != nil {
+		return err
+	}
+	if !maps.EqualFunc(attrs, afterAttrs, bytes.Equal) {
+		return fmt.Errorf("startup ownership normalization: extended attributes changed: %w", ErrOffline)
 	}
 	return nil
 }

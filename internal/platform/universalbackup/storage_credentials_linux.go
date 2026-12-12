@@ -72,7 +72,7 @@ func (s Store) storageCredentialCipher(allowCreate bool) (cipher.AEAD, error) {
 }
 
 // SealStorageCredential stores only authenticated ciphertext in a profile.
-// The local key and the profile file are both omitted by fullExclusions.
+// The local key and profile are included together only in encrypted full copies.
 func (s Store) SealStorageCredential(id string, plain []byte) ([]byte, error) {
 	if !scheduleDigest.MatchString(id) || len(plain) == 0 || len(plain) > 512 {
 		return nil, ErrStorage

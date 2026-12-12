@@ -179,13 +179,13 @@ func (s Store) fullExclusions(encrypted bool) ([]string, error) {
 	}
 	prefix := "opt/" + filepath.ToSlash(rel) + "/"
 	out := []string{}
-	// Keep profiles and schedules (including encrypted archive recovery keys
-	// already in the root-only schedule store) inside the encrypted full copy.
+	// Keep ordinary backup profiles. Encrypted full copies also retain schedules
+	// and NAS credentials together with their local encryption key.
 	// Do not recursively copy existing archives, safety trees or scratch files.
 	for {
 		names, er := d.Readdirnames(128)
 		for _, name := range names {
-			if name == "profiles.json" || (name == "schedules.json" && encrypted) {
+			if name == "profiles.json" || (encrypted && (name == "schedules.json" || name == storageProfilesFile || name == storageCredentialKey)) {
 				continue
 			}
 			out = append(out, prefix+name)

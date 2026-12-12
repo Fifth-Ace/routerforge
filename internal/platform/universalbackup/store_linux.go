@@ -69,13 +69,14 @@ func (s Store) dir(create bool) (*os.File, error) {
 	for i, part := range parts {
 		last := i == len(parts)-1
 		if create {
-			// Only create below directories controlled by the service user.
+			// Native Entware ancestors may belong to another UID (for example /opt/var).
+			// Root can traverse them; the private leaf is still owner-checked below.
 			st, e := parent.Stat()
 			if e != nil || !st.IsDir() || st.Mode().Perm()&0022 != 0 {
 				return nil, ErrStorage
 			}
 			raw, ok := st.Sys().(*syscall.Stat_t)
-			if !ok || raw.Uid != uint32(os.Geteuid()) {
+			if !ok || (os.Geteuid() != 0 && raw.Uid != uint32(os.Geteuid())) {
 				return nil, ErrStorage
 			}
 		}

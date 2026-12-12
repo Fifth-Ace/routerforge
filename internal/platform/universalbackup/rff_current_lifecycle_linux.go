@@ -17,7 +17,8 @@ const currentBootOutcomeFile = "activation-outcome.json"
 type currentBootOutcome struct {
 	Version    int
 	Restored   bool
-	Unverified bool `json:",omitempty"`
+	Unverified bool   `json:",omitempty"`
+	Reason     string `json:",omitempty"`
 }
 
 // The caller must implement these hooks using the native, independent boot
@@ -35,16 +36,17 @@ type currentBootHooks struct {
 	stop            func(context.Context) error
 	health          func(context.Context, bool) error
 	unverified      func() bool
+	warnings        func() error
 }
 
 // currentBootConverge is called by an independent, single-instance boot worker,
 // never by the live HTTP server. The durable attempt is created BEFORE starting
-// restored services. A restart without a final outcome conservatively selects
-// rollback. A failed stop never permits a namespace change. The boot guard is
-// retained until the chosen system has started and passed health checks.
+// restored services. An interrupted startup resumes the installed tree. A
+// startup or health failure is recorded separately from data restoration;
+// it must not discard an otherwise verified replacement.
 func currentBootConverge(ctx context.Context, live *os.File, key []byte, h currentBootHooks) (currentBootOutcome, error) {
 	var zero currentBootOutcome
-	if len(key) != 32 || h.quiescent == nil || h.verifyPrepared == nil || h.verifyInstalled == nil || h.start == nil || h.stop == nil || h.health == nil {
+	if len(key) != 32 || h.quiescent == nil || h.verifyPrepared == nil || h.verifyInstalled == nil || h.start == nil || h.health == nil {
 		return zero, fmt.Errorf("incomplete independent boot contract")
 	}
 	if err := unix.Flock(int(live.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
@@ -63,16 +65,14 @@ func currentBootConverge(ctx context.Context, live *os.File, key []byte, h curre
 			return zero, fmt.Errorf("invalid activation outcome")
 		}
 		// No movement after a durable outcome, even if subsequent boot fails.
-		if err = currentBootCheckPlacement(l, key, !outcome.Restored); err != nil {
+		if err = currentBootCheckCompletedPlacement(l, key, !outcome.Restored); err != nil {
 			return zero, err
 		}
-		if err = h.start(ctx, outcome.Restored); err != nil {
-			return outcome, err
+		startErr := h.start(ctx, outcome.Restored)
+		if startErr == nil {
+			startErr = h.health(ctx, outcome.Restored)
 		}
-		if err = h.health(ctx, outcome.Restored); err != nil {
-			return outcome, err
-		}
-		return outcome, currentGuardDisarm(l, l.live)
+		return outcome, errors.Join(startErr, currentGuardDisarm(l, l.live))
 	}
 	if !errors.Is(err, unix.ENOENT) {
 		return zero, err
@@ -82,9 +82,10 @@ func currentBootConverge(ctx context.Context, live *os.File, key []byte, h curre
 	}
 	var plan currentSwapPlan
 	err = currentSwapLoad(l.work, currentSwapPlanFile, key, &plan)
-	if errors.Is(err, unix.ENOENT) {
+	newPlan := errors.Is(err, unix.ENOENT)
+	if newPlan {
 		if err = h.verifyPrepared(ctx); err != nil {
-			return zero, err
+			return zero, fmt.Errorf("verify prepared tree: %w", err)
 		}
 		if err = currentSwapPrepare(live, key); err != nil {
 			return zero, err
@@ -108,7 +109,7 @@ func currentBootConverge(ctx context.Context, live *os.File, key []byte, h curre
 	if err == nil && !reverse {
 		return zero, fmt.Errorf("invalid rollback receipt")
 	}
-	rollback := func() (currentBootOutcome, error) {
+	rollback := func(reason error) (currentBootOutcome, error) {
 		// The caller must prove writers are absent before every direction change.
 		if e := h.quiescent(ctx); e != nil {
 			return zero, e
@@ -119,25 +120,37 @@ func currentBootConverge(ctx context.Context, live *os.File, key []byte, h curre
 		if e := currentBootCheckPlacement(l, key, true); e != nil {
 			return zero, e
 		}
-		if e := h.start(ctx, false); e != nil {
-			return zero, e
-		}
-		if e := h.health(ctx, false); e != nil {
-			return zero, e
-		}
-		result := currentBootOutcome{Version: 1, Restored: false, Unverified: h.unverified != nil && h.unverified()}
+		result := currentBootStartupOutcome(ctx, false, h, reason)
 		if e := currentSwapSave(l.work, currentBootOutcomeFile, key, result); e != nil {
 			return zero, e
 		}
 		return result, currentGuardDisarm(l, l.live)
 	}
-	if attempt || reverse {
-		return rollback()
+	finishStartup := func() (currentBootOutcome, error) {
+		result := currentBootStartupOutcome(ctx, true, h, nil)
+		if e := currentSwapSave(l.work, currentBootOutcomeFile, key, result); e != nil {
+			return zero, e
+		}
+		return result, currentGuardDisarm(l, l.live)
+	}
+	if reverse {
+		return rollback(fmt.Errorf("rollback was interrupted"))
+	}
+	if attempt {
+		// The durable attempt was written only after forward placement and
+		// installed-content verification. Services may have written new data
+		// since then; do not compare that data to the original archive again.
+		if err = currentBootCheckCompletedPlacement(l, key, false); err != nil {
+			return zero, err
+		}
+		return finishStartup()
 	}
 	// Recheck all new content, including partially moved entries, before
 	// continuing a previously interrupted forward transaction.
-	if err = h.verifyPrepared(ctx); err != nil {
-		return rollback()
+	if !newPlan {
+		if err = h.verifyPrepared(ctx); err != nil {
+			return rollback(fmt.Errorf("verify prepared tree: %w", err))
+		}
 	}
 	if err = currentSwapResume(ctx, live, key, false, h.quiescent, nil); err != nil {
 		return zero, err
@@ -146,34 +159,47 @@ func currentBootConverge(ctx context.Context, live *os.File, key []byte, h curre
 		return zero, err
 	}
 	if err = h.verifyInstalled(ctx); err != nil {
-		return rollback()
+		return rollback(fmt.Errorf("verify installed tree: %w", err))
 	}
 	if err = currentSwapSave(l.work, currentBootAttemptFile, key, true); err != nil {
 		return zero, err
 	}
-	err = h.start(ctx, true)
-	if err == nil {
-		err = h.health(ctx, true)
+	return finishStartup()
+}
+
+// Data restoration and service health are separate results. No service error
+// can select the old namespace after the new data has been verified.
+func currentBootStartupOutcome(ctx context.Context, restored bool, h currentBootHooks, cause error) currentBootOutcome {
+	startupErr := h.start(ctx, restored)
+	if startupErr == nil {
+		startupErr = h.health(ctx, restored)
 	}
-	if err != nil {
-		// A cancelled or failed activation may have started some services. Stop
-		// them and re-check quiescence before permitting rollback. No forced kill.
-		if stopErr := h.stop(ctx); stopErr != nil {
-			return zero, errors.Join(err, stopErr)
+	var warning error
+	if h.warnings != nil {
+		warning = h.warnings()
+	}
+	result := currentBootOutcome{Version: 1, Restored: restored, Unverified: startupErr != nil || warning != nil || h.unverified != nil && h.unverified()}
+	if reason := errors.Join(cause, startupErr, warning); reason != nil {
+		result.Reason = reason.Error()
+		if len(result.Reason) > 4096 {
+			result.Reason = result.Reason[:4096]
 		}
-		if qErr := h.quiescent(ctx); qErr != nil {
-			return zero, errors.Join(err, qErr)
-		}
-		return rollback()
 	}
-	outcome = currentBootOutcome{Version: 1, Restored: true, Unverified: h.unverified != nil && h.unverified()}
-	if err = currentSwapSave(l.work, currentBootOutcomeFile, key, outcome); err != nil {
-		return zero, err
-	}
-	return outcome, currentGuardDisarm(l, l.live)
+	return result
 }
 
 func currentBootCheckPlacement(l currentSwapLayout, key []byte, reverse bool) error {
+	return currentBootCheckPlacementAt(l, key, reverse, false)
+}
+
+// Only a caller that has authenticated the durable outcome may accept files
+// created by the restarted services. The inactive tree is still checked
+// exactly before its cleanup.
+func currentBootCheckCompletedPlacement(l currentSwapLayout, key []byte, reverse bool) error {
+	return currentBootCheckPlacementAt(l, key, reverse, true)
+}
+
+func currentBootCheckPlacementAt(l currentSwapLayout, key []byte, reverse, completed bool) error {
 	var p currentSwapPlan
 	if e := currentSwapLoad(l.work, currentSwapPlanFile, key, &p); e != nil {
 		return e
@@ -184,6 +210,17 @@ func currentBootCheckPlacement(l currentSwapLayout, key []byte, reverse bool) er
 	a, e := currentSwapScan(l)
 	if e != nil {
 		return e
+	}
+	if completed {
+		planned := make(map[string]bool, len(p.Entries))
+		for _, entry := range p.Entries {
+			planned[entry.Name] = true
+		}
+		for name, position := range a {
+			if !planned[name] && position.Stage == 0 {
+				delete(a, name)
+			}
+		}
 	}
 	next, e := currentSwapValidate(p, a, reverse)
 	if e != nil {

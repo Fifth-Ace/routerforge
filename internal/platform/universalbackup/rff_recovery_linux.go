@@ -8,11 +8,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 const fullPreviewLimit = 100
-const fullStageLimit = 4
 
 type RFFEntry struct {
 	Path string
@@ -59,19 +57,6 @@ func (s Store) FullStage(ctx context.Context, name, key, digest string, progress
 		return zero, "", err
 	}
 	defer d.Close()
-	names, err := d.Readdirnames(-1)
-	if err != nil {
-		return zero, "", err
-	}
-	count := 0
-	for _, path := range names {
-		if strings.HasPrefix(path, "staged-") {
-			count++
-		}
-	}
-	if count >= fullStageLimit {
-		return zero, "", ErrLimit
-	}
 	stage, err := os.MkdirTemp(fdPath(d), ".rff-stage-")
 	if err != nil {
 		return zero, "", err

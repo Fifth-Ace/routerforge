@@ -31,6 +31,10 @@ type currentStagePlan struct {
 // anything to /opt. The caller must pin the live root and archive, provide an
 // independent transaction key, and prevent backup jobs while staging.
 func stageCurrentRFF(ctx context.Context, live, archive *os.File, recoveryKey string, journalKey []byte, stable func() error, progress fb.Progress) (FullResult, error) {
+	return stageCurrentRFFWithRoot(ctx, live, archive, recoveryKey, journalKey, stable, progress, nil)
+}
+
+func stageCurrentRFFWithRoot(ctx context.Context, live, archive *os.File, recoveryKey string, journalKey []byte, stable func() error, progress fb.Progress, rootHeader func(*tar.Header) error) (FullResult, error) {
 	var zero FullResult
 	if os.Geteuid() != 0 || len(journalKey) != 32 || stable == nil || !(recoveryKey == "" || ValidKey(recoveryKey)) {
 		return zero, ErrOffline
@@ -99,49 +103,7 @@ func stageCurrentRFF(ctx context.Context, live, archive *os.File, recoveryKey st
 		}
 		return r, nil
 	}
-	var root, init, opkg, db, omitTmp bool
-	expected, e := scan(func(h *tar.Header) (io.WriteCloser, error) {
-		keep, e := policy(h)
-		if e != nil {
-			return nil, &offlinePathError{h.Name, e}
-		}
-		if !keep {
-			if h.Name == "opt/tmp" && h.PAXRecords["RF.omit"] == "explicit" {
-				omitTmp = true
-			}
-			return nil, nil
-		}
-		switch h.Name {
-		case "opt":
-			root = h.Typeflag == tar.TypeDir
-		case "opt/etc/init.d/rc.unslung":
-			init = h.Typeflag == tar.TypeReg && h.Uid == 0 && h.Mode&07022 == 0 && h.Mode&0100 != 0
-		case "opt/bin/opkg":
-			opkg = h.Typeflag == tar.TypeReg || h.Typeflag == tar.TypeLink || h.Typeflag == tar.TypeSymlink
-		case "opt/lib/opkg/status":
-			db = h.Typeflag == tar.TypeReg
-		}
-		return nil, nil
-	})
-	if e != nil {
-		return zero, e
-	}
-	if !root || !init || !opkg || !db {
-		return zero, fmt.Errorf("required Entware archive startup/package files missing: %w", ErrOffline)
-	}
-	var fs syscall.Statfs_t
-	if e = syscall.Fstatfs(int(live.Fd()), &fs); e != nil {
-		return zero, e
-	}
-	if fs.Bsize <= 0 || expected.Bytes < 0 || expected.Bytes > b.Bytes || expected.Entries < 1 || expected.Entries > b.Entries {
-		return zero, ErrLimit
-	}
-	free, e := fullFree(live)
-	if e != nil {
-		return zero, e
-	}
-	required := expected.Bytes + int64(expected.Entries)*(2*int64(fs.Bsize)+4096) + fullReserve
-	if e = checkOfflineSpace(required, expected.Entries, free, fs.Ffree); e != nil {
+	if e = currentStageSpace(live, 0); e != nil {
 		return zero, e
 	}
 	if e = stable(); e != nil {
@@ -179,22 +141,68 @@ func stageCurrentRFF(ctx context.Context, live, archive *os.File, recoveryKey st
 		}
 		return nil
 	}
-	verifiedScan := func(v func(*tar.Header) (io.WriteCloser, error)) (FullResult, error) {
-		r, e := scan(func(h *tar.Header) (io.WriteCloser, error) {
-			if e := check(); e != nil {
-				return nil, e
-			}
-			return v(h)
-		})
-		if e == nil && r != expected {
-			e = ErrRestorePlan
+	var root, init, opkg, db, omitTmp bool
+	extractPolicy := func(h *tar.Header) (bool, error) {
+		if err := check(); err != nil {
+			return false, err
 		}
-		return r, e
+		keep, err := policy(h)
+		if err != nil {
+			return false, err
+		}
+		if !keep {
+			omitTmp = omitTmp || h.Name == "opt/tmp" && h.PAXRecords["RF.omit"] == "explicit"
+			return false, nil
+		}
+		switch h.Name {
+		case "opt":
+			root = h.Typeflag == tar.TypeDir
+			if root && rootHeader != nil {
+				if err := rootHeader(h); err != nil {
+					return false, err
+				}
+			}
+		case "opt/etc/init.d/rc.unslung":
+			init = h.Typeflag == tar.TypeReg && h.Uid == 0 && h.Mode&07022 == 0 && h.Mode&0100 != 0
+		case "opt/bin/opkg":
+			opkg = h.Typeflag == tar.TypeReg || h.Typeflag == tar.TypeLink || h.Typeflag == tar.TypeSymlink
+		case "opt/lib/opkg/status":
+			db = h.Typeflag == tar.TypeReg
+		}
+		if err = currentStageSpace(work, h.Size); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
-	if _, e = workerExtract(ctx, work, mount, check, verifiedScan, policy); e != nil {
+	expected, e := workerExtract(ctx, work, mount, check, scan, extractPolicy)
+	if e != nil {
 		return zero, e
 	}
-	if e = workerCheckStaged(ctx, work, mount, verifiedScan, policy); e != nil {
+	for _, entry := range []struct {
+		path string
+		ok   bool
+	}{
+		{"opt", root},
+		{"opt/etc/init.d/rc.unslung", init},
+		{"opt/bin/opkg", opkg},
+		{"opt/lib/opkg/status", db},
+	} {
+		if !entry.ok {
+			return zero, fmt.Errorf("prepare Entware: %s is missing or has incompatible metadata: %w", entry.path, ErrOffline)
+		}
+	}
+	if e = workerCheckStaged(ctx, work, mount, func(visit func(*tar.Header) (io.WriteCloser, error)) (FullResult, error) {
+		r, err := scan(func(h *tar.Header) (io.WriteCloser, error) {
+			if err := check(); err != nil {
+				return nil, &offlinePathError{h.Name, err}
+			}
+			return visit(h)
+		})
+		if err == nil && r != expected {
+			err = fmt.Errorf("read back staged RFF: archive digest or contents changed: %w", ErrSource)
+		}
+		return r, err
+	}, policy); e != nil {
 		return zero, e
 	}
 	l, e := currentSwapOpenLayout(live)
@@ -240,6 +248,23 @@ func stageCurrentRFF(ctx context.Context, live, archive *os.File, recoveryKey st
 		return zero, e
 	}
 	return expected, nil
+}
+
+// Allow extraction to proceed according to the space actually available on
+// the pinned volume. An incomplete extraction cannot obtain a ready receipt.
+func currentStageSpace(volume *os.File, size int64) error {
+	var fs syscall.Statfs_t
+	if err := syscall.Fstatfs(int(volume.Fd()), &fs); err != nil {
+		return err
+	}
+	free, err := fullFree(volume)
+	if err != nil {
+		return err
+	}
+	if free < fullReserve || size < 0 || size > free-fullReserve {
+		return ErrFullSpace
+	}
+	return checkOfflineSpace(size+fullReserve, 1, free, fs.Ffree)
 }
 
 // Prepare the guarded content seal from an authenticated ready receipt. Only

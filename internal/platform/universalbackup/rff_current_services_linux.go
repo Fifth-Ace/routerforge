@@ -80,6 +80,10 @@ func currentStartupOwnerAttrs(f *os.File, list func(string, bool) (map[string][]
 // live tree, boot guard, control scripts, links and linked inodes are never
 // normalized. A restored root-executed file must not remain writable by a
 // non-root owner. This is a declared metadata exception to exact recovery.
+type currentStartupWriteError struct{ error }
+
+func (e currentStartupWriteError) Unwrap() error { return e.error }
+
 func currentNormalizeStartupOwner(f *os.File, st unix.Stat_t) error {
 	if st.Uid == 0 || st.Nlink != 1 || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&07022 != 0 || st.Mode&0100 == 0 || st.Size < 1 {
 		return ErrOffline
@@ -89,21 +93,21 @@ func currentNormalizeStartupOwner(f *os.File, st unix.Stat_t) error {
 		return err
 	}
 	if err := unix.Fchown(int(f.Fd()), 0, -1); err != nil {
-		return err
+		return currentStartupWriteError{err}
 	}
 	if err := f.Sync(); err != nil {
-		return err
+		return currentStartupWriteError{err}
 	}
 	after, err := currentSwapStat(f)
 	if err != nil || after.Uid != 0 || after.Gid != st.Gid || after.Dev != st.Dev || after.Ino != st.Ino || after.Mode != st.Mode || after.Nlink != st.Nlink || after.Size != st.Size || after.Mtim != st.Mtim {
-		return fmt.Errorf("startup ownership normalization read-back: %w", ErrOffline)
+		return currentStartupWriteError{fmt.Errorf("startup ownership normalization read-back: %w", ErrOffline)}
 	}
 	afterAttrs, err := currentStartupOwnerAttrs(f, workerReadAttrs, unix.Fgetxattr)
 	if err != nil {
-		return err
+		return currentStartupWriteError{err}
 	}
 	if !maps.EqualFunc(attrs, afterAttrs, bytes.Equal) {
-		return fmt.Errorf("startup ownership normalization: extended attributes changed: %w", ErrOffline)
+		return currentStartupWriteError{fmt.Errorf("startup ownership normalization: extended attributes changed: %w", ErrOffline)}
 	}
 	return nil
 }
@@ -240,10 +244,8 @@ func currentNormalizeStagedStartup(l currentSwapLayout, key []byte) error {
 	if len(key) != 32 {
 		return ErrOffline
 	}
-	if _, err := currentServiceInventoryMode(l, l.stage, &changes); err != nil {
-		return err
-	}
-	if _, err := currentServiceInventory(l, l.stage); err != nil {
+	var skipped []error
+	if _, err := currentServiceInventoryWithWarnings(l, l.stage, &changes, &skipped); err != nil {
 		return err
 	}
 	sort.Slice(changes, func(i, j int) bool { return changes[i].Path < changes[j].Path })
@@ -251,6 +253,16 @@ func currentNormalizeStagedStartup(l currentSwapLayout, key []byte) error {
 }
 
 func currentServiceInventoryMode(l currentSwapLayout, root *os.File, changes *[]currentStartupOwnerChange) ([]currentServiceSpec, error) {
+	return currentServiceInventoryWithWarnings(l, root, changes, nil)
+}
+
+func currentServiceInventoryForRestore(l currentSwapLayout, root *os.File) ([]currentServiceSpec, []error, error) {
+	var skipped []error
+	scripts, err := currentServiceInventoryWithWarnings(l, root, nil, &skipped)
+	return scripts, skipped, err
+}
+
+func currentServiceInventoryWithWarnings(l currentSwapLayout, root *os.File, changes *[]currentStartupOwnerChange, skipped *[]error) ([]currentServiceSpec, error) {
 	if changes != nil && root != l.stage {
 		return nil, ErrOffline
 	}
@@ -262,7 +274,12 @@ func currentServiceInventoryMode(l currentSwapLayout, root *os.File, changes *[]
 	var scripts []currentServiceSpec
 	var issues []error
 	issueCount := 0
-	record := func(err error) {
+	record := func(name string, err error) {
+		var writeErr currentStartupWriteError
+		if skipped != nil && !currentServiceRequired(name) && !errors.As(err, &writeErr) && !errors.Is(err, unix.EIO) && !errors.Is(err, unix.ENOSPC) && !errors.Is(err, unix.EROFS) {
+			*skipped = append(*skipped, fmt.Errorf("optional startup skipped: %s: %w", name, err))
+			return
+		}
 		issueCount++
 		if len(issues) < 16 {
 			issues = append(issues, err)
@@ -296,12 +313,12 @@ func currentServiceInventoryMode(l currentSwapLayout, root *os.File, changes *[]
 			relative := filepath.Join(rel, name)
 			if st.Mode&unix.S_IFMT == unix.S_IFDIR {
 				if strings.HasPrefix(name, "S") && st.Mode&0100 != 0 {
-					record(fmt.Errorf("invalid startup directory %q: %w", relative, ErrOffline))
+					record(relative, fmt.Errorf("invalid startup directory %q: %w", relative, ErrOffline))
 					continue
 				}
 				next, e := currentSwapDir(l, d, name, false)
 				if e != nil {
-					record(fmt.Errorf("startup directory %q: %w", relative, e))
+					record(relative, fmt.Errorf("startup directory %q: %w", relative, e))
 					continue
 				}
 				e = walk(next, relative, depth+1)
@@ -315,22 +332,22 @@ func currentServiceInventoryMode(l currentSwapLayout, root *os.File, changes *[]
 				continue
 			}
 			if strings.ContainsAny(relative, "\\\x00\r\n\t ") {
-				record(fmt.Errorf("unsafe startup name %q: %w", relative, ErrOffline))
+				record(relative, fmt.Errorf("unsafe startup name %q: %w", relative, ErrOffline))
 				continue
 			}
 			script, e := currentServiceFile(l, root, "etc/init.d/"+relative, changes)
 			if e != nil {
-				record(fmt.Errorf("unsafe startup script %q: %w", relative, e))
+				record(relative, fmt.Errorf("unsafe startup script %q: %w", relative, e))
 				continue
 			}
 			body, e := io.ReadAll(io.LimitReader(script, currentGuardMax+1))
 			script.Close()
 			if e != nil {
-				record(fmt.Errorf("read startup script %q: %w", relative, e))
+				record(relative, fmt.Errorf("read startup script %q: %w", relative, e))
 				continue
 			}
 			if len(body) > currentGuardMax && currentServiceRequired(relative) {
-				record(fmt.Errorf("required control script %q exceeds inspection limit: %w", relative, ErrOffline))
+				record(relative, fmt.Errorf("required control script %q exceeds inspection limit: %w", relative, ErrOffline))
 				continue
 			}
 			// No classification based on a truncated script. Larger third-party
@@ -351,7 +368,7 @@ func currentServiceInventoryMode(l currentSwapLayout, root *os.File, changes *[]
 			found = found || s.Name == required
 		}
 		if !found {
-			record(fmt.Errorf("required service script missing or rejected: %s: %w", required, ErrOffline))
+			record(required, fmt.Errorf("required service script missing or rejected: %s: %w", required, ErrOffline))
 		}
 	}
 	if issueCount != 0 {
@@ -385,7 +402,7 @@ func currentRunServiceAt(ctx context.Context, dir string, spec currentServiceSpe
 		return -1, "", err
 	}
 	cmd.Dir = "/"
-	cmd.Env = []string{"PATH=/opt/sbin:/opt/bin:/opt/usr/sbin:/opt/usr/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LD_LIBRARY_PATH="}
+	cmd.Env = []string{"PATH=/opt/sbin:/opt/bin:/opt/usr/sbin:/opt/usr/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LD_LIBRARY_PATH=", "ACTION=" + action, "CALLER=" + caller}
 	cmd.WaitDelay = 2 * time.Second
 	var output currentConfigOutput
 	if action == "check" {
@@ -409,21 +426,29 @@ type currentServiceRunner func(context.Context, currentServiceSpec, string, stri
 
 func currentStartWith(ctx context.Context, scripts []currentServiceSpec, caller string, run currentServiceRunner) (map[string]bool, error) {
 	started := map[string]bool{}
+	var failures []error
 	for _, s := range scripts {
 		code, _, err := run(ctx, s, "start", caller)
-		if err != nil {
-			return started, fmt.Errorf("service start failed: %s: %w", s.Name, err)
-		}
-		// rc.func returns 8 for a disabled service, 7 for a cron skip.
-		if s.Standard && !currentServiceRequired(s.Name) && (code == 8 || (code == 7 && caller == "cron")) {
+		if err == nil && s.Standard && !currentServiceRequired(s.Name) && (code == 8 || (code == 7 && caller == "cron")) {
 			continue
 		}
-		if code != 0 {
-			return started, fmt.Errorf("service start failed: %s (exit %d)", s.Name, code)
+		if err := ctx.Err(); err != nil {
+			return started, err
+		}
+		if err != nil || code != 0 {
+			if err == nil {
+				err = fmt.Errorf("exit %d", code)
+			}
+			failure := fmt.Errorf("service start failed: %s: %w", s.Name, err)
+			if currentServiceRequired(s.Name) {
+				failures = append(failures, failure)
+			}
+			started[s.Name] = false
+			continue
 		}
 		started[s.Name] = true
 	}
-	return started, nil
+	return started, errors.Join(failures...)
 }
 func currentStartServices(ctx context.Context, scripts []currentServiceSpec, caller string) (map[string]bool, error) {
 	return currentStartWith(ctx, scripts, caller, currentRunService)
@@ -437,7 +462,10 @@ func currentStopWith(ctx context.Context, scripts []currentServiceSpec, caller s
 		// Standard rc.func's check && stop may return 1 for an already
 		// stopped service. The independent proc gate is still mandatory.
 		if err != nil || (code != 0 && !(s.Standard && code == 1)) {
-			failures = append(failures, fmt.Errorf("service stop failed: %s (exit %d)", s.Name, code))
+			if err == nil {
+				err = fmt.Errorf("exit %d", code)
+			}
+			failures = append(failures, fmt.Errorf("service stop failed: %s: %w", s.Name, err))
 		}
 	}
 	return errors.Join(failures...)
@@ -489,41 +517,18 @@ func currentKnownRunning(paths []string) bool {
 
 // Third-party scripts without the standard check contract are not rejected
 // just because they are unfamiliar. Report their health as unverified, never
-// as an all-services PASS. Explicitly failed starts/checks still fail closed.
+// as an all-services PASS. Only the management services gate activation.
 func currentServiceHealth(ctx context.Context, scripts []currentServiceSpec, started map[string]bool, caller string) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	unverified := false
 	for _, s := range scripts {
+		if !currentServiceRequired(s.Name) {
+			continue
+		}
 		if !started[s.Name] {
-			if currentServiceRequired(s.Name) {
-				return false, ErrRestorePlan
-			}
-			continue
+			return false, fmt.Errorf("required service did not start: %s", s.Name)
 		}
-		paths, known := currentServiceBinaries[s.Name]
-		if !known && !s.Standard {
-			unverified = true
-			continue
-		}
-		for {
-			ok := false
-			if known {
-				ok = currentKnownRunning(paths)
-			} else {
-				code, out, e := currentRunService(ctx, s, "check", caller)
-				if e == nil {
-					var dead bool
-					ok, dead = currentNativeCheck(code, out)
-					if !ok && !dead {
-						unverified = true
-						break
-					}
-				}
-			}
-			if ok {
-				break
-			}
+		for !currentKnownRunning(currentServiceBinaries[s.Name]) {
 			select {
 			case <-ctx.Done():
 				return false, fmt.Errorf("service health not verified: %s: %w", s.Name, ctx.Err())
@@ -533,7 +538,7 @@ func currentServiceHealth(ctx context.Context, scripts []currentServiceSpec, sta
 	}
 	for {
 		if currentHTTPHealth(ctx, "http://127.0.0.1:2233/api/health", "") == nil && currentHTTPHealth(ctx, "http://localhost/v1/health", "/opt/var/run/routerforge-admin.sock") == nil {
-			return unverified, nil
+			break
 		}
 		select {
 		case <-ctx.Done():
@@ -541,6 +546,30 @@ func currentServiceHealth(ctx context.Context, scripts []currentServiceSpec, sta
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
+	unverified := false
+	for _, s := range scripts {
+		if currentServiceRequired(s.Name) {
+			continue
+		}
+		running, attempted := started[s.Name]
+		if !running {
+			unverified = unverified || attempted
+			continue
+		}
+		if ctx.Err() != nil {
+			return true, nil
+		}
+		if paths, known := currentServiceBinaries[s.Name]; known {
+			unverified = unverified || !currentKnownRunning(paths)
+		} else if s.Standard {
+			code, out, err := currentRunService(ctx, s, "check", caller)
+			verified, _ := currentNativeCheck(code, out)
+			unverified = unverified || err != nil || !verified
+		} else {
+			unverified = true
+		}
+	}
+	return unverified, nil
 }
 
 func currentWaitQuiescent(ctx context.Context, check func(context.Context) error) error {

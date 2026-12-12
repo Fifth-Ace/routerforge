@@ -758,8 +758,8 @@ jobs:
             "GOCACHE=$RUNNER_TEMP/rff-worker-root-cache" \
             "GOMODCACHE=$(go env GOMODCACHE)" \
             "GOPATH=$(go env GOPATH)" \
-            go test ./components/control ./internal/platform/universalbackup \
-              -run '^(TestRFFRecoveryAPIUsesSeparateSpool|TestRFFWorkerDetachedLifecycle)$' \
+            go test -race ./components/control ./internal/platform/universalbackup \
+              -run '^(TestRFFRecoveryAPIUsesSeparateSpool|TestRFFWorkerDetachedLifecycle|TestCurrentBoot.*|TestCompletedPlacementAllowsNewLiveWebDAVDirectory|TestCurrentReview.*|TestCurrentRestoreInventorySkipsOptionalOnly|TestCurrentStageRFFRealEngine|TestCurrentRFFFullLifecycleRealCodec)$' \
               -count=1
       - name: Server Module isolated Go security and Linux tests
         if: steps.scope.outputs.go == 'true' || steps.scope.outputs.shell == 'true' || steps.scope.outputs.full_release == 'true'

@@ -46,6 +46,23 @@ func currentRecordActivationFailure(work *os.File, key []byte) error {
 	return err
 }
 
+// Keep the legacy failure marker for status and persist the first actual cause
+// beside it. Both records use the existing private transaction journal.
+func currentRecordActivationDiagnostic(work *os.File, key []byte, action string, cause error) error {
+	record := struct {
+		Action string
+		Reason string
+	}{action, cause.Error()}
+	if len(record.Reason) > 4096 {
+		record.Reason = record.Reason[:4096]
+	}
+	err := currentSwapSave(work, "activation-diagnostic.json", key, record)
+	if errors.Is(err, unix.EEXIST) {
+		return nil
+	}
+	return err
+}
+
 func currentNoNamespaceMutation(l currentSwapLayout) error {
 	for _, name := range []string{currentSwapPlanFile, currentSwapReverseFile, currentBootAttemptFile, currentBootOutcomeFile} {
 		ino, err := currentSwapInode(l, l.work, name)

@@ -163,31 +163,11 @@ func PrepareCurrentRestore(ctx context.Context, archive *os.File, recoveryKey, e
 	if !currentHexDigest(expected) {
 		return zero, ErrRestorePlan
 	}
-	budget, err := fullBudget()
-	if err != nil {
-		return zero, err
-	}
 	oldRoot, err := currentReadRoot(live)
 	if err != nil {
 		return zero, err
 	}
 	var newRoot currentRootMetadata
-	checked, err := inspectRFF(ctx, archive, recoveryKey, budget, progress, func(h *tar.Header) (io.WriteCloser, error) {
-		if h.Name == "opt" {
-			attrs, err := workerAttributes(h)
-			if err != nil {
-				return nil, err
-			}
-			newRoot = currentRootMetadata{uint32(h.Uid), uint32(h.Gid), uint32(h.Mode), h.ModTime.UnixNano(), attrs}
-		}
-		return nil, nil
-	})
-	if err != nil {
-		return zero, err
-	}
-	if checked.SHA256 != expected {
-		return zero, ErrRestorePlan
-	}
 
 	src, err := os.OpenFile(CurrentRestoreWorkerPath, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
@@ -206,7 +186,14 @@ func PrepareCurrentRestore(ctx context.Context, archive *os.File, recoveryKey, e
 		return zero, err
 	}
 	defer clear(key[:])
-	result, err := stageCurrentRFF(ctx, live, archive, recoveryKey, key[:], func() error { return currentNativeVolume(live) }, progress)
+	result, err := stageCurrentRFFWithRoot(ctx, live, archive, recoveryKey, key[:], func() error { return currentNativeVolume(live) }, progress, func(h *tar.Header) error {
+		attrs, err := workerAttributes(h)
+		if err != nil {
+			return err
+		}
+		newRoot = currentRootMetadata{uint32(h.Uid), uint32(h.Gid), uint32(h.Mode), h.ModTime.UnixNano(), attrs}
+		return nil
+	})
 	if err != nil {
 		return zero, err
 	}
@@ -220,9 +207,6 @@ func PrepareCurrentRestore(ctx context.Context, archive *os.File, recoveryKey, e
 	}
 	defer l.close()
 	if err = currentSwapEmptyInstallQueues(l); err != nil {
-		return zero, err
-	}
-	if _, err := currentServiceInventory(l, l.live); err != nil {
 		return zero, err
 	}
 
@@ -242,9 +226,6 @@ func PrepareCurrentRestore(ctx context.Context, archive *os.File, recoveryKey, e
 		return zero, err
 	}
 	if err = currentPrepareControlPackages(ctx, l, key[:], expected, version, src); err != nil {
-		return zero, err
-	}
-	if _, err = currentServiceInventory(l, l.stage); err != nil {
 		return zero, err
 	}
 	if _, err = sealCurrentRFFFrom(ctx, live, key[:], currentControlReadyReceipt); err != nil {
@@ -343,6 +324,12 @@ func RunCurrentRestoreBoot(ctx context.Context, action, caller string) (resultEr
 		return err
 	}
 	defer clear(key)
+	defer func() {
+		if resultErr != nil {
+			resultErr = errors.Join(resultErr, currentRecordActivationDiagnostic(l.work, key, action, resultErr))
+		}
+	}()
+
 	worker, err := currentSwapOpen(l.work, currentWorkerFile, unix.O_RDONLY|unix.O_NONBLOCK)
 	if err != nil {
 		return err
@@ -373,6 +360,22 @@ func RunCurrentRestoreBoot(ctx context.Context, action, caller string) (resultEr
 	}
 	activate := action == "activate"
 	needsRestart := action == "start"
+	var warnings []error
+	inventory := func(root *os.File) ([]currentServiceSpec, error) {
+		scripts, skipped, err := currentServiceInventoryForRestore(l, root)
+		warnings = append(warnings, skipped...)
+		return scripts, err
+	}
+	verifyStopped := func(ctx context.Context, scripts []currentServiceSpec, quiescent func(context.Context) error) error {
+		stopErr := currentStopServices(ctx, scripts, caller)
+		if err := currentWaitQuiescent(ctx, quiescent); err != nil {
+			return errors.Join(stopErr, err)
+		}
+		if stopErr != nil {
+			warnings = append(warnings, stopErr)
+		}
+		return nil
+	}
 	if action != "stop" {
 		defer func() {
 			if resultErr == nil {
@@ -388,7 +391,7 @@ func RunCurrentRestoreBoot(ctx context.Context, action, caller string) (resultEr
 					if err := currentNativeVolume(live); err != nil {
 						return false, err
 					}
-					scripts, err := currentServiceInventory(l, live)
+					scripts, err := inventory(live)
 					if err != nil {
 						return false, err
 					}
@@ -408,9 +411,6 @@ func RunCurrentRestoreBoot(ctx context.Context, action, caller string) (resultEr
 			return err
 		}
 		if err = currentSwapEmptyInstallQueues(l); err != nil {
-			return err
-		}
-		if err = verifyCurrentRFFContent(ctx, live, key, plan.Archive, false); err != nil {
 			return err
 		}
 		if err = currentGuardArm(l, live); err != nil {
@@ -459,22 +459,20 @@ func RunCurrentRestoreBoot(ctx context.Context, action, caller string) (resultEr
 		} else if !errors.Is(err, unix.ENOENT) {
 			return err
 		}
-		scripts, err := currentServiceInventory(l, live)
+		scripts, err := inventory(live)
 		if err != nil {
 			return err
 		}
-		stopErr := currentStopServices(ctx, scripts, caller)
-		return errors.Join(stopErr, currentWaitQuiescent(ctx, quiescent))
+		return verifyStopped(ctx, scripts, quiescent)
 	}
 
 	if activate {
-		scripts, err := currentServiceInventory(l, live)
+		scripts, err := inventory(live)
 		if err != nil {
 			return err
 		}
 		needsRestart = true
-		stopErr := currentStopServices(ctx, scripts, caller)
-		if err = errors.Join(stopErr, currentWaitQuiescent(ctx, quiescent)); err != nil {
+		if err = verifyStopped(ctx, scripts, quiescent); err != nil {
 			return err
 		}
 	}
@@ -484,6 +482,7 @@ func RunCurrentRestoreBoot(ctx context.Context, action, caller string) (resultEr
 		return priorErr
 	}
 	var started map[string]bool
+	var runningScripts []currentServiceSpec
 	unverified := false
 	_, err = currentBootConverge(ctx, live, key, currentBootHooks{
 		quiescent:       quiescent,
@@ -502,31 +501,35 @@ func RunCurrentRestoreBoot(ctx context.Context, action, caller string) (resultEr
 					return err
 				}
 			}
-			scripts, err := currentServiceInventory(l, l.live)
+			scripts, err := inventory(l.live)
 			if err != nil {
 				return err
 			}
+			runningScripts = scripts
 			started, err = currentStartServices(c, scripts, caller)
+			for _, spec := range scripts {
+				if ok, attempted := started[spec.Name]; attempted && !ok && !currentServiceRequired(spec.Name) {
+					warnings = append(warnings, fmt.Errorf("optional service did not start: %s", spec.Name))
+				}
+			}
 			return err
 		},
 		stop: func(c context.Context) error {
 			c, cancel := context.WithTimeout(context.WithoutCancel(c), 2*time.Minute)
 			defer cancel()
-			scripts, err := currentServiceInventory(l, l.live)
+			scripts, err := inventory(l.live)
 			if err != nil {
 				return err
 			}
-			return errors.Join(currentStopServices(c, scripts, caller), currentWaitQuiescent(c, quiescent))
+			return verifyStopped(c, scripts, quiescent)
 		},
 		health: func(c context.Context, _ bool) error {
-			scripts, err := currentServiceInventory(l, l.live)
-			if err != nil {
-				return err
-			}
-			unverified, err = currentServiceHealth(c, scripts, started, caller)
+			var err error
+			unverified, err = currentServiceHealth(c, runningScripts, started, caller)
 			return err
 		},
 		unverified: func() bool { return unverified },
+		warnings:   func() error { return errors.Join(warnings...) },
 	})
 	return err
 }
@@ -695,7 +698,7 @@ func currentDiscard(completed bool) error {
 		if err = currentSwapLoad(layout.work, currentBootOutcomeFile, key, &outcome); err != nil || outcome.Version != 1 {
 			return ErrRestorePlan
 		}
-		if err = currentBootCheckPlacement(layout, key, !outcome.Restored); err != nil {
+		if err = currentBootCheckCompletedPlacement(layout, key, !outcome.Restored); err != nil {
 			return err
 		}
 	} else {
@@ -867,17 +870,14 @@ func LaunchCurrentRestore(ctx context.Context) error {
 	} else if err != nil || intent != plan.Archive {
 		return ErrRestorePlan
 	} else {
-		// Give a newly launched worker time to acquire its lock. An abandoned
-		// intent remains retryable only before any guard or plan is armed.
-		f, err := currentSwapOpen(l.work, currentActivationReceipt, unix.O_RDONLY)
+		// The inherited activation lock already rules out a running worker.
+		// Only an unchanged, unarmed transaction may retry this intent.
+		armed, peer, err := currentLiveGuard(l)
 		if err != nil {
 			return err
 		}
-		st, err := f.Stat()
-		f.Close()
-		armed, peer, guardErr := currentLiveGuard(l)
-		if err != nil || guardErr != nil || armed || peer || time.Since(st.ModTime()) < 15*time.Second {
-			return ErrRestorePlan
+		if armed || peer {
+			return fmt.Errorf("restore startup guard already engaged: %w", ErrRestorePlan)
 		}
 	}
 	if inode, err := currentSwapInode(l, l.work, currentSwapPlanFile); err != nil || inode != 0 {
@@ -898,7 +898,7 @@ func LaunchCurrentRestore(ctx context.Context) error {
 	cmd.Env = []string{"PATH=/bin:/sbin:/usr/bin:/usr/sbin"}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err = cmd.Start(); err != nil {
-		return errors.Join(err, currentRecordActivationFailure(l.work, key))
+		return errors.Join(err, currentRecordActivationFailure(l.work, key), currentRecordActivationDiagnostic(l.work, key, "launch", err))
 	}
 	go func() {
 		if err := cmd.Wait(); err != nil {

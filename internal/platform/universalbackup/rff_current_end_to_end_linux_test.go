@@ -89,14 +89,13 @@ func currentRFFBootFixture(t *testing.T, archive *os.File, archiveKey, expected 
 		},
 	}
 	o, e := currentBootConverge(ctx, live, key, hooks)
-	if e != nil || o.Version != 1 || o.Restored == failHealth || startedNew != 1 {
+	if e != nil || o.Version != 1 || !o.Restored || o.Unverified != failHealth || startedNew != 1 || startedOld != 0 {
 		t.Fatal(o, e, startedNew, startedOld)
 	}
-	if failHealth {
-		if raw, e := os.ReadFile(filepath.Join(root, "bin/original-marker")); e != nil || string(raw) != "old" || startedOld != 1 {
-			t.Fatal("rollback failed", string(raw), e)
-		}
-	} else {
+	if failHealth && !strings.Contains(o.Reason, "fixture health failure") {
+		t.Fatal("health warning lost", o)
+	}
+	{
 		if _, e = os.Stat(filepath.Join(root, "bin/original-marker")); !os.IsNotExist(e) {
 			t.Fatal("old marker retained live", e)
 		}
@@ -119,7 +118,7 @@ func TestCurrentRFFFullLifecycleRealCodec(t *testing.T) {
 	}
 	for _, enc := range []bool{false, true} {
 		for _, fail := range []bool{false, true} {
-			t.Run(map[bool]string{true: "encrypted", false: "plain"}[enc]+"/"+map[bool]string{true: "rollback", false: "success"}[fail], func(t *testing.T) {
+			t.Run(map[bool]string{true: "encrypted", false: "plain"}[enc]+"/"+map[bool]string{true: "health-warning", false: "success"}[fail], func(t *testing.T) {
 				src := t.TempDir()
 				for n, b := range map[string]string{"etc/init.d/rc.unslung": "#!/bin/sh\n# archived init\n", "bin/opkg": "fixture-opkg", "lib/opkg/status": "fixture database", "etc/app.conf": "restored"} {
 					p := filepath.Join(src, n)
@@ -187,7 +186,7 @@ func TestCurrentRFFActualAcceptedArchive(t *testing.T) {
 	defer f.Close()
 	// The previously accepted user archive is unencrypted. No archived code is run.
 	t.Run("success", func(t *testing.T) { currentRFFBootFixture(t, f, "", digest, false) })
-	t.Run("rollback", func(t *testing.T) { currentRFFBootFixture(t, f, "", digest, true) })
+	t.Run("health-warning", func(t *testing.T) { currentRFFBootFixture(t, f, "", digest, true) })
 }
 
 func TestCurrentStageRFFRejectsNonRoot(t *testing.T) {

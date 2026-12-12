@@ -164,8 +164,19 @@ func TestCurrentReviewServiceOrderAndFailure(t *testing.T) {
 		}
 		return 0, "", nil
 	}
-	if _, e = currentStartWith(context.Background(), scripts, "RouterForge", fail); e == nil || len(calls) != 3 {
+	if _, e = currentStartWith(context.Background(), scripts, "RouterForge", fail); e == nil || len(calls) != len(scripts) {
 		t.Fatal("start failure hidden", calls, e)
+	}
+	calls = nil
+	optionalFailure := func(ctx context.Context, s currentServiceSpec, action, caller string) (int, string, error) {
+		if s.Name == "S20third" {
+			return 17, "", nil
+		}
+		return run(ctx, s, action, caller)
+	}
+	started, e = currentStartWith(context.Background(), scripts, "RouterForge", optionalFailure)
+	if ok, attempted := started["S20third"]; e != nil || ok || !attempted || !started["S91routerforge-admin"] {
+		t.Fatal("optional failure prevented management startup or lost the warning", started, e)
 	}
 	calls = nil
 	if e = currentStopWith(context.Background(), scripts, "RouterForge", fail); e == nil || len(calls) != len(scripts) {
@@ -450,8 +461,23 @@ func TestCurrentReviewNormalizeStagedStartupOwners(t *testing.T) {
 			}
 			err = currentNormalizeStagedStartup(l, key)
 			if scenario != "eligible" {
-				if err == nil {
-					t.Fatal("unsafe normalization accepted")
+				if scenario == "required" {
+					if err == nil {
+						t.Fatal("invalid required script accepted")
+					}
+				} else {
+					if err != nil {
+						t.Fatal("optional script blocked restore", err)
+					}
+					scripts, warnings, e := currentServiceInventoryForRestore(l, l.stage)
+					if e != nil || len(warnings) == 0 {
+						t.Fatal("optional script warning missing", scripts, warnings, e)
+					}
+					for _, spec := range scripts {
+						if spec.Name == "S99test" {
+							t.Fatal("unsafe optional script scheduled for execution")
+						}
+					}
 				}
 				if e := unix.Stat(p, &after); e != nil || after.Uid != 1001 {
 					t.Fatal(after, e)
@@ -608,5 +634,33 @@ func TestCurrentReviewIncompletePreparationStatus(t *testing.T) {
 				t.Fatalf("status=%q err=%v want=%q", got, err, tc.want)
 			}
 		})
+	}
+}
+
+func TestCurrentRestoreInventorySkipsOptionalOnly(t *testing.T) {
+	root, f, _ := currentSwapFixture(t)
+	l, err := currentSwapOpenLayout(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.close()
+	dir := filepath.Join(root, currentSwapWork, "opt", "etc/init.d")
+	for _, name := range []string{"S90routerforge", "S91routerforge-admin"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("/bin/sh", filepath.Join(dir, "S99outside")); err != nil {
+		t.Fatal(err)
+	}
+	scripts, warnings, err := currentServiceInventoryForRestore(l, l.stage)
+	if err != nil || len(warnings) != 1 || len(scripts) != 2 || !strings.Contains(warnings[0].Error(), "S99outside") {
+		t.Fatal(scripts, warnings, err)
+	}
+	if err := os.Remove(filepath.Join(dir, "S90routerforge")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := currentServiceInventoryForRestore(l, l.stage); err == nil {
+		t.Fatal("required script missing but accepted")
 	}
 }

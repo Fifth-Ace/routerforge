@@ -253,7 +253,7 @@ func currentProcQuiescent(proc string, self int, dev uint64) error {
 				if _, se := os.Stat(p); errors.Is(se, os.ErrNotExist) {
 					continue
 				}
-				return fmt.Errorf("cannot verify process %d", pid)
+				return fmt.Errorf("cannot verify process %d: %w", pid, e)
 			}
 			if used {
 				return fmt.Errorf("%w by process %d", errCurrentVolumeInUse, pid)

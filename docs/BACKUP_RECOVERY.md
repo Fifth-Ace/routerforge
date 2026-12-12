@@ -17,6 +17,36 @@ The Admin process needs an operator-provided absolute directory in ROUTERFORGE_R
 
 The Browser API accepts recovery references and mount identities issued by the server. It validates the physical devices and the mount ID again when opening the target and checks the pinned target through writes and journal transitions. The standalone worker below performs the same staging, read-back, publication and reversal.
 
+## Restore the existing Entware volume
+
+Current-volume restore verifies the archive as it extracts into a private
+directory on the active volume. It checks free space as it writes and reads
+the staged data back before allowing activation. A failed extraction cannot
+be activated. Keep the existing installation running until preparation is
+complete and the recovery worker takes over.
+
+Successful data restoration is not rolled back because a service fails to
+start or its health probe fails. The result is restored_unverified, with the
+startup cause retained in the transaction. Attempt all services even when one
+fails. Optional scripts that cannot be safely executed by the restore worker
+are retained as files and reported as warnings, not as a failed restoration;
+their normal native startup behavior is not rewritten. A stop script error
+does not prevent switching if the process check confirms the target is no
+longer in use. A process using the volume still blocks switching. Interrupted
+startup resumes the already verified installed tree, while an interrupted
+rollback continues the recorded rollback. Keep the transaction when
+investigating a failed or degraded attempt.
+
+Completed private file-recovery stages have no fixed count limit. Create
+another stage as long as space is available. The operation never deletes
+other completed stages to make space.
+
+A blank drive still needs a native Keenetic facility to prepare and mount the
+target, launch recovery without Entware, and receive the input from PC or NAS.
+The existing package bootstrap needs OPKG; the independent RFF utility
+requires a mounted target. These entry points do not yet provide the complete
+in-router blank-drive workflow.
+
 ## Detached RFF worker
 
 Use a trusted Linux system and a RouterForge Admin binary built with the RFF worker. Run as root. The target must already be mounted as an independent writable ext4 filesystem with only its empty native lost+found. Keep the input archive, executable, root system and active Entware on physically separate storage from the target. Disk and partition identities must be resolvable through sysfs. This version refuses virtual or stacked devices that it cannot safely identify. Keep the original Entware drive disconnected or read-only and exclude other writers for the duration.

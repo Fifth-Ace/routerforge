@@ -224,6 +224,9 @@ func currentSwapScan(l currentSwapLayout) (map[string]currentSwapPosition, error
 				return nil, fmt.Errorf("reserved or unsafe name %q", n)
 			}
 			i, e := currentSwapInode(l, side.f, n)
+			if side.live && n == ".webdav-temp" && e == nil && i == 0 {
+				continue // Native WebDAV can remove its volatile directory between reads.
+			}
 			if e != nil || i == 0 {
 				return nil, fmt.Errorf("unstable name %q: %v", n, e)
 			}
@@ -242,7 +245,7 @@ func currentSwapScan(l currentSwapLayout) (map[string]currentSwapPosition, error
 	return out, nil
 }
 func currentSwapValidate(p currentSwapPlan, actual map[string]currentSwapPosition, reverse bool) (*currentSwapEntry, error) {
-	if len(p.Entries) != len(actual) || len(actual) > currentSwapMaxNames {
+	if len(p.Entries) > len(actual) || len(actual) > currentSwapMaxNames {
 		return nil, fmt.Errorf("namespace mismatch")
 	}
 	seen := map[string]bool{}
@@ -272,6 +275,11 @@ func currentSwapValidate(p currentSwapPlan, actual map[string]currentSwapPositio
 		if a != want && next == nil {
 			x := e
 			next = &x
+		}
+	}
+	for n, pos := range actual {
+		if !seen[n] && !(n == ".webdav-temp" && pos.Live != 0 && pos.Stage == 0) {
+			return nil, fmt.Errorf("unexpected placement %q", n)
 		}
 	}
 	for n := range oldIDs {
@@ -408,6 +416,10 @@ func currentSwapPrepare(live *os.File, key []byte) error {
 		return e
 	}
 	for n, v := range a {
+		// A native live-only runtime directory stays in place. Never skip an archived entry.
+		if n == ".webdav-temp" && v.Stage == 0 {
+			continue
+		}
 		p.Entries = append(p.Entries, currentSwapEntry{n, v.Live, v.Stage})
 	}
 	sort.Slice(p.Entries, func(i, j int) bool {

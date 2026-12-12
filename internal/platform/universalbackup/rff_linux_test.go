@@ -135,6 +135,12 @@ func TestRFFLegacyImportPreviewAndStage(t *testing.T) {
 	if _, _, err := s.FullStage(ctx, imported.Archive.Name, key, strings.Repeat("0", 64), nil); err == nil {
 		t.Fatal("staging accepted a different digest")
 	}
+	// Completed stages are independent, and must not bar a new recovery.
+	for i := 0; i < 4; i++ {
+		if _, _, err := s.FullStage(ctx, imported.Archive.Name, key, checked.SHA256, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
 	_, stage, err := s.FullStage(ctx, imported.Archive.Name, key, checked.SHA256, nil)
 	if err != nil {
 		t.Fatal(err)

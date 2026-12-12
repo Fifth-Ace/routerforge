@@ -73,6 +73,34 @@ func TestCurrentStageRFFRealEngine(t *testing.T) {
 			}
 			defer live.Close()
 			journal := bytes.Repeat([]byte{0xcd}, 32)
+			t.Run("truncated archive remains private", func(t *testing.T) {
+				raw, err := os.ReadFile(f.Name())
+				if err != nil {
+					t.Fatal(err)
+				}
+				badName := filepath.Join(t.TempDir(), "truncated.rff")
+				if err = os.WriteFile(badName, raw[:len(raw)-1], 0600); err != nil {
+					t.Fatal(err)
+				}
+				bad, err := os.Open(badName)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer bad.Close()
+				target, err := os.Open(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer target.Close()
+				if _, err = stageCurrentRFF(ctx, target, bad, key, journal, func() error { return nil }, nil); err == nil {
+					t.Fatal("truncated archive was accepted")
+				}
+				for _, path := range []string{"etc", filepath.Join(currentSwapWork, currentStageReceipt)} {
+					if _, err = os.Lstat(filepath.Join(target.Name(), path)); !os.IsNotExist(err) {
+						t.Fatalf("unexpected publication of %q: %v", path, err)
+					}
+				}
+			})
 			got, e := stageCurrentRFF(ctx, live, f, key, journal, func() error { return nil }, nil)
 			if e != nil || got.SHA256 != captured.SHA256 {
 				t.Fatalf("stage: %+v %v", got, e)

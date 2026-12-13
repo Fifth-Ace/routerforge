@@ -1,3 +1,28 @@
 {
-  "entries": []
+    "entries":  [
+                    {
+                        "title":  {
+                                      "ru":  "RouterForge Live Service",
+                                      "en":  "RouterForge Live Service"
+                                  },
+                        "target":  {
+                                       "architectures":  [
+                                                             "aarch64-3.10"
+                                                         ],
+                                       "channels":  [
+                                                        "dev"
+                                                    ],
+                                       "module":  "core",
+                                       "versions":  [
+                                                        "1~dev.r1650.5b60e33b7038"
+                                                    ]
+                                   },
+                        "message":  {
+                                        "ru":  "Оперативные уведомления работают! Это первое тестовое сообщение RouterForge, доставленное без обновления пакетов.",
+                                        "en":  "Live notifications are working! This is the first RouterForge test message delivered without a package update."
+                                    },
+                        "id":  "RF-LS01-ACCEPTANCE-001",
+                        "type":  "NOTICE"
+                    }
+                ]
 }

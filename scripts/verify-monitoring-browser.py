@@ -84,7 +84,20 @@ def main():
       expect(page.locator('[data-mon-overview]')).to_contain_text('61.4 °C')
       expect(page.locator('[data-mon-overview]')).to_contain_text('8.0%')
       expect(page.locator('[data-mon-charts=system] .rf-chart').nth(3)).to_contain_text('eth3')
-      expect(page.locator('[data-mon-charts=system] .chart-line').first).to_be_visible(timeout=15000)
+      # A flat stroked SVG path can have a zero-height geometric bounding box.
+      # Check the visible plot and an actual time-spanning, painted history segment.
+      expect(page.locator('[data-mon-charts=system] .rf-chart').first.locator('svg')).to_be_visible(timeout=15000)
+      page.wait_for_function("""() => {
+        const plot = document.querySelector('[data-mon-charts=system] .rf-chart svg');
+        if (!plot || !plot.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) return false;
+        return Array.from(plot.querySelectorAll('.chart-line')).some(line => {
+          const style = getComputedStyle(line);
+          return line.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) &&
+            style.stroke !== 'none' && style.stroke !== 'transparent' &&
+            Number(style.strokeOpacity) > 0 && parseFloat(style.strokeWidth) > 0 &&
+            line.getBBox().width > 0 && line.getTotalLength() > 0;
+        });
+      }""",timeout=15000)
       page.locator('.mon-period').select_option('1')
       expect(page.locator('.mon-workspace .module-selector button')).to_have_count(6)
       page.set_viewport_size({'width':390,'height':844})

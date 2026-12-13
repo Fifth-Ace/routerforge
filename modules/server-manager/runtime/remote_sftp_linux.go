@@ -730,7 +730,7 @@ func serveSFTP(ctx context.Context, conn net.Conn, c *sftp.Client, r io.Reader, 
 	}
 }
 
-func runRemoteSFTP(ctx context.Context, conn net.Conn, in sshCheckInput, r io.Reader, w *terminalWriter, proxyMode ...bool) error {
+func runRemoteSFTP(ctx context.Context, conn net.Conn, in sshCheckInput, r io.Reader, w *terminalWriter, mode ...string) error {
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
@@ -776,9 +776,16 @@ func runRemoteSFTP(ctx context.Context, conn net.Conn, in sshCheckInput, r io.Re
 	}
 	client := ssh.NewClient(sc, ch, req)
 	defer client.Close()
-	if len(proxyMode) > 0 && proxyMode[0] {
+	if len(mode) > 0 {
 		_ = conn.SetDeadline(time.Time{})
-		return serveRFSProxy(ctx, conn, client, r, w)
+		switch mode[0] {
+		case "proxy":
+			return serveRFSProxy(ctx, conn, client, r, w)
+		case "backup", "backup-credentials":
+			return serveRFSBackup(ctx, conn, client, r, w, mode[0] == "backup-credentials")
+		default:
+			return errSFTPProtocol
+		}
 	}
 	c, e := sftp.NewClient(client, sftp.MaxPacket(32768), sftp.UseConcurrentReads(false), sftp.UseConcurrentWrites(false))
 	if e != nil {
@@ -789,7 +796,7 @@ func runRemoteSFTP(ctx context.Context, conn net.Conn, in sshCheckInput, r io.Re
 	_ = conn.SetDeadline(time.Time{})
 	return serveSFTP(ctx, conn, c, r, w)
 }
-func localSFTPHelper(proxyMode ...bool) error {
+func localSFTPHelper(mode ...string) error {
 	if os.Geteuid() != 0 {
 		return errSSHCredential
 	}
@@ -818,7 +825,7 @@ func localSFTPHelper(proxyMode ...bool) error {
 	return runRemoteSFTP(ctx, conn, in.SSH, struct {
 		io.Reader
 		io.Closer
-	}{reader, os.Stdin}, w, proxyMode...)
+	}{reader, os.Stdin}, w, mode...)
 }
 
 // RFS proxy control uses one fixed SSH exec request, not the interactive shell.
@@ -977,6 +984,127 @@ func serveRFSProxy(ctx context.Context, conn net.Conn, client *ssh.Client, r io.
 	}
 	if strictJSON(bytes.NewReader(out.buf.Bytes()), &envelope) != nil || envelope.SchemaVersion != 1 || envelope.OK == nil || (*envelope.OK && len(envelope.Data) == 0) || (!*envelope.OK && envelope.Error == "") {
 		return w.state("error", "PROXY_REMOTE_RPC_INVALID_OR_RFS_UPDATE_REQUIRED")
+	}
+	if _, e = w.Write(out.buf.Bytes()); e != nil {
+		return e
+	}
+	if e = w.state("closed", ""); e != nil {
+		return e
+	}
+	return w.frame(8, []byte{3, 232})
+}
+
+// Backup RPC uses the established SSH identity, separate workspace slot and one
+// fixed remote executable. The credentials endpoint is HTTPS-origin only.
+const backupRPCCommand = "/opt/routerforge-server/manager.sh backup rpc"
+
+func validBackupRPC(raw []byte, credentialRoute bool) bool {
+	if len(raw) == 0 || len(raw) > proxyRPCRequestLimit {
+		return false
+	}
+	decoded, err := contract.Decode(raw)
+	m, ok := decoded.(map[string]any)
+	if err != nil || !ok {
+		return false
+	}
+	a, ok := m["action"].(string)
+	if !ok || (a == "profile-add") != credentialRoute {
+		return false
+	}
+	keys := map[string][]string{
+		"capabilities": {}, "profiles": {}, "tasks": {}, "inventory": {}, "runs": {}, "history": {}, "scheduler-status": {},
+		"snapshots": {"profile"}, "run": {"id"}, "start": {"task"}, "check": {"profile"}, "restore": {"profile", "snapshot"}, "cancel": {"id"},
+		"task-save": {"spec"}, "profile-add": {"spec"}, "scheduler-set": {"enabled"}, "retention-preview": {"task"},
+	}
+	fields, ok := keys[a]
+	if !ok || len(m) != len(fields)+1 {
+		return false
+	}
+	for _, key := range fields {
+		v, ok := m[key]
+		if !ok {
+			return false
+		}
+		switch key {
+		case "spec":
+			x, ok := v.(map[string]any)
+			if !ok || len(x) == 0 {
+				return false
+			}
+			// Validate the full nested profile/task on the server, not via a shell.
+		case "enabled":
+			if _, ok := v.(bool); !ok {
+				return false
+			}
+		default:
+			value, ok := v.(string)
+			if !ok || value == "" {
+				return false
+			}
+			if key == "id" || key == "snapshot" {
+				n := 32
+				if key == "snapshot" {
+					n = 64
+				}
+				if len(value) != n || strings.ToLower(value) != value {
+					return false
+				}
+				if _, e := hex.DecodeString(value); e != nil {
+					return false
+				}
+			} else {
+				if len(value) > 48 {
+					return false
+				}
+				for i, c := range value {
+					if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || i > 0 && (c == '_' || c == '-')) {
+						return false
+					}
+				}
+			}
+		}
+	}
+	return true
+}
+
+func serveRFSBackup(ctx context.Context, conn net.Conn, client *ssh.Client, r io.Reader, w *terminalWriter, credentials bool) error {
+	if e := w.state("connected", ""); e != nil {
+		return e
+	}
+	op, raw, e := readTerminalFrame(r)
+	if e != nil {
+		return e
+	}
+	defer clear(raw)
+	if op != 1 || !validBackupRPC(raw, credentials) {
+		return w.state("error", "BACKUP_REQUEST_INVALID")
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	_ = conn.SetDeadline(time.Now().Add(4 * time.Minute))
+	session, e := client.NewSession()
+	if e != nil {
+		return w.state("error", "BACKUP_SSH_SESSION_FAILED")
+	}
+	defer session.Close()
+	session.Stdin = bytes.NewReader(raw)
+	var out proxyRPCBuffer
+	session.Stdout = &out
+	session.Stderr = io.Discard
+	if e = session.Run(backupRPCCommand); e != nil || out.overflow {
+		return w.state("error", "BACKUP_REMOTE_RPC_FAILED_OR_OUTCOME_UNKNOWN")
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	var envelope struct {
+		OK     *bool           `json:"ok"`
+		Result json.RawMessage `json:"result"`
+		Error  string          `json:"error"`
+	}
+	if strictJSON(bytes.NewReader(out.buf.Bytes()), &envelope) != nil || envelope.OK == nil || (*envelope.OK && len(envelope.Result) == 0) || (!*envelope.OK && envelope.Error == "") {
+		return w.state("error", "BACKUP_REMOTE_RPC_INVALID_OR_RFS_UPDATE_REQUIRED")
 	}
 	if _, e = w.Write(out.buf.Bytes()); e != nil {
 		return e

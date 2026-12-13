@@ -55,7 +55,8 @@ func registerLiveService(mux *http.ServeMux, auth *authManager, original fs.FS, 
 	}}
 	svc := liveservice.New(liveservice.Config{
 		PublicKey: ed25519.PublicKey(key), URL: liveServiceFeedURL, StatePath: liveServiceStatePath, Client: client,
-		Device: func() liveservice.Device { return liveServiceDevice(build) },
+		Device:              func() liveservice.Device { return liveServiceDevice(build) },
+		IntegratedCoreFixes: liveservice.NativeCoreFixes(),
 		ReadAsset: func(ctx context.Context, module, p string) ([]byte, error) {
 			if !liveservice.AssetPath(module, p) {
 				return nil, errors.New("invalid UI asset")

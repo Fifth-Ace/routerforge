@@ -1389,3 +1389,14 @@ td,
 .app-header .live-service-slot .live-empty {text-align:center;align-items:center;padding:16px 10px;}
 .app-header .live-service-slot .live-read summary,
 .app-header .live-service-slot .live-installed summary {font-weight:600;}
+
+/* LS-04: history uses the active theme's semantic status tokens. */
+.app-header .live-service-slot .live-history-event {
+  display:grid;gap:3px;min-width:0;padding:8px 0;
+  border-bottom:1px solid var(--rf-border);overflow-wrap:anywhere;
+}
+.app-header .live-service-slot .live-history-event:last-child {border-bottom:0;padding-bottom:0;}
+.app-header .live-service-slot .live-history-state {color:var(--rf-text);font-weight:600;}
+.app-header .live-service-slot .live-history-state[data-tone="good"] {color:var(--good);}
+.app-header .live-service-slot .live-history-state[data-tone="warn"] {color:var(--warn);}
+.app-header .live-service-slot .live-history-time {font-variant-numeric:tabular-nums;}

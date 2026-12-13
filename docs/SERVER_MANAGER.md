@@ -22,3 +22,9 @@ The software workspace displays detected applications, services and containers. 
 External management uses authenticated HTTPS; direct private-address access follows the Core access policy. Do not expose a raw LAN port through a proxy that rewrites the original public Host and client identity. Verify SSH fingerprints and use least-privilege credentials. Exported catalogue metadata may contain private addresses and names; credentials and trust material are not included. Imported connections must be reviewed before activation.
 
 See [architecture](ARCHITECTURE.md), [chart contract](CHARTS.md) and [security policy](../SECURITY.md).
+
+### W4.9C — Backup Center (DEV)
+
+The Backups tool uses the established root-authorized SSH catalogue connection, host-key trust and credential vault. The module advertises `backup_engine`; the server advertises `backup rpc` schema 1 and `configuration: 1` for the extended management API. The separate backup workspace uses a bounded fixed SSH exec request, not the terminal or a new VPS port. Repository password and S3 credentials are entered through the HTTPS-origin-only credentials endpoint, never returned or stored on the router. SFTP requires an already configured SSH alias, key and verified host key on the server. Local/NAS directories must already exist and NAS must be mounted. Restic is installed explicitly by the administrator.
+
+Tasks, storage registration, scheduler controls, retention preview, exact snapshot selection, isolated restore, and server-side background run monitoring are available in the workspace. Closing the workspace does not cancel a running operation. After an ambiguous transport failure, refresh before retrying. Retention deletion remains an explicit RFS CLI operation; no automatic deletion is performed. A system snapshot is a live file-level copy, not an atomic disk image; restore extracts into a private directory. Full system recovery is not available yet.

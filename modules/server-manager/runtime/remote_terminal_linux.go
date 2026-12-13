@@ -260,6 +260,10 @@ func (m *monitor) remoteTerminal(h *hostTrust, store catalogueReader, w http.Res
 		slot, helper = id+"/sftp", "--sftp-helper"
 	} else if r.URL.EscapedPath() == "/v1/proxy/ws" {
 		slot, helper = id+"/proxy", "--proxy-helper"
+	} else if r.URL.EscapedPath() == "/v1/backup/ws" {
+		slot, helper = id+"/backup", "--backup-helper"
+	} else if r.URL.EscapedPath() == "/v1/backup-credentials/ws" {
+		slot, helper = id+"/backup", "--backup-credentials-helper"
 	}
 	if !takeTerminal(slot) {
 		fail(429, "TERMINAL_BUSY")
@@ -332,7 +336,7 @@ func (m *monitor) remoteTerminal(h *hostTrust, store catalogueReader, w http.Res
 		return
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
-	if helper == "--sftp-helper" || helper == "--proxy-helper" {
+	if helper == "--sftp-helper" || helper == "--proxy-helper" || helper == "--backup-helper" || helper == "--backup-credentials-helper" {
 		cmd.Env = append(os.Environ(), "GOMEMLIMIT=64MiB")
 	}
 	stdin, err := cmd.StdinPipe()

@@ -25,6 +25,12 @@
     ru: {INFO:'Информация',NOTICE:'Уведомление',WARNING:'Предупреждение',CRITICAL:'Критическая проблема',HOTFIX:'Исправление',RESOLVED:'Проблема устранена'},
     en: {INFO:'Information',NOTICE:'Notice',WARNING:'Warning',CRITICAL:'Critical issue',HOTFIX:'Hotfix',RESOLVED:'Resolved'}
   };
+  const historyNames = {
+    ru: {applied:'Установлено',rolled_back:'Отменено пользователем',integrated:'Включено в обновление',withdrawn:'Отозвано разработчиком',superseded:'Заменено новой редакцией',incompatible:'Несовместимо с текущей версией',retired:'Действие завершено'},
+    en: {applied:'Installed',rolled_back:'Rolled back by user',integrated:'Integrated into update',withdrawn:'Withdrawn by developer',superseded:'Superseded by a new revision',incompatible:'Incompatible with current version',retired:'No longer active'}
+  };
+  function historyLabel(action, language) { return historyNames[language === 'ru' ? 'ru' : 'en'][action] || (language === 'ru' ? 'Неизвестное событие' : 'Unknown event'); }
+  function historyTone(action) { return ['applied','integrated'].includes(action) ? 'good' : ['withdrawn','superseded','incompatible'].includes(action) ? 'warn' : 'neutral'; }
   function typeLabel(type, language) { return typeNames[language === 'ru' ? 'ru' : 'en'][type] || type; }
   function moduleLabel(id, language) { return moduleDisplayName({kind:'module',id:id === 'core' ? 'routerforge-core' : id},language); }
   function text(value, language) { return value?.[language] || value?.ru || value?.en || ''; }
@@ -122,7 +128,21 @@
           <label>{ru?'Установка исправлений':'Hotfix installation'} <select value={prefs.policy} disabled={busy} onchange={e=>change('policy',e.currentTarget.value)}><option value="manual">{ru?'По подтверждению':'Confirm first'}</option><option value="auto">{ru?'Автоматически':'Automatic'}</option><option value="notify">{ru?'Только уведомления':'Notify only'}</option></select></label>
           <small>{ru?'Отключение ленты не удаляет уже установленные исправления.':'Disabling the feed does not remove installed hotfixes.'}</small>
         </details>
-        <details class="live-item"><summary>{ru?'История исправлений':'Hotfix history'} ({status.history?.length||0})</summary>{#each [...(status.history||[])].reverse() as event}<div class="live-row"><small>{event.id} · {ru?({applied:'установлено',rolled_back:'отменено',retired:'снято'}[event.action]||event.action):event.action}</small><small>{new Date(event.at).toLocaleString(locale)}</small></div>{/each}</details>
+        <details class="live-item live-history"><summary>{ru?'История исправлений':'Hotfix history'} ({status.history?.length||0})</summary>
+          <div class="live-group">
+            {#each [...(status.history||[])].reverse() as event}
+              <div class="live-history-event" data-action={event.action}>
+                <strong>{event.id}</strong>
+                <span class="live-history-state" data-tone={historyTone(event.action)}>{historyLabel(event.action,locale)}</span>
+                {#if event.action === 'retired' && status.integrated_core_fixes?.includes(event.id)}
+                  <span class="live-history-state" data-tone="good">{ru?'Включено в текущую версию':'Integrated into current version'}</span>
+                {/if}
+                {#if event.action === 'retired'}<small>{ru?'Причина завершения ранее не записывалась.':'The earlier retirement reason was not recorded.'}</small>{/if}
+                <small class="live-history-time">{new Date(event.at).toLocaleString(locale)}</small>
+              </div>
+            {/each}
+          </div>
+        </details>
         <small class="live-muted">{ru?'Ревизия ленты':'Feed revision'}: {status.revision||'—'} · {status.last_sync && !status.last_sync.startsWith('0001')?new Date(status.last_sync).toLocaleString(locale):'—'}</small>
       {/if}
     </div>

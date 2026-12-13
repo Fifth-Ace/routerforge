@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 )
@@ -45,13 +46,14 @@ type Item struct {
 	Dismissed bool   `json:"dismissed"`
 }
 type Status struct {
-	Preferences Preferences `json:"preferences"`
-	Revision    uint64      `json:"revision"`
-	LastSync    time.Time   `json:"last_sync"`
-	Stale       bool        `json:"stale"`
-	Error       string      `json:"error,omitempty"`
-	Items       []Item      `json:"items"`
-	History     []Event     `json:"history"`
+	Preferences         Preferences `json:"preferences"`
+	Revision            uint64      `json:"revision"`
+	LastSync            time.Time   `json:"last_sync"`
+	Stale               bool        `json:"stale"`
+	Error               string      `json:"error,omitempty"`
+	Items               []Item      `json:"items"`
+	History             []Event     `json:"history"`
+	IntegratedCoreFixes []string    `json:"integrated_core_fixes,omitempty"`
 }
 type Config struct {
 	PublicKey ed25519.PublicKey
@@ -61,6 +63,8 @@ type Config struct {
 	ReadAsset func(context.Context, string, string) ([]byte, error)
 	Client    *http.Client
 	Now       func() time.Time
+	// Exact signed-entry identities of fixes incorporated in this running Core.
+	IntegratedCoreFixes map[string]string
 }
 type Service struct {
 	cfg                   Config
@@ -71,6 +75,16 @@ type Service struct {
 	etag                  string
 	lastAttempt, lastSync time.Time
 	lastError             string
+}
+
+// NativeCoreFixes is a build-time record of explicitly integrated Core fixes.
+// Add an ID and exact Entry.Identity only after its native implementation lands.
+// This is not a version-order heuristic and does not attest optional modules.
+func NativeCoreFixes() map[string]string {
+	return map[string]string{
+		// LS-02 was incorporated into the native Core UI by LS-03 (r1653).
+		"RF-LS02-BELL-001": "aacf7234981be0006f5b6d06d8d0490d97eec4d5c893969ee87fa8912278a840",
+	}
 }
 
 func validPolicy(p string) bool { return p == "manual" || p == "auto" || p == "notify" }
@@ -179,9 +193,21 @@ func lookup(f Feed, id string) (Entry, bool) {
 func (s *Service) reconcile(n *diskState, f Feed, d Device) {
 	for id, identity := range n.Applied {
 		e, ok := lookup(f, id)
-		if !ok || e.Identity() != identity || !e.Target.Matches(d) {
+		action := ""
+		switch {
+		case !ok:
+			action = "withdrawn"
+		case e.Identity() != identity:
+			action = "superseded"
+		case !e.Target.Matches(d):
+			action = "incompatible"
+			if e.Target.Module == "core" && s.cfg.IntegratedCoreFixes[id] == identity {
+				action = "integrated"
+			}
+		}
+		if action != "" {
 			delete(n.Applied, id)
-			record(n, id, "retired", s.cfg.Now())
+			record(n, id, action, s.cfg.Now())
 		}
 	}
 	for _, m := range []map[string]string{n.Dismissed, n.Declined} {
@@ -322,6 +348,10 @@ func (s *Service) Status() Status {
 		}
 	}
 	r := Status{Preferences: s.state.Preferences, Revision: s.feed.Revision, LastSync: s.lastSync, Stale: !s.feed.Fresh(s.cfg.Now()) || s.lastError != "", Error: s.lastError, Items: []Item{}, History: append([]Event{}, s.state.History...)}
+	for id := range s.cfg.IntegratedCoreFixes {
+		r.IntegratedCoreFixes = append(r.IntegratedCoreFixes, id)
+	}
+	sort.Strings(r.IntegratedCoreFixes)
 	for _, e := range s.feed.Entries {
 		if !e.Target.Matches(d) {
 			continue

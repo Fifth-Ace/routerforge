@@ -264,6 +264,10 @@ func securedModuleProxy(auth *authManager) http.HandlerFunc {
 			return
 		}
 		if serverManagerTerminalRequest(r) {
+			if r.URL.EscapedPath() == "/api/modules/server-manager/backup-credentials/ws" && !serverManagerProtectedOrigin(r, func(*http.Request) bool { return false }) {
+				writeModuleJSON(w, http.StatusForbidden, map[string]any{"error": "BACKUP_CREDENTIALS_HTTPS_REQUIRED"})
+				return
+			}
 			if !serverManagerAccessAllowed(auth, r) || !serverManagerProtectedOrigin(r, serverManagerLocalHTTP) {
 				writeModuleJSON(w, http.StatusForbidden, map[string]any{"error": "SSH_HTTPS_ROOT_SESSION_REQUIRED"})
 				return
@@ -799,7 +803,7 @@ func serverManagerManualCheck(r *http.Request) bool {
 
 // Exact GET upgrade endpoint; all other Server Manager reads remain unchanged.
 func serverManagerTerminalRequest(r *http.Request) bool {
-	return r.Method == http.MethodGet && (r.URL.EscapedPath() == "/api/modules/server-manager/terminal/ws" || r.URL.EscapedPath() == "/api/modules/server-manager/sftp/ws" || r.URL.EscapedPath() == "/api/modules/server-manager/proxy/ws")
+	return r.Method == http.MethodGet && (r.URL.EscapedPath() == "/api/modules/server-manager/terminal/ws" || r.URL.EscapedPath() == "/api/modules/server-manager/sftp/ws" || r.URL.EscapedPath() == "/api/modules/server-manager/proxy/ws" || r.URL.EscapedPath() == "/api/modules/server-manager/backup/ws" || r.URL.EscapedPath() == "/api/modules/server-manager/backup-credentials/ws")
 }
 
 func serverManagerDoctorRequest(r *http.Request) bool {

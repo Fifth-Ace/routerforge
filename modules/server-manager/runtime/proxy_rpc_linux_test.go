@@ -158,3 +158,136 @@ func TestW46CDProxyFixedSSHExec(t *testing.T) {
 		t.Fatal("fixture did not finish")
 	}
 }
+
+func TestW49CBackupRPCGuard(t *testing.T) {
+	good := []string{`{"action":"capabilities"}`, `{"action":"profiles"}`, `{"action":"tasks"}`, `{"action":"start","task":"app-1"}`, `{"action":"restore","profile":"nas","snapshot":"` + strings.Repeat("a", 64) + `"}`, `{"action":"cancel","id":"` + strings.Repeat("b", 32) + `"}`, `{"action":"task-save","spec":{"id":"app","profile":"nas","mode":"config"}}`, `{"action":"scheduler-set","enabled":true}`, `{"action":"retention-preview","task":"app"}`}
+	bad := []string{`{"action":"exec","command":"id"}`, `{"action":"capabilities","action":"start","task":"app"}`, `{"action":"start","task":"../app"}`, `{"action":"restore","profile":"nas","snapshot":"latest"}`, `{"action":"task-save","spec":null}`, `{"action":"scheduler-set","enabled":"true"}`, `{"action":"retention-apply","task":"app"}`, `{"action":"check","profile":"-o"}`, `{"action":"profile-add","spec":{"id":"nas"}}`, `{"action":"task-save","spec":{"id":"app","id":"other"}}`}
+	for _, raw := range good {
+		if !validBackupRPC([]byte(raw), false) {
+			t.Fatalf("valid request denied: %s", raw)
+		}
+	}
+	for _, raw := range bad {
+		if validBackupRPC([]byte(raw), false) {
+			t.Fatalf("invalid request accepted: %s", raw)
+		}
+	}
+	if !validBackupRPC([]byte(`{"action":"profile-add","spec":{"id":"nas"}}`), true) || validBackupRPC([]byte(`{"action":"capabilities"}`), true) {
+		t.Fatal("credentials route boundary")
+	}
+	if validBackupRPC(bytes.Repeat([]byte("x"), proxyRPCRequestLimit+1), false) {
+		t.Fatal("oversized request accepted")
+	}
+	var m monitor
+	r := httptest.NewRequest(http.MethodGet, "/v1/backup/ws", nil)
+	w := httptest.NewRecorder()
+	m.remoteTerminal(nil, nil, w, r)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("unauthorized status=%d", w.Code)
+	}
+}
+func TestW49CBackupFixedSSHExec(t *testing.T) {
+	_, key, e := ed25519.GenerateKey(rand.Reader)
+	if e != nil {
+		t.Fatal(e)
+	}
+	signer, e := ssh.NewSignerFromKey(key)
+	if e != nil {
+		t.Fatal(e)
+	}
+	cfg := &ssh.ServerConfig{PasswordCallback: func(_ ssh.ConnMetadata, p []byte) (*ssh.Permissions, error) {
+		if string(p) != "fixture" {
+			return nil, errors.New("bad password")
+		}
+		return nil, nil
+	}}
+	cfg.AddHostKey(signer)
+	ln, e := net.Listen("tcp", "127.0.0.1:0")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer ln.Close()
+	done := make(chan error, 1)
+	go func() {
+		conn, e := ln.Accept()
+		if e != nil {
+			done <- e
+			return
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+		sc, channels, requests, e := ssh.NewServerConn(conn, cfg)
+		if e != nil {
+			done <- e
+			return
+		}
+		defer sc.Close()
+		go ssh.DiscardRequests(requests)
+		next, ok := <-channels
+		if !ok || next.ChannelType() != "session" {
+			done <- errors.New("no session")
+			return
+		}
+		ch, reqs, e := next.Accept()
+		if e != nil {
+			done <- e
+			return
+		}
+		defer ch.Close()
+		q, ok := <-reqs
+		if !ok || q.Type != "exec" {
+			done <- errors.New("not fixed exec")
+			return
+		}
+		var cmd struct{ Command string }
+		if ssh.Unmarshal(q.Payload, &cmd) != nil || cmd.Command != backupRPCCommand {
+			_ = q.Reply(false, nil)
+			done <- errors.New("unexpected exec")
+			return
+		}
+		_ = q.Reply(true, nil)
+		raw, e := io.ReadAll(io.LimitReader(ch, proxyRPCRequestLimit+1))
+		if e != nil || string(raw) != `{"action":"capabilities"}` {
+			done <- errors.New("invalid stdin")
+			return
+		}
+		_, e = ch.Write([]byte(`{"ok":true,"result":{"schema":1,"restic_available":true}}`))
+		if e != nil {
+			done <- e
+			return
+		}
+		_, e = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
+		_ = ch.Close()
+		done <- e
+	}()
+	conn, e := net.DialTimeout("tcp", ln.Addr().String(), 3*time.Second)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	sc, channels, requests, e := ssh.NewClientConn(conn, ln.Addr().String(), &ssh.ClientConfig{User: "fixture", Auth: []ssh.AuthMethod{ssh.Password("fixture")}, HostKeyCallback: ssh.FixedHostKey(signer.PublicKey())})
+	if e != nil {
+		t.Fatal(e)
+	}
+	client := ssh.NewClient(sc, channels, requests)
+	defer client.Close()
+	var out bytes.Buffer
+	w := &terminalWriter{out: &out}
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	if e := serveRFSBackup(ctx, conn, client, bytes.NewReader(maskedTerminalFrame(1, []byte(`{"action":"capabilities"}`))), w, false); e != nil {
+		t.Fatal(e)
+	}
+	if !bytes.Contains(out.Bytes(), []byte(`"restic_available":true`)) || !bytes.Contains(out.Bytes(), []byte(`"state":"closed"`)) {
+		t.Fatalf("missing RPC response: %q", out.Bytes())
+	}
+	select {
+	case e := <-done:
+		if e != nil {
+			t.Fatal(e)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("fixture did not finish")
+	}
+}

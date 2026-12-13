@@ -78,8 +78,20 @@ func main() {
 	sshTerminalHelper := flag.Bool("ssh-terminal-helper", false, "internal isolated SSH terminal")
 	sftpHelper := flag.Bool("sftp-helper", false, "internal isolated SFTP subsystem")
 	proxyHelper := flag.Bool("proxy-helper", false, "internal isolated RFS proxy control")
+	backupHelper := flag.Bool("backup-helper", false, "internal isolated RFS backup control")
+	backupCredentialsHelper := flag.Bool("backup-credentials-helper", false, "internal isolated RFS backup credentials")
 	doctorHelper := flag.Bool("doctor-helper", false, "internal isolated distributed diagnostic observer")
 	flag.Parse()
+	if *backupHelper || *backupCredentialsHelper {
+		mode := "backup"
+		if *backupCredentialsHelper {
+			mode = "backup-credentials"
+		}
+		if (*backupHelper && *backupCredentialsHelper) || *doctorHelper || *proxyHelper || *sftpHelper || *sshTerminalHelper || *sshAuthHelper || *helperHost != "" || *helperPort != 0 || *hostID != "" || *hostAction != "" || *hostFingerprint != "" || *bindID != "" || *removeID != "" || flag.NArg() != 0 || localSFTPHelper(mode) != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if *doctorHelper {
 		if *proxyHelper || *sftpHelper || *sshTerminalHelper || *sshAuthHelper || *helperHost != "" || *helperPort != 0 || *hostID != "" || *hostAction != "" || *hostFingerprint != "" || *bindID != "" || *removeID != "" || flag.NArg() != 0 || localDoctorHelper() != nil {
 			os.Exit(1)
@@ -87,7 +99,7 @@ func main() {
 		return
 	}
 	if *proxyHelper {
-		if *sftpHelper || *sshTerminalHelper || *sshAuthHelper || *helperHost != "" || *helperPort != 0 || *hostID != "" || *hostAction != "" || *hostFingerprint != "" || *bindID != "" || *removeID != "" || flag.NArg() != 0 || localSFTPHelper(true) != nil {
+		if *sftpHelper || *sshTerminalHelper || *sshAuthHelper || *helperHost != "" || *helperPort != 0 || *hostID != "" || *hostAction != "" || *hostFingerprint != "" || *bindID != "" || *removeID != "" || flag.NArg() != 0 || localSFTPHelper("proxy") != nil {
 			os.Exit(1)
 		}
 		return

@@ -180,6 +180,9 @@ func TestReplayExpiryAndWithdrawal(t *testing.T) {
 	if _, ok := s.Candidate("core", assetPath); ok {
 		t.Fatal("withdrawal failed")
 	}
+	if got := s.Status().History[1].Action; got != "withdrawn" {
+		t.Fatalf("withdrawal history: %s", got)
+	}
 	old := fixture(*now)
 	if s.accept(signed(t, k, old), old) == nil {
 		t.Fatal("replay accepted")
@@ -215,6 +218,71 @@ func TestOfflineAndVersionUpgrade(t *testing.T) {
 	}
 	if len(s.state.Applied) != 0 {
 		t.Fatal("not retired")
+	}
+	if got := s.Status().History[1].Action; got != "incompatible" {
+		t.Fatalf("unknown upgrade must not imply integration: %s", got)
+	}
+}
+
+func TestRetirementReasons(t *testing.T) {
+	for _, tc := range []struct{ name, want string }{
+		{"native", "integrated"}, {"unknown", "incompatible"},
+		{"changed", "superseded"}, {"withdrawn", "withdrawn"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, key, now, d, _ := setup(t)
+			if err := s.Apply(context.Background(), "HF-001"); err != nil {
+				t.Fatal(err)
+			}
+			identity := s.feed.Entries[1].Identity()
+			s.cfg.IntegratedCoreFixes = map[string]string{"HF-001": identity}
+			switch tc.name {
+			case "native":
+				d.Versions["core"] = "1.1.0-beta.4"
+			case "unknown":
+				s.cfg.IntegratedCoreFixes["HF-001"] = Digest([]byte("different fix"))
+				d.Versions["core"] = "1.1.0-beta.4"
+			case "changed", "withdrawn":
+				f := fixture(*now)
+				f.Revision = 2
+				if tc.name == "changed" {
+					f.Entries[1].Message.EN = "Replacement entry"
+				} else {
+					f.Entries = f.Entries[:1]
+				}
+				if err := s.accept(signed(t, key, f), f); err != nil {
+					t.Fatal(err)
+				}
+			}
+			status := s.Status()
+			if len(status.History) != 2 || status.History[1].Action != tc.want {
+				t.Fatalf("history = %+v", status.History)
+			}
+			if _, ok := s.Candidate("core", assetPath); ok {
+				t.Fatal("retired overlay still active")
+			}
+			reopened := New(s.cfg).Status()
+			if !reflect.DeepEqual(reopened.History, status.History) {
+				t.Fatal("history changed after restart")
+			}
+		})
+	}
+}
+
+func TestLegacyHistoryPreserved(t *testing.T) {
+	s, _, now, _, _ := setup(t)
+	n := s.clone()
+	record(&n, "RF-LS02-BELL-001", "retired", *now)
+	if err := s.save(n); err != nil {
+		t.Fatal(err)
+	}
+	s.cfg.IntegratedCoreFixes = NativeCoreFixes()
+	status := New(s.cfg).Status()
+	if len(status.History) != 1 || status.History[0].Action != "retired" {
+		t.Fatalf("legacy history rewritten: %+v", status.History)
+	}
+	if !reflect.DeepEqual(status.IntegratedCoreFixes, []string{"RF-LS02-BELL-001"}) {
+		t.Fatalf("native integration metadata: %v", status.IntegratedCoreFixes)
 	}
 }
 func TestFetchETagAndCache(t *testing.T) {
@@ -282,6 +350,11 @@ func TestPublishedFeed(t *testing.T) {
 	}
 	if !reflect.DeepEqual(f.Entries, source.Entries) {
 		t.Fatal("source and signed publication differ")
+	}
+	for _, e := range f.Entries {
+		if identity, ok := NativeCoreFixes()[e.ID]; ok && (e.Target.Module != "core" || e.Type != "HOTFIX" || e.Identity() != identity) {
+			t.Fatalf("native integration identity does not match signed entry %s", e.ID)
+		}
 	}
 
 }

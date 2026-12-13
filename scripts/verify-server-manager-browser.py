@@ -279,11 +279,20 @@ def browser_test(build, chrome, work):
                     try:
                         page.goto(origin+'/integrations',wait_until='domcontentloaded');server_card=page.locator('.integration-card').filter(has=page.get_by_role('heading',name='Серверы' if locale=='ru' else 'Servers',exact=True));expect(server_card).to_be_visible(timeout=15000);server_card.locator('a[href="/server-hub"]').click();pane=page.locator('.rf-server-hub-page');expect(pane.get_by_role('heading',name='Fixture NAS')).to_be_visible(timeout=15000)
                         expect(pane.get_by_text('Доступность не проверялась' if locale=='ru' else 'Availability not checked',exact=True)).to_be_visible();expect(page.locator('.global-tree-row a[href="/server-hub"]')).to_be_visible()
-                        # Navigation uses the same item list at every width, with a reachable compact menu.
-                        for width in (1280,390):
+                        # Wide: all tabs fit, no duplicate menu or clipped links.
+                        menu=page.locator('.header-menu');summary=menu.locator('summary');panel=menu.locator('.header-menu-panel');nav=page.locator('.header-navigation .main-nav')
+                        def check_wide(width):
+                            page.set_viewport_size({'width':width,'height':900})
+                            expect(nav).to_be_visible();expect(summary).not_to_be_visible()
+                            expect(nav.locator('a[href="/integrations"].active')).to_be_visible()
+                            assert nav.evaluate('(n)=>{const box=n.parentElement.getBoundingClientRect();return [...n.querySelectorAll("a")].every(a=>{const r=a.getBoundingClientRect();return r.left>=box.left-1 && r.right<=box.right+1;});}'), 'wide tabs clipped'
+                            assert not menu.evaluate('(x)=>x.open'), 'hidden menu still open'
+                        for width in (2560,2048):check_wide(width)
+                        # Narrow: one compact menu with all routes and normal dismissal.
+                        for width in (390,):
                             page.set_viewport_size({'width':width,'height':844})
-                            menu=page.locator('.header-menu');summary=menu.locator('summary');expect(summary).to_be_visible();summary.click()
-                            panel=menu.locator('.header-menu-panel');expect(panel.locator('a[href="/integrations"].active')).to_be_visible()
+                            expect(summary).to_be_visible();expect(nav).not_to_be_visible();summary.click()
+                            expect(panel.locator('a[href="/integrations"].active')).to_be_visible()
                             expect(panel.locator('a[href="/apps"]')).to_be_visible();expect(panel.locator('a[href="/settings"]')).to_be_visible()
                             assert panel.evaluate('(x)=>{const r=x.getBoundingClientRect();return r.left>=0 && r.right<=innerWidth+1 && r.bottom<=innerHeight+1}'), 'header menu outside viewport'
                             page.keyboard.press('Escape');expect(panel).not_to_be_visible()
@@ -291,6 +300,10 @@ def browser_test(build, chrome, work):
                             expect(summary).to_be_focused();summary.click();expect(panel).to_be_visible()
                             page.mouse.click(1,1);expect(panel).not_to_be_visible()
                             assert not menu.evaluate('(x)=>x.open'), 'Outside click did not close details'
+                            summary.click();expect(panel).to_be_visible()
+                        check_wide(2048)
+                        page.set_viewport_size({'width':390,'height':844});expect(summary).to_be_visible();expect(panel).not_to_be_visible()
+                        assert not menu.evaluate('(x)=>x.open'), 'menu reopened after resizing'
                         page.set_viewport_size({'width':1280,'height':900})
                         expect(pane.get_by_text('HTTP(S)',exact=True)).to_be_visible();pane.locator('input').fill('not-found');expect(pane.get_by_text('Ничего не найдено' if locale=='ru' else 'No matching devices',exact=True)).to_be_visible();pane.locator('input').fill('storage');expect(pane.get_by_role('heading',name='Fixture NAS')).to_be_visible();pane.locator('input').fill('')
                         refresh=pane.get_by_role('button',name='Обновить' if locale=='ru' else 'Refresh',exact=True)

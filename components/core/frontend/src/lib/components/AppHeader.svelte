@@ -28,6 +28,7 @@
     .sort((a, b) => a.order - b.order);
 
   let menuNode;
+  let compactNavigation = true;
   $: items = [
     { href: '/', labelKey: 'nav.home', order: 10 },
     ...(telemetryInstalled ? [{ href: '/monitoring', label: moduleDisplayName({kind:'module',id:'monitoring'},locale), order: 20 }] : []),
@@ -72,6 +73,25 @@
     return item.labelKey ? t(language, item.labelKey) : item.label;
   }
 
+  // Measure the full tab row even when it is hidden. Observe both the space
+  // available and its content so translations, installed modules and status
+  // changes can switch layouts without reserving room for a duplicate menu.
+  function fitNavigation(node) {
+    const nav = node.querySelector('.main-nav');
+    const measure = () => {
+      const compact = nav.getBoundingClientRect().width > node.clientWidth;
+      if (compact !== compactNavigation) {
+        compactNavigation = compact;
+        if (!compact) closeMenu();
+      }
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    observer.observe(nav);
+    measure();
+    return { destroy: () => observer.disconnect() };
+  }
+
   function closeMenu() {
     if (menuNode?.open) menuNode.open = false;
   }
@@ -108,7 +128,7 @@
       <span class="version-badge">v{coreVersion || '…'}</span>
     </a>
 
-    <div class="header-navigation">
+    <div class="header-navigation" class:compact={compactNavigation} use:fitNavigation>
       <nav class="main-nav" aria-label={locale==='ru'?'Основная навигация':'Main navigation'} data-sveltekit-preload-code="eager" data-sveltekit-preload-data="hover">
         {#each items as item (item.href)}
           <a class:active={active(item.href,current)} class="nav-link" href={item.href} aria-current={active(item.href,current)?'page':undefined}>{navLabel(item,locale)}</a>
@@ -159,11 +179,15 @@
 </header>
 
 <style>
-  .header-navigation {display:flex;align-items:center;gap:6px;min-width:0;height:100%;justify-content:flex-end;}
-  .header-navigation .main-nav {flex:1;min-width:0;white-space:nowrap;}
+  .header-navigation {position:relative;display:flex;align-items:center;gap:6px;min-width:0;height:100%;justify-content:flex-start;}
+  .header-navigation.compact {justify-content:flex-end;}
+  .header-navigation .main-nav {flex:none;width:max-content;max-width:none;min-width:0;white-space:nowrap;overflow:visible;}
+  .header-navigation.compact .main-nav {position:absolute;top:0;right:0;visibility:hidden;pointer-events:none;}
   .header-navigation .main-nav .nav-link {flex:none;white-space:nowrap;}
   .compact-current {display:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--rf-muted,var(--muted));}
-  .header-menu {position:relative;flex:none;}
+  .header-menu {display:none;position:relative;flex:none;}
+  .header-navigation.compact .header-menu {display:block;}
+  .header-navigation.compact .compact-current {display:block;}
   .header-menu summary {list-style:none;white-space:nowrap;cursor:pointer;}
   .header-menu summary::-webkit-details-marker {display:none;}
   .header-menu-panel {position:absolute;top:calc(100% + 8px);right:0;z-index:110;width:min(290px,calc(100vw - 24px));max-height:calc(100dvh - var(--header-height) - 16px);overflow:auto;padding:6px;border:1px solid var(--rf-border,var(--border));border-radius:8px;background:var(--rf-surface,var(--surface));box-shadow:0 12px 30px #0005;}
@@ -171,14 +195,13 @@
   .header-menu-panel nav {display:grid;gap:3px;}
   .header-menu-panel .nav-link {display:flex;min-height:36px;white-space:normal;overflow-wrap:anywhere;}
   .header-menu-tools {display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 6px 2px;border-top:1px solid var(--rf-border,var(--border));margin-top:5px;}
-  @media(max-width:1500px) {
-    .header-navigation .main-nav {display:none;}
-    .compact-current {display:block;}
-  }
+  /* Keep the brand and version, but reclaim the redundant subtitle on
+     typical desktop widths so the full navigation has room to fit. */
+  @media(max-width:2200px) { .brand-copy > span {display:none;} }
   @media(max-width:920px) {
     .header-inner {grid-template-columns:auto minmax(0,1fr);width:100%;}
   }
-  @media(max-width:520px) { .compact-current {display:none;} }
+  @media(max-width:520px) { .header-navigation.compact .compact-current {display:none;} }
 
   .rf-language-switch {
     display: inline-flex;

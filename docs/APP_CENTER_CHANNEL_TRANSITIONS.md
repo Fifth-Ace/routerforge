@@ -26,3 +26,12 @@ Existing published Beta 1 and Stable 1.0.0 packages cannot receive fixes by
 editing their release assets. Their old Core must receive a supported update
 containing the fix before the new behaviour is available. Release version
 matrices and publication approval remain independent of this Dev change.
+
+For the installed Beta 1 UI mismatch, use the one-time Core upgrade described
+in [Installation](INSTALLATION.md#переход-с-beta-1-на-beta-2--beta-3).
+The release asset `routerforge-beta-upgrade.sh` selects the immutable Beta 2 or
+Beta 3 bootstrap and upgrades only the installed Beta 1 Core in place. This is
+an explicit recovery exception to Core-last ordering: the fixed Core and its
+worker must be present before the remaining installed modules can be updated
+through App Center. Normal worker transactions retain Core-last ordering.
+Beta 2 and later already support the capability-driven update route.

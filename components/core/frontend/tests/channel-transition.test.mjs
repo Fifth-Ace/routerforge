@@ -34,3 +34,22 @@ test('Beta preview and cross-channel source version are bound to confirmed plan'
   assert.equal(executionRequest({...snap,release_channel:'beta'},preview,[name]),null);
   for(const target of ['aarch64-3.10','mips-3.4','mipsel-3.4'])assert.ok(previewMatches({...preview,plan:{...preview.plan,channel:'beta',target}},commit,[name]));
 });
+
+// After the one-time Core upgrade, modules left on Beta 1 must still be
+// eligible for the regular worker route on every Beta architecture.
+test('Beta 1 modules can update after Core migration to Beta 2 or Beta 3',()=>{
+  const commit='a'.repeat(40), id='b'.repeat(32), digest='c'.repeat(64);
+  for(const target of ['aarch64-3.10','mips-3.4','mipsel-3.4']){
+    for(const next of ['1.2.0~beta.1','1.2.0~beta.2']){
+      const rows=[{package:'routerforge-admin',installed_version:'1.1.0~beta.1',target_version:next},
+        {package:'routerforge-monitoring',installed_version:'1.1.0~beta.1',target_version:next}];
+      const names=rows.map(r=>r.package);
+      const snap={release_commit:commit,release_channel:'beta',release_target:target,
+        execution_policy_active:true,execution_available:true,slot:{state:'idle'},eligible_packages:rows};
+      const preview={execution_available:true,plan_sha256:digest,plan:{id,commit,channel:'beta',target,
+        packages:rows.map(r=>({name:r.package,version:r.target_version}))}};
+      assert.equal(officialUpdateMode(snap,'beta',target),'worker');
+      assert.deepEqual(executionRequest(snap,preview,names)?.packages,names);
+    }
+  }
+});

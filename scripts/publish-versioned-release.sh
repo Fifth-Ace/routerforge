@@ -231,8 +231,11 @@ print(f"Immutable snapshot preflight: {tag}: OK")
 PY
 
 CREATE_ARGS=""
+set --
 if [ "$CHANNEL" = "beta" ]; then
     CREATE_ARGS="--prerelease"
+    cp scripts/routerforge-beta-upgrade.sh "$SNAP/routerforge-beta-upgrade.sh"
+    set -- "$SNAP/routerforge-beta-upgrade.sh"
 fi
 
 # No --clobber is ever used for immutable releases.
@@ -246,6 +249,7 @@ gh release create "$TAG" \
     "$SNAP"/routerforge-*.ipk \
     "$SNAP"/routerforge-"$CHANNEL"-index*.json \
     "$SNAP"/routerforge-"$CHANNEL"-SHA256SUMS \
-    "$SNAP"/routerforge-"$CHANNEL"-bootstrap*.sh
+    "$SNAP"/routerforge-"$CHANNEL"-bootstrap*.sh \
+    "$@"
 
 echo "Immutable RouterForge release published: $TAG"

@@ -1,6 +1,9 @@
 """Independent Beta component versions, preserved stable train and fail-closed inputs."""
 import copy
 import json
+import os
+import subprocess
+import tempfile
 from pathlib import Path
 import runpy
 import unittest
@@ -51,5 +54,54 @@ class BetaReleaseTests(unittest.TestCase):
         self.assertLess(key('1.0.1~beta.9'),key('1.1.0~beta.1'))
         for value in ('1.0.1~beta.bad','1.0.1~beta.0','01.1.0','1.0.1~dev.1','1.1.0-beta.1','1.1.0~beta.01'):
             with self.assertRaises(SystemExit):key(value)
+
+@unittest.skipUnless(os.name == 'posix', 'router migration script requires POSIX sh')
+class BetaUpgradeBridgeTests(unittest.TestCase):
+    def run_bridge(self, destination, initial='1.1.0~beta.1', download_ok=True):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            (root/'version').write_text(initial, encoding='utf-8')
+            (root/'opkg').write_text("""#!/bin/sh
+case "$1" in
+ list-installed) printf 'routerforge-core - %s\n' "$(cat "$BRIDGE_TMP/version")" ;;
+ compare-versions) [ "$2" = '1.1.0~beta.1' ] && [ "$3" = '<<' ] && [ "$4" = "$BRIDGE_NEXT" ] ;;
+ *) exit 99 ;;
+esac
+""", encoding='utf-8')
+            (root/'curl').write_text("""#!/bin/sh
+set -eu
+[ "$BRIDGE_DOWNLOAD_OK" = 1 ] || exit 22
+while [ "$1" != -o ]; do shift; done
+out=$2; url=$3
+printf '%s\n' "$url" > "$BRIDGE_TMP/url"
+cat > "$out" <<'BOOT'
+#!/bin/sh
+printf '%s\n' "$BRIDGE_NEXT" > "$BRIDGE_TMP/version"
+BOOT
+""", encoding='utf-8')
+            for f in ('opkg','curl'):(root/f).chmod(0o755)
+            env=dict(os.environ,PATH=str(root)+os.pathsep+os.environ.get('PATH',''),TMPDIR=d,
+                BRIDGE_TMP=d,BRIDGE_NEXT='1.1.0~beta.'+str(destination),
+                BRIDGE_DOWNLOAD_OK='1' if download_ok else '0')
+            result=subprocess.run(['sh',str(ROOT/'scripts/routerforge-beta-upgrade.sh'),str(destination)],
+                env=env,capture_output=True,text=True)
+            url=(root/'url').read_text().strip() if (root/'url').exists() else ''
+            return result,(root/'version').read_text().strip(),url
+
+    def test_beta1_bridge_targets_and_failed_download(self):
+        for destination in (2,3):
+            with self.subTest(destination=destination):
+                result,version,url=self.run_bridge(destination)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual(version,'1.1.0~beta.'+str(destination))
+                self.assertEqual(url,'https://github.com/Fifth-Ace/routerforge/releases/download/routerforge-v1.1.0-beta.'+str(destination)+'/routerforge-beta-bootstrap.sh')
+        result,version,url=self.run_bridge(2,download_ok=False)
+        self.assertNotEqual(result.returncode,0)
+        self.assertEqual(version,'1.1.0~beta.1')
+        self.assertEqual(url,'')
+        result,version,url=self.run_bridge(3,initial='1.1.0~beta.2')
+        self.assertNotEqual(result.returncode,0)
+        self.assertEqual(version,'1.1.0~beta.2')
+        self.assertEqual(url,'')
 
 if __name__=='__main__':unittest.main()

@@ -154,3 +154,6 @@ gh release edit "$TAG" \
 
 # Preserve an immutable rollback snapshot after the rolling Beta alias is coherent.
 sh scripts/publish-versioned-release.sh beta
+
+# One-time migration for already installed Beta 1 Core.
+gh release upload "$TAG" --clobber scripts/routerforge-beta-upgrade.sh

@@ -54,7 +54,7 @@ func TestSHA256RegularFileStable(t *testing.T) {
 	}
 }
 
-func TestAdminConfigVaultOverviewKeepsSnapshotsWhenInventoryExceedsLimit(t *testing.T) {
+func TestAdminConfigVaultOverviewAndCaptureMoreThan128Files(t *testing.T) {
 	root := t.TempDir()
 	managed := filepath.Join(root, "managed")
 	if err := os.Mkdir(managed, 0700); err != nil {
@@ -72,13 +72,18 @@ func TestAdminConfigVaultOverviewKeepsSnapshotsWhenInventoryExceedsLimit(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < adminConfigVaultMaxFiles; i++ {
+	for i := 0; i < 128; i++ {
 		if err := os.WriteFile(filepath.Join(managed, fmt.Sprintf("extra-%03d", i)), []byte("x"), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, _, err := discoverAdminConfigVaultArtifactsAt(managed); err == nil {
-		t.Fatal("capture inventory limit was bypassed")
+	rows, specs, err := discoverAdminConfigVaultArtifactsAt(managed)
+	if err != nil || len(rows) != 129 || len(specs) != 129 {
+		t.Fatalf("expected 129 managed files, got %d/%d: %v", len(rows), len(specs), err)
+	}
+	captured, err := store.Capture(configvault.CaptureRequest{Component: "admin", Artifacts: specs, NoPrune: true})
+	if err != nil || len(captured.Artifacts) != 129 {
+		t.Fatalf("capture of 129 files: %d: %v", len(captured.Artifacts), err)
 	}
 	rec := httptest.NewRecorder()
 	writeAdminConfigVaultOverview(rec, store, managed)
@@ -90,7 +95,23 @@ func TestAdminConfigVaultOverviewKeepsSnapshotsWhenInventoryExceedsLimit(t *test
 	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
 		t.Fatal(err)
 	}
-	if rec.Code != 200 || response.CaptureAvailable || response.InventoryError == "" || len(response.Snapshots) != 1 || response.Snapshots[0].ID != snapshot.ID {
+	if rec.Code != 200 || !response.CaptureAvailable || response.InventoryError != "" || len(response.Snapshots) != 2 {
 		t.Fatalf("unexpected overview %d %s", rec.Code, rec.Body.String())
+	}
+	// A genuine inventory error must still leave previous snapshots visible.
+	rec = httptest.NewRecorder()
+	writeAdminConfigVaultOverview(rec, store, file)
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != 200 || response.CaptureAvailable || response.InventoryError == "" || len(response.Snapshots) != 2 {
+		t.Fatalf("inventory failure hid snapshots: %d %s", rec.Code, rec.Body.String())
+	}
+	found := false
+	for _, s := range response.Snapshots {
+		found = found || s.ID == snapshot.ID
+	}
+	if !found {
+		t.Fatal("previous snapshot missing")
 	}
 }

@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -17,7 +16,6 @@ import (
 const (
 	adminConfigVaultRoot              = "/opt/var/lib/routerforge/config-vault"
 	adminConfigVaultManagedRoot       = "/opt/etc/routerforge"
-	adminConfigVaultMaxFiles          = 128
 	adminConfigVaultReasonMaxLen      = 256
 	adminConfigVaultTransactionMaxLen = 128
 )
@@ -115,10 +113,6 @@ func discoverAdminConfigVaultArtifactsAt(root string) ([]adminConfigVaultManaged
 		if !entry.Mode().IsRegular() {
 			return nil
 		}
-		if len(managed) >= adminConfigVaultMaxFiles {
-			return fmt.Errorf("managed config file count exceeds %d", adminConfigVaultMaxFiles)
-		}
-
 		relative, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
@@ -171,7 +165,7 @@ func writeAdminConfigVaultOverview(w http.ResponseWriter, store *configvault.Sto
 	}
 	managed, _, inventoryErr := discoverAdminConfigVaultArtifactsAt(managedRoot)
 	// A failed current inventory must not hide existing snapshots. Capture
-	// continues to fail closed, using the original inventory bounds.
+	// uses the store's existing byte and manifest budgets, not a file count.
 	inventoryError := ""
 	if inventoryErr != nil {
 		inventoryError = inventoryErr.Error()

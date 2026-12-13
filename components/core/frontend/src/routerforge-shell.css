@@ -1301,3 +1301,91 @@ td,
 .routerforge-installed-row > span:first-child { min-width:0; display:grid; gap:2px; }
 .routerforge-installed-row small { color:var(--rf-muted); }
 @media (max-width:900px) { .routerforge-installed-groups { grid-template-columns:1fr; } }
+
+/* LS-02: Live Service uses the active RouterForge semantic theme. */
+.app-header .live-service-slot .live-trigger {
+  --rf-live-signal: var(--rf-accent);
+  --rf-live-soft: var(--rf-accent-soft);
+  display:inline-flex;position:relative;align-items:center;justify-content:center;
+  flex:none;box-sizing:border-box;width:36px;min-width:36px;height:30px;min-height:30px;
+  padding:0;border:1px solid var(--rf-border);border-radius:var(--rf-radius-control);
+  background:var(--rf-surface-2);color:var(--rf-muted);cursor:pointer;
+}
+.app-header .live-service-slot .live-trigger:hover {
+  background:var(--rf-hover);color:var(--rf-text);border-color:var(--rf-border-strong);
+}
+.app-header .live-service-slot .live-trigger:focus-visible {
+  outline:2px solid var(--rf-accent);outline-offset:2px;
+}
+.app-header .live-service-slot .live-trigger svg {width:19px;height:19px;flex:none;}
+.app-header .live-service-slot .live-trigger:has(.live-count) {
+  color:var(--rf-text);background:var(--rf-live-soft);border-color:var(--rf-live-signal);
+  box-shadow:0 0 0 2px var(--rf-live-soft);
+  animation:rf-live-attention 650ms ease-out 2;
+}
+.app-header .live-service-slot .live-trigger.critical {
+  --rf-live-signal:var(--bad);
+  --rf-live-soft:color-mix(in srgb,var(--bad) 14%,transparent);
+}
+.app-header .live-service-slot .live-trigger .live-count {
+  display:grid;place-items:center;position:absolute;top:-5px;right:-3px;
+  box-sizing:border-box;min-width:17px;height:17px;padding:0 3px;
+  border:1px solid var(--rf-bg);border-radius:999px;
+  color:var(--rf-bg);background:var(--rf-live-signal);
+  font-size:var(--ui-micro,10px);font-weight:750;line-height:1;
+  white-space:nowrap;font-variant-numeric:tabular-nums;
+}
+.app-header .live-service-slot .live-trigger .live-dot {
+  position:absolute;bottom:2px;right:2px;width:5px;height:5px;
+  border-radius:50%;background:var(--warn);
+}
+@keyframes rf-live-attention {
+  0%,100% {box-shadow:0 0 0 2px var(--rf-live-soft);}
+  45% {box-shadow:0 0 0 3px var(--rf-live-soft),0 0 9px var(--rf-live-signal);}
+}
+@media (prefers-reduced-motion:reduce) {
+  .app-header .live-service-slot .live-trigger:has(.live-count) {animation:none;}
+}
+.app-header .live-service-slot .live-panel {
+  position:fixed;right:12px;top:calc(var(--header-height,58px) + 8px);z-index:125;
+  box-sizing:border-box;width:min(440px,calc(100vw - 24px));
+  max-height:calc(100dvh - var(--header-height,58px) - 24px);overflow:auto;
+  background:var(--rf-surface);color:var(--rf-text);border:1px solid var(--rf-border);
+  border-radius:var(--rf-radius-panel);
+  box-shadow:0 12px 30px color-mix(in srgb,var(--rf-bg) 60%,transparent);
+  font-family:inherit;font-size:var(--ui-body,13px);font-weight:400;white-space:normal;
+}
+.app-header .live-service-slot .live-head {
+  display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px;
+  border-bottom:1px solid var(--rf-border);
+}
+.app-header .live-service-slot .live-head div,
+.app-header .live-service-slot .live-body,
+.app-header .live-service-slot .live-item {display:flex;flex-direction:column;gap:7px;}
+.app-header .live-service-slot .live-head small,
+.app-header .live-service-slot .live-muted,
+.app-header .live-service-slot .live-item small {color:var(--rf-muted);}
+.app-header .live-service-slot .live-body {padding:10px;}
+.app-header .live-service-slot .live-item {
+  border:1px solid var(--rf-border);border-radius:var(--rf-radius-card);
+  padding:10px;overflow-wrap:anywhere;
+}
+.app-header .live-service-slot .live-item.warning {border-left:3px solid var(--warn);}
+.app-header .live-service-slot .live-item p,
+.app-header .live-service-slot .live-body p {margin:0;white-space:pre-wrap;}
+.app-header .live-service-slot .live-row {display:flex;gap:6px;justify-content:space-between;}
+.app-header .live-service-slot .live-item .live-good {color:var(--good);}
+.app-header .live-service-slot .live-item button {align-self:flex-start;}
+.app-header .live-service-slot .live-item summary {cursor:pointer;}
+.app-header .live-service-slot .live-item label {display:flex;align-items:center;gap:7px;margin-top:8px;}
+.app-header .live-service-slot .live-item select {max-width:100%;}
+.app-header .live-service-slot .live-error {color:var(--bad);overflow-wrap:anywhere;}
+
+/* LS-03: processed notices and installed fixes stay in collapsed groups. */
+.app-header .live-service-slot .live-active,
+.app-header .live-service-slot .live-group {display:grid;gap:7px;min-width:0;}
+.app-header .live-service-slot .live-active:empty {display:none;}
+.app-header .live-service-slot .live-group {margin-top:8px;}
+.app-header .live-service-slot .live-empty {text-align:center;align-items:center;padding:16px 10px;}
+.app-header .live-service-slot .live-read summary,
+.app-header .live-service-slot .live-installed summary {font-weight:600;}

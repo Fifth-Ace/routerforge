@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { withRequestTimeout } from '$lib/http.js';
+  import { moduleDisplayName } from '$lib/app-center-i18n.js';
   export let locale = 'ru';
   let status = null;
   let open = false;
@@ -14,8 +15,18 @@
   let prefs = {enabled:true,notifications:true,policy:'manual'};
   $: ru = locale === 'ru';
   $: items = status?.items || [];
-  $: unread = prefs.notifications ? items.filter(x=>!x.dismissed && !x.applied).length : 0;
-  $: critical = prefs.notifications && items.some(x=>x.type==='CRITICAL' && !x.dismissed);
+  $: pendingItems = items.filter(item => item.type === 'HOTFIX' ? !item.applied : !item.dismissed);
+  $: readItems = items.filter(item => item.type !== 'HOTFIX' && item.dismissed);
+  $: installedItems = items.filter(item => item.type === 'HOTFIX' && item.applied);
+  $: unread = prefs.notifications ? pendingItems.length : 0;
+  $: bellLabel = (ru ? 'Оперативное обслуживание' : 'Live Service') + (unread ? (ru ? ` · Непрочитанных: ${unread}` : ` · Unread: ${unread}`) : '');
+  $: critical = prefs.notifications && pendingItems.some(item => item.type === 'CRITICAL');
+  const typeNames = {
+    ru: {INFO:'Информация',NOTICE:'Уведомление',WARNING:'Предупреждение',CRITICAL:'Критическая проблема',HOTFIX:'Исправление',RESOLVED:'Проблема устранена'},
+    en: {INFO:'Information',NOTICE:'Notice',WARNING:'Warning',CRITICAL:'Critical issue',HOTFIX:'Hotfix',RESOLVED:'Resolved'}
+  };
+  function typeLabel(type, language) { return typeNames[language === 'ru' ? 'ru' : 'en'][type] || type; }
+  function moduleLabel(id, language) { return moduleDisplayName({kind:'module',id:id === 'core' ? 'routerforge-core' : id},language); }
   function text(value, language) { return value?.[language] || value?.ru || value?.en || ''; }
   function update(next) {
     const before = (status?.items || []).filter(x=>x.applied).map(x=>x.id).sort().join(',');
@@ -59,10 +70,20 @@
     return()=>{stopped=true;clearInterval(timer);controller?.abort();document.removeEventListener('visibilitychange',visible);};
   });
 </script>
+{#snippet messageCard(item)}
+    <article class="live-item" class:warning={item.type==='WARNING'||item.type==='CRITICAL'}>
+      <div class="live-row"><small>{typeLabel(item.type,locale)} · {item.id}</small>{#if item.applied}<small class="live-good">{ru?'Установлено':'Installed'}</small>{/if}</div>
+      <strong>{text(item.title,locale)}</strong><p>{text(item.message,locale)}</p>
+      {#if item.type==='HOTFIX'}
+        <small>{moduleLabel(item.target.module,locale)} · {ru?'Файлов':'Files'}: {item.files} · {Math.ceil(item.bytes/1024)} {ru?'КБ':'KB'}</small>
+        {#if item.applied}<button class="button compact" disabled={busy} onclick={()=>act('rollback',item.id)}>{ru?'Отменить исправление':'Roll back'}</button>{:else}<button class="button primary compact" disabled={busy||!prefs.enabled||prefs.policy==='notify'||status.stale} onclick={()=>act('apply',item.id)}>{ru?'Установить исправление':'Install hotfix'}</button>{/if}
+      {:else if !item.dismissed}<button class="button compact" disabled={busy} onclick={()=>act('dismiss',item.id)}>{ru?'Прочитано':'Mark read'}</button>{/if}
+    </article>
+{/snippet}
 <svelte:window onkeydown={(event)=>{if(event.key==='Escape')open=false;}} />
-<button type="button" class="live-trigger" class:critical aria-label={ru?'Оперативное обслуживание':'Live Service'} aria-expanded={open} title={ru?'Оперативное обслуживание':'Live Service'} onclick={()=>{open=!open;if(open)void refresh();}}>
+<button type="button" class="live-trigger" class:critical aria-label={bellLabel} aria-expanded={open} title={bellLabel} onclick={()=>{open=!open;if(open)void refresh();}}>
   <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-  {#if unread}<span class="live-count">{unread}</span>{/if}
+  {#if unread}<span class="live-count" aria-hidden="true">{unread > 99 ? '99+' : unread}</span>{/if}
   {#if reloadNeeded}<span class="live-dot" aria-hidden="true"></span>{/if}
 </button>
 {#if open}
@@ -72,17 +93,28 @@
       {#if reloadNeeded}<div class="live-item"><strong>{ru?'Исправления изменились':'Hotfixes changed'}</strong><p>{ru?'Обновите страницу для применения изменений интерфейса.':'Reload the page to use the changed UI assets.'}</p><button class="button primary compact" onclick={()=>location.reload()}>{ru?'Обновить страницу':'Reload'}</button></div>{/if}
       {#if error}<p class="live-error" role="alert">{error}</p>{/if}
       {#if status?.stale}<p class="live-muted">{ru?'Лента недоступна или устарела. Сохранённые исправления продолжают работать.':'Feed unavailable or stale. Installed hotfixes remain active.'}</p>{/if}
-      {#if !status}<p class="live-muted">{ru?'Получение сообщений…':'Loading messages…'}</p>{:else if !items.length}<p class="live-muted">{ru?'Нет сообщений для вашего устройства.':'No messages for this device.'}</p>{/if}
-      {#each items as item (item.id)}
-        <article class="live-item" class:warning={item.type==='WARNING'||item.type==='CRITICAL'}>
-          <div class="live-row"><small>{item.type} · {item.id}</small>{#if item.applied}<small class="live-good">{ru?'Установлено':'Installed'}</small>{/if}</div>
-          <strong>{text(item.title,locale)}</strong><p>{text(item.message,locale)}</p>
-          {#if item.type==='HOTFIX'}
-            <small>{item.target.module} · {item.files} · {Math.ceil(item.bytes/1024)} KB</small>
-            {#if item.applied}<button class="button compact" disabled={busy} onclick={()=>act('rollback',item.id)}>{ru?'Отменить исправление':'Roll back'}</button>{:else}<button class="button primary compact" disabled={busy||!prefs.enabled||prefs.policy==='notify'||status.stale} onclick={()=>act('apply',item.id)}>{ru?'Установить исправление':'Install hotfix'}</button>{/if}
-          {:else if !item.dismissed}<button class="button compact" disabled={busy} onclick={()=>act('dismiss',item.id)}>{ru?'Прочитано':'Mark read'}</button>{/if}
-        </article>
-      {/each}
+      {#if !status}<p class="live-muted">{ru?'Получение сообщений…':'Loading messages…'}</p>{:else if !pendingItems.length}<div class="live-item live-empty"><strong>{status.stale || !prefs.enabled ? (ru?'Нет сохранённых новых сообщений':'No cached new messages') : (ru?'Всё актуально':'All caught up')}</strong><small>{ru?'Новых уведомлений и исправлений нет.':'No new notifications or hotfixes.'}</small></div>{/if}
+      <div class="live-active">
+        {#each pendingItems as item (item.id)}
+          {@render messageCard(item)}
+        {/each}
+      </div>
+      {#if readItems.length}
+        <details class="live-item live-read">
+          <summary>{ru?'Прочитанные уведомления':'Read notifications'} ({readItems.length})</summary>
+          <div class="live-group">
+            {#each readItems as item (item.id)}{@render messageCard(item)}{/each}
+          </div>
+        </details>
+      {/if}
+      {#if installedItems.length}
+        <details class="live-item live-installed">
+          <summary>{ru?'Установленные исправления':'Installed hotfixes'} ({installedItems.length})</summary>
+          <div class="live-group">
+            {#each installedItems as item (item.id)}{@render messageCard(item)}{/each}
+          </div>
+        </details>
+      {/if}
       {#if status}
         <details class="live-item"><summary>{ru?'Настройки обслуживания':'Service settings'}</summary>
           <label><input type="checkbox" checked={prefs.enabled} disabled={busy} onchange={e=>change('enabled',e.currentTarget.checked)} /> {ru?'Получать сообщения и исправления':'Receive messages and fixes'}</label>
@@ -96,9 +128,3 @@
     </div>
   </section>
 {/if}
-<style>
-  .live-trigger{display:inline-flex;position:relative;align-items:center;justify-content:center;gap:3px;flex:none;border:0;background:transparent;color:var(--rf-text,var(--text));padding:5px;cursor:pointer;border-radius:6px;min-height:28px;}
-  .live-trigger:hover{background:var(--rf-surface,var(--surface));}.live-trigger.critical,.live-error{color:#ef7777;}.live-count{font-size:10px;font-weight:700;color:var(--rf-accent,var(--accent));}.live-dot{height:5px;width:5px;border-radius:50%;background:#e5b34d;}
-  .live-panel{position:fixed;right:12px;top:calc(var(--header-height,58px) + 8px);z-index:125;width:min(440px,calc(100vw - 24px));max-height:calc(100dvh - var(--header-height,58px) - 24px);overflow:auto;background:var(--rf-surface,var(--surface));color:var(--rf-text,var(--text));border:1px solid var(--rf-border,var(--border));border-radius:8px;box-shadow:0 12px 30px #0005;font-family:inherit;font-size:13px;font-weight:400;white-space:normal;}
-  .live-head{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px;border-bottom:1px solid var(--rf-border,var(--border));}.live-head div,.live-body,.live-item{display:flex;flex-direction:column;gap:7px;}.live-head small,.live-muted,.live-item small{color:var(--rf-muted,var(--muted));}.live-body{padding:10px;}.live-item{border:1px solid var(--rf-border,var(--border));border-radius:6px;padding:10px;overflow-wrap:anywhere;}.live-item.warning{border-left:3px solid #e5b34d;}.live-item p,.live-body p{margin:0;white-space:pre-wrap;}.live-row{display:flex;gap:6px;justify-content:space-between;}.live-item .live-good{color:#56cb79;}.live-item button{align-self:flex-start;}.live-item summary{cursor:pointer;}.live-item label{display:flex;align-items:center;gap:7px;margin-top:8px;}.live-item select{max-width:100%;}.live-error{overflow-wrap:anywhere;}
-</style>

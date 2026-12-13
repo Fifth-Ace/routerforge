@@ -197,7 +197,19 @@ def browser_test(build, chrome, work):
             return
         model['calls'].append(path)
         status=200;v={}
-        if method=='POST' and path=='/api/catalog/refresh':v={'ok':True,'catalog':catalogue()}
+        if path=='/api/live-service':
+            items=model.get('live_items',[])
+            if method=='POST':
+                request=json.loads(r.request.post_data)
+                item=next(i for i in items if i['id']==request['id'])
+                action=request['action']
+                if action=='dismiss':assert item['type']=='NOTICE';item['dismissed']=True
+                elif action=='apply':assert item['type']=='HOTFIX';item['applied']=True
+                elif action=='rollback':assert item['applied'];item['applied']=False
+                else:raise AssertionError(request)
+            else:assert method=='GET'
+            v={'preferences':{'enabled':True,'notifications':True,'policy':'manual'},'revision':3,'stale':False,'items':items,'history':[]}
+        elif method=='POST' and path=='/api/catalog/refresh':v={'ok':True,'catalog':catalogue()}
         elif method=='POST' and path=='/api/apps/modules/lifecycle':
             body=json.loads(r.request.post_data);assert body['id']==body['confirm_id']=='server-manager';action=body['action'];model['mutations'].append(action)
             if action=='stop':model['running']=False
@@ -274,6 +286,9 @@ def browser_test(build, chrome, work):
             b=p.chromium.launch(**({'executable_path':str(chrome)} if chrome else {}),headless=True,args=['--disable-background-networking','--disable-component-update','--no-first-run','--disable-default-apps'])
             try:
                 for locale in ('ru','en'):
+                    model['live_items']=[
+                        {'id':'LS-NOTICE','type':'NOTICE','title':{'ru':'Тест уведомления','en':'Notice fixture'},'message':{'ru':'Сообщение','en':'Message'},'dismissed':False,'applied':False},
+                        {'id':'LS-HOTFIX','type':'HOTFIX','title':{'ru':'Тест исправления','en':'Hotfix fixture'},'message':{'ru':'Исправление','en':'Fix'},'target':{'module':'core'},'files':1,'bytes':1024,'dismissed':False,'applied':False}]
                     model.update(mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7);start_mutations=len(model['mutations']);start_calls=len(model['calls']);ctx=b.new_context(viewport={'width':1280,'height':900},service_workers='block');ctx.route('**/*',route);ctx.add_init_script("if (window.top === window && ['http:', 'https:'].includes(window.location.protocol) && " + json.dumps([BASE_URL, 'http://192.168.10.1:2233', 'http://routerforge-denied.example']) + ".includes(window.location.origin)) { localStorage.setItem('routerforge.settings', JSON.stringify({locale:"+json.dumps(locale)+"})); localStorage.setItem('routerforge:announcement:server-intro:v1','dismissed'); }")
                     page=ctx.new_page();page.route_web_socket(re.compile(r'/api/modules/server-manager/terminal/ws\?'),terminal_route);page.route_web_socket(re.compile(r'/api/modules/server-manager/sftp/ws\?'),sftp_route);page.route_web_socket(re.compile(r'/api/modules/server-manager/proxy/ws\?'),proxy_route);errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept())
                     try:
@@ -306,6 +321,24 @@ def browser_test(build, chrome, work):
                         check_wide(2048)
                         page.set_viewport_size({'width':390,'height':844});expect(summary).to_be_visible();expect(panel).not_to_be_visible()
                         assert not menu.evaluate('(x)=>x.open'), 'menu reopened after resizing'
+                        # LS-02/03: same compiled header; exercise UI and real API contract via fixture.
+                        bell=page.locator('.live-trigger');expect(bell.locator('.live-count')).to_have_text('2')
+                        bell.click();live=page.locator('.live-panel');expect(live).to_be_visible()
+                        assert live.evaluate('(x)=>{const r=x.getBoundingClientRect();return r.left>=0 && r.right<=innerWidth+1 && r.bottom<=innerHeight+1}'), 'Live Service outside viewport'
+                        active=live.locator('.live-active');expect(active.locator('article')).to_have_count(2)
+                        active.get_by_role('button',name='Прочитано' if locale=='ru' else 'Mark read',exact=True).click()
+                        expect(active.locator('article')).to_have_count(1);expect(bell.locator('.live-count')).to_have_text('1')
+                        read=live.locator('.live-read');expect(read.locator('summary')).to_be_visible();expect(read.locator('article')).not_to_be_visible()
+                        read.locator('summary').click();expect(read.locator('article')).to_be_visible();read.locator('summary').click()
+                        active.get_by_role('button',name='Установить исправление' if locale=='ru' else 'Install hotfix',exact=True).click()
+                        expect(active.locator('article')).to_have_count(0);expect(bell.locator('.live-count')).to_have_count(0)
+                        expect(live.get_by_text('Всё актуально' if locale=='ru' else 'All caught up',exact=True)).to_be_visible()
+                        installed=live.locator('.live-installed');expect(installed.locator('summary')).to_be_visible();expect(installed.locator('article')).not_to_be_visible()
+                        installed.locator('summary').click();installed.get_by_role('button',name='Отменить исправление' if locale=='ru' else 'Roll back',exact=True).click()
+                        expect(installed).to_have_count(0);expect(active.locator('article')).to_have_count(1);expect(bell.locator('.live-count')).to_have_text('1')
+                        page.keyboard.press('Escape');expect(live).not_to_be_visible()
+                        model['live_items']=[]
+                        print('LS03_BROWSER: PASS / '+locale+' / dismiss / install / rollback / compact panel',flush=True)
                         page.set_viewport_size({'width':1280,'height':900})
                         expect(pane.get_by_text('HTTP(S)',exact=True)).to_be_visible();pane.locator('input').fill('not-found');expect(pane.get_by_text('Ничего не найдено' if locale=='ru' else 'No matching devices',exact=True)).to_be_visible();pane.locator('input').fill('storage');expect(pane.get_by_role('heading',name='Fixture NAS')).to_be_visible();pane.locator('input').fill('')
                         refresh=pane.get_by_role('button',name='Обновить' if locale=='ru' else 'Refresh',exact=True)

@@ -1,6 +1,7 @@
 <script>
   import { page } from '$app/stores';
   import TransactionPlanner from '$lib/components/TransactionPlanner.svelte';
+  import LiveService from '$lib/components/LiveService.svelte';
   import { snapshot, streamMode } from '$lib/stores/snapshot.js';
   import { adminSummary, adminOnline } from '$lib/stores/admin.js';
   import { systemModuleSummary, systemModuleOnline } from '$lib/stores/systemModule.js';
@@ -79,8 +80,9 @@
   // changes can switch layouts without reserving room for a duplicate menu.
   function fitNavigation(node) {
     const nav = node.querySelector('.main-nav');
+    const liveSlot = node.querySelector('.live-service-slot');
     const measure = () => {
-      const compact = nav.getBoundingClientRect().width > node.clientWidth;
+      const compact = nav.getBoundingClientRect().width + (liveSlot?.getBoundingClientRect().width || 0) + 6 > node.clientWidth;
       if (compact !== compactNavigation) {
         compactNavigation = compact;
         if (!compact) closeMenu();
@@ -89,6 +91,7 @@
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     observer.observe(nav);
+    if (liveSlot) observer.observe(liveSlot);
     measure();
     return { destroy: () => observer.disconnect() };
   }
@@ -152,6 +155,7 @@
           </div>
         </div>
       </details>
+      <div class="live-service-slot"><LiveService {locale} /></div>
     </div>
 
     <div class="header-status mono">
@@ -182,6 +186,7 @@
 <style>
   .header-navigation {position:relative;display:flex;align-items:center;gap:6px;min-width:0;height:100%;justify-content:flex-start;}
   .header-navigation.compact {justify-content:flex-end;}
+  .live-service-slot {display:flex;align-items:center;flex:none;margin-left:auto;}
   .header-navigation .main-nav {flex:none;width:max-content;max-width:none;min-width:0;white-space:nowrap;overflow:visible;}
   .header-navigation.compact .main-nav {position:absolute;top:0;right:0;visibility:hidden;pointer-events:none;}
   .header-navigation .main-nav .nav-link {flex:none;white-space:nowrap;}

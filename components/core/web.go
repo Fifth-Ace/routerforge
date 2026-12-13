@@ -264,6 +264,7 @@ func startWeb(listen string, version string) error {
 	registerManagedAlerts(mux, auth)
 	registerLegacyAlertRules(mux, auth)
 	registerAlertDelivery(mux, auth)
+	liveService := registerLiveService(mux, auth, sub, version)
 	registerAutomation(mux, auth)
 	registerTLSMonitor(mux, auth)
 	registerDoctorLocal(mux, auth)
@@ -452,6 +453,9 @@ func startWeb(listen string, version string) error {
 		if stat, statErr := fs.Stat(sub, p); statErr == nil && !stat.IsDir() {
 			if strings.HasPrefix(p, "_app/immutable/") {
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			}
+			if serveLiveCoreAsset(liveService, sub, w, r, p) {
+				return
 			}
 			fileServer.ServeHTTP(w, r)
 			return

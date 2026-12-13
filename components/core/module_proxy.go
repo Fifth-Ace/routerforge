@@ -665,6 +665,8 @@ func proxyModuleAPI(w http.ResponseWriter, r *http.Request) {
 	transport := moduleTransport(socket)
 	defer transport.CloseIdleConnections()
 
+	liveAsset, livePatched := liveModuleAsset(moduleID, targetPath)
+	livePatched = livePatched && (r.Method == http.MethodGet || r.Method == http.MethodHead)
 	upstream := &url.URL{Scheme: "http", Host: "unix"}
 	proxy := httputil.NewSingleHostReverseProxy(upstream)
 	proxy.Transport = transport
@@ -675,6 +677,9 @@ func proxyModuleAPI(w http.ResponseWriter, r *http.Request) {
 		req.URL.Path = targetPath
 		req.URL.RawPath = ""
 		req.Host = "unix"
+		if livePatched {
+			prepareLiveModuleRequest(req)
+		}
 		if moduleID == "admin" {
 			// Never trust a browser-supplied internal observation header.
 			req.Header.Del("X-RouterForge-Support-Observation")
@@ -695,6 +700,14 @@ func proxyModuleAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	proxy.ModifyResponse = func(resp *http.Response) error {
 		resp.Header.Set("Cache-Control", moduleUICacheControl(targetPath))
+		if liveModuleRevalidate(moduleID, targetPath) {
+			resp.Header.Set("Cache-Control", "no-cache")
+		}
+		if livePatched {
+			if err := applyLiveModuleResponse(resp, liveAsset, r.Method == http.MethodHead); err != nil {
+				return err
+			}
+		}
 		observeModuleProxyResponse(moduleID, targetPath, r.Method, resp)
 		return nil
 	}

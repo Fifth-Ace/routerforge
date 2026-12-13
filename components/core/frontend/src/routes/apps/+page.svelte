@@ -10,7 +10,7 @@
     getAppActions, getAppAction, getAppTransactionHistoryDetail, cancelAppAction, appActionEventsURL, probeCatalogWeb
   } from '$lib/api.js';
   import { stateInfo, catalogWebURL, catalogWebPort, catalogWebSecurityDecision, catalogWebResolvedURL, catalogWebProbeStatusAllowed, bytes } from '$lib/utils.js';
-  import { appText as a, moduleDisplayName, moduleDescription } from '$lib/app-center-i18n.js';
+  import { appText as a, moduleDisplayName, moduleDescription, moduleSearchNames } from '$lib/app-center-i18n.js';
   import { t } from '$lib/i18n/index.js';
   import InstallPlanner from '$lib/components/InstallPlanner.svelte';
   import CatalogIcon from '$lib/components/CatalogIcon.svelte';
@@ -231,7 +231,7 @@
     const q = String(query || '').trim().toLowerCase();
     if (!q) return items;
     return items.filter((item) =>
-      `${moduleDisplayName(item, 'ru')} ${moduleDisplayName(item, 'en')} ${item.name} ${item.id} ${item.category || ''} ${catalogCategoryLabel(item, language)} ${descriptionText(item, language)} ${item.description || ''} ${item.version || ''} ${item.available_version || ''} ${(item.detection?.packages || []).join(' ')} ${(item.capabilities || []).join(' ')} ${item.publisher?.name || ''}`
+      `${moduleSearchNames(item)} ${item.category || ''} ${catalogCategoryLabel(item, language)} ${descriptionText(item, language)} ${item.description || ''} ${item.version || ''} ${item.available_version || ''} ${(item.detection?.packages || []).join(' ')} ${(item.capabilities || []).join(' ')} ${item.publisher?.name || ''}`
         .toLowerCase().includes(q)
     );
   }

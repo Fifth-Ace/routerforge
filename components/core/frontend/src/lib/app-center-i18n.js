@@ -184,12 +184,12 @@ const copy = {
       "admin": "Управление",
       "monitoring": "Мониторинг",
       "dns": "DNS",
-      "dns-router": "DNS-маршрутизатор",
-      "network-tools": "Сетевые инструменты",
-      "nfqws-manager": "Управление NFQWS",
-      "antiscan-manager": "Управление Antiscan",
+      "dns-router": "DNS Router",
+      "network-tools": "Инструменты",
+      "nfqws-manager": "NFQWS",
+      "antiscan-manager": "Antiscan",
       "port-access-manager": "Доступ к портам",
-      "crowdsec-manager": "Управление CrowdSec",
+      "crowdsec-manager": "CrowdSec",
       "profiling": "Профилирование",
       "server-manager": "Серверы",
       "system": "Система",
@@ -398,15 +398,15 @@ const copy = {
     jobCancelled:'CANCELLED',
     moduleNames: {
       "routerforge-core": "Core",
-      "admin": "Management",
+      "admin": "Control",
       "monitoring": "Monitoring",
       "dns": "DNS",
       "dns-router": "DNS Router",
-      "network-tools": "Network Tools",
-      "nfqws-manager": "NFQWS Manager",
-      "antiscan-manager": "Antiscan Manager",
+      "network-tools": "Tools",
+      "nfqws-manager": "NFQWS",
+      "antiscan-manager": "Antiscan",
       "port-access-manager": "Port Access",
-      "crowdsec-manager": "CrowdSec Manager",
+      "crowdsec-manager": "CrowdSec",
       "profiling": "Profiling",
       "server-manager": "Servers",
       "system": "System",
@@ -460,4 +460,20 @@ export function moduleDescription(item, locale = 'ru') {
   const key = `moduleDescriptions.${item.id}`;
   const description = appText(locale, key);
   return description === key ? '' : description;
+}
+
+// Keep former labels searchable without changing official package identities.
+const formerModuleNames = {
+  'admin': ['Management'],
+  'dns-router': ['DNS-маршрутизатор'],
+  'network-tools': ['Сетевые инструменты', 'Network Tools'],
+  'nfqws-manager': ['Управление NFQWS', 'NFQWS Manager'],
+  'antiscan-manager': ['Управление Antiscan', 'Antiscan Manager'],
+  'crowdsec-manager': ['Управление CrowdSec', 'CrowdSec Manager']
+};
+
+export function moduleSearchNames(item) {
+  const aliases = item?.kind === 'module' && Object.hasOwn(formerModuleNames, item.id) ? formerModuleNames[item.id] : [];
+  return [moduleDisplayName(item, 'ru'), moduleDisplayName(item, 'en'), item?.name, item?.id, ...aliases]
+    .filter(Boolean).join(' ');
 }

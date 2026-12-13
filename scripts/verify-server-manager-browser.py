@@ -285,6 +285,8 @@ def browser_test(build, chrome, work):
                             page.set_viewport_size({'width':width,'height':900})
                             expect(nav).to_be_visible();expect(summary).not_to_be_visible()
                             expect(nav.locator('a[href="/integrations"].active')).to_be_visible()
+                            expect(nav.locator('a[href="/apps"]')).to_have_text('Приложения' if locale=='ru' else 'Apps')
+                            expect(nav.locator('a[href="/policy-objects"]')).to_have_text('Политики' if locale=='ru' else 'Policies')
                             assert nav.evaluate('(n)=>{const box=n.parentElement.getBoundingClientRect();return [...n.querySelectorAll("a")].every(a=>{const r=a.getBoundingClientRect();return r.left>=box.left-1 && r.right<=box.right+1;});}'), 'wide tabs clipped'
                             assert not menu.evaluate('(x)=>x.open'), 'hidden menu still open'
                         for width in (2560,2048):check_wide(width)

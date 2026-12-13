@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { moduleDisplayName, moduleDescription } from '../src/lib/app-center-i18n.js';
+import { moduleDisplayName, moduleDescription, moduleSearchNames } from '../src/lib/app-center-i18n.js';
 
 import {
   catalogCategoryKey,
@@ -95,4 +95,28 @@ test('all published official modules have consistent RU/EN names and useful desc
   assert.equal(moduleDisplayName({kind:'module',id:'admin'},'ru'),'Управление');
   assert.equal(moduleDisplayName({kind:'integration',id:'dns',name:'Upstream DNS'},'ru'),'Upstream DNS');
   assert.equal(moduleDisplayName({kind:'module',id:'new-module',name:'New module'},'ru'),'New module');
+});
+
+
+test('compact official labels and former search aliases are preserved in both locales', () => {
+  const names = {
+    'routerforge-core':['Ядро','Core'], admin:['Управление','Control'], monitoring:['Мониторинг','Monitoring'],
+    dns:['DNS','DNS'], 'dns-router':['DNS Router','DNS Router','DNS-маршрутизатор'],
+    'network-tools':['Инструменты','Tools','Сетевые инструменты','Network Tools'],
+    'nfqws-manager':['NFQWS','NFQWS','Управление NFQWS','NFQWS Manager'],
+    'antiscan-manager':['Antiscan','Antiscan','Управление Antiscan','Antiscan Manager'],
+    'port-access-manager':['Доступ к портам','Port Access'],
+    'crowdsec-manager':['CrowdSec','CrowdSec','Управление CrowdSec','CrowdSec Manager'],
+    profiling:['Профилирование','Profiling'], 'server-manager':['Серверы','Servers']
+  };
+  for (const [id, [ru, en, ...aliases]] of Object.entries(names)) {
+    const item = {id,kind:'module',name:`Original ${id}`};
+    assert.equal(moduleDisplayName(item,'ru'),ru);
+    assert.equal(moduleDisplayName(item,'en'),en);
+    for (const term of [ru,en,id,item.name,...aliases]) assert.ok(moduleSearchNames(item).includes(term),term);
+  }
+  assert.ok(moduleSearchNames({kind:'module',id:'admin'}).includes('Management'));
+  const upstream={kind:'integration',id:'nfqws-manager',name:'Upstream NFQWS Manager'};
+  assert.equal(moduleDisplayName(upstream,'ru'),upstream.name);
+  assert.ok(!moduleSearchNames(upstream).includes('Управление NFQWS'));
 });

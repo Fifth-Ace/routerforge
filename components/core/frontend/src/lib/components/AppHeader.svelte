@@ -69,7 +69,8 @@
 
   function navLabel(item, language) {
     if (!item) return '';
-    if (item.href === '/policy-objects') return language === 'en' ? 'Policy objects' : 'Объекты политик';
+    if (item.href === '/policy-objects') return language === 'en' ? 'Policies' : 'Политики';
+    if (item.href === '/apps') return language === 'en' ? 'Apps' : 'Приложения';
     return item.labelKey ? t(language, item.labelKey) : item.label;
   }
 

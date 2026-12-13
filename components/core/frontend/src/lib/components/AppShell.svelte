@@ -183,17 +183,17 @@
     <div class="rail-main">
       <section class="rail-block">
         <div class="rail-section-label">RouterForge</div>
-        <div class="global-module-tree mono official-module-tree">
+        <div class="global-module-tree official-module-tree">
           <div class="global-tree-root">
             <span class="status-dot {stateClass(coreModule)}"></span><strong>{moduleDisplayName(coreModule || {id:'routerforge-core',kind:'module'},locale)}</strong>
-            <span class="global-tree-state {stateClass(coreModule)}">[{stateLabel(coreModule)}]</span>
+            <span class="global-tree-state mono {stateClass(coreModule)}">[{stateLabel(coreModule)}]</span>
           </div>
           {#each installedModules as item, index (item.id)}
             <div class="global-tree-row">
-              <span class="tree-branch">{index === installedModules.length - 1 ? '└─' : '├─'}</span>
+              <span class="tree-branch mono">{index === installedModules.length - 1 ? '└─' : '├─'}</span>
               <span class="status-dot {stateClass(item)}"></span>
               {#if item.id === 'server-manager'}<a class="global-tree-name" href="/server-hub" title={moduleDisplayName(item,locale)}>{moduleDisplayName(item,locale)}</a>{:else}<span class="global-tree-name" title={moduleDisplayName(item,locale)}>{moduleDisplayName(item,locale)}</span>{/if}
-              <span class="global-tree-state {stateClass(item)}">[{stateLabel(item)}]</span>
+              <span class="global-tree-state mono {stateClass(item)}">[{stateLabel(item)}]</span>
             </div>
           {/each}
         </div>
@@ -202,13 +202,13 @@
       {#if installedIntegrations.length}
         <section class="rail-block">
           <div class="rail-section-label">{t(locale, 'integrationsUi.title')}</div>
-          <div class="global-module-tree mono">
+          <div class="global-module-tree">
             {#each installedIntegrations as item, index (item.id)}
               <div class="global-tree-row">
-                <span class="tree-branch">{index === installedIntegrations.length - 1 ? '└─' : '├─'}</span>
+                <span class="tree-branch mono">{index === installedIntegrations.length - 1 ? '└─' : '├─'}</span>
                 <span class="status-dot {stateClass(item)}"></span>
                 <span class="global-tree-name" title={item.name}>{compactModuleName(item)}</span>
-                <span class="global-tree-state {stateClass(item)}">[{stateLabel(item)}]</span>
+                <span class="global-tree-state mono {stateClass(item)}">[{stateLabel(item)}]</span>
               </div>
             {/each}
           </div>
@@ -292,6 +292,7 @@
 {/if}
 
 <style>
+  .global-module-tree {font-family:var(--font-sans);}
   .official-module-tree .global-tree-name {white-space:normal;overflow-wrap:anywhere;line-height:1.35;}
 
   .rail-release-notes-link {

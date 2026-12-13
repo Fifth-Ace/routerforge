@@ -321,3 +321,33 @@ func TestNativeGatewayDNSStatusOnly(t *testing.T) {
 type gatewayDNSFixtureTransport func(*http.Request) (*http.Response, error)
 
 func (f gatewayDNSFixtureTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A real active inventory still produces an integer count; no native addresses
+// or resolver credentials are exposed by the projection.
+func TestNativeGatewayDNSActiveProjection(t *testing.T) {
+	var proxy, saved, active any
+	for _, fixture := range []struct {
+		raw  string
+		dest *any
+	}{
+		{`{"tls":{"upstream":[{"address":"private-dot"}]},"https":{"upstream":[{"address":"private-doh"}]}}`, &proxy},
+		{`[{"address":"private-plain"}]`, &saved},
+		{`{"server":[{"address":"private-active"},{"address":"private-other"}]}`, &active},
+	} {
+		if err := json.Unmarshal([]byte(fixture.raw), fixture.dest); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := gatewayDNS(proxy, saved, active)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"active_count":2,"available":true,"configured_counts":{"DNS":1,"DoH":1,"DoT":1}}`
+	if string(got) != want {
+		t.Fatalf("got %s want %s", got, want)
+	}
+}

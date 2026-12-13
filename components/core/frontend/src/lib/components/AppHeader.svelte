@@ -27,7 +27,6 @@
     }))
     .sort((a, b) => a.order - b.order);
 
-  let menuOpen = false;
   let menuNode;
   $: items = [
     { href: '/', labelKey: 'nav.home', order: 10 },
@@ -44,7 +43,7 @@
   $: coreVersion = String(coreModule?.version || s.version || '').trim();
   $: current = $page.url;
   $: activeItem = items.find(item=>active(item.href,current));
-  $: if (current) menuOpen = false;
+  $: if (current && menuNode) closeMenu();
   $: hostTelemetry = $adminOnline ? $adminSummary : $systemModuleOnline ? $systemModuleSummary : null;
   $: dnsInstalled = modules.some((item) => item.id === 'dns' && item.installed);
   $: primaryActiveDown = Number(s.primary_active_down ?? s.active_down ?? 0);
@@ -73,13 +72,17 @@
     return item.labelKey ? t(language, item.labelKey) : item.label;
   }
 
+  function closeMenu() {
+    if (menuNode?.open) menuNode.open = false;
+  }
   function closeOutside(event) {
-    if (menuOpen && !menuNode?.contains(event.target)) menuOpen = false;
+    if (menuNode?.open && !menuNode.contains(event.target)) closeMenu();
   }
   function closeOnEscape(event) {
-    if (menuOpen && event.key === 'Escape') {
-      menuOpen = false;
-      menuNode?.querySelector('summary')?.focus();
+    if (menuNode?.open && event.key === 'Escape') {
+      event.preventDefault();
+      closeMenu();
+      menuNode.querySelector('summary')?.focus();
     }
   }
 
@@ -92,7 +95,7 @@
   }
 </script>
 
-<svelte:window onpointerdown={closeOutside} onkeydown={closeOnEscape} />
+<svelte:window onpointerdown={closeOutside} onkeydowncapture={closeOnEscape} />
 
 <header class="app-header">
   <div class="header-inner">
@@ -112,19 +115,19 @@
         {/each}
       </nav>
       <span class="compact-current">{navLabel(activeItem,locale)}</span>
-      <details class="header-menu" bind:open={menuOpen} bind:this={menuNode}>
+      <details class="header-menu" bind:this={menuNode}>
         <summary class="button" aria-label={locale==='ru'?'Все разделы':'All sections'}><span aria-hidden="true">☰</span> {locale==='ru'?'Меню':'Menu'}</summary>
         <div class="header-menu-panel">
           <nav aria-label={locale==='ru'?'Все разделы':'All sections'}>
             {#each items as item (item.href)}
-              <a class="nav-link" class:active={active(item.href,current)} href={item.href} aria-current={active(item.href,current)?'page':undefined} onclick={()=>menuOpen=false}>{navLabel(item,locale)}</a>
+              <a class="nav-link" class:active={active(item.href,current)} href={item.href} aria-current={active(item.href,current)?'page':undefined} onclick={closeMenu}>{navLabel(item,locale)}</a>
             {/each}
           </nav>
           <div class="header-menu-tools">
             <div class="rf-language-switch" aria-label={t(locale,'common.language')}>
               <button type="button" class:active={locale==='ru'} aria-pressed={locale==='ru'} onclick={()=>setLocale('ru')}>RU</button><span>/</span><button type="button" class:active={locale==='en'} aria-pressed={locale==='en'} onclick={()=>setLocale('en')}>EN</button>
             </div>
-            {#if $authState.required}<button class="button" type="button" onclick={()=>{menuOpen=false;void logout();}}>{t(locale,'nav.logout')}</button>{/if}
+            {#if $authState.required}<button class="button" type="button" onclick={()=>{closeMenu();void logout();}}>{t(locale,'nav.logout')}</button>{/if}
           </div>
         </div>
       </details>
@@ -164,6 +167,7 @@
   .header-menu summary {list-style:none;white-space:nowrap;cursor:pointer;}
   .header-menu summary::-webkit-details-marker {display:none;}
   .header-menu-panel {position:absolute;top:calc(100% + 8px);right:0;z-index:110;width:min(290px,calc(100vw - 24px));max-height:calc(100dvh - var(--header-height) - 16px);overflow:auto;padding:6px;border:1px solid var(--rf-border,var(--border));border-radius:8px;background:var(--rf-surface,var(--surface));box-shadow:0 12px 30px #0005;}
+  .header-menu:not([open]) .header-menu-panel {display:none;}
   .header-menu-panel nav {display:grid;gap:3px;}
   .header-menu-panel .nav-link {display:flex;min-height:36px;white-space:normal;overflow-wrap:anywhere;}
   .header-menu-tools {display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 6px 2px;border-top:1px solid var(--rf-border,var(--border));margin-top:5px;}

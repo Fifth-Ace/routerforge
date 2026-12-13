@@ -287,6 +287,10 @@ def browser_test(build, chrome, work):
                             expect(panel.locator('a[href="/apps"]')).to_be_visible();expect(panel.locator('a[href="/settings"]')).to_be_visible()
                             assert panel.evaluate('(x)=>{const r=x.getBoundingClientRect();return r.left>=0 && r.right<=innerWidth+1 && r.bottom<=innerHeight+1}'), 'header menu outside viewport'
                             page.keyboard.press('Escape');expect(panel).not_to_be_visible()
+                            assert not menu.evaluate('(x)=>x.open'), 'Escape did not close details'
+                            expect(summary).to_be_focused();summary.click();expect(panel).to_be_visible()
+                            page.mouse.click(1,1);expect(panel).not_to_be_visible()
+                            assert not menu.evaluate('(x)=>x.open'), 'Outside click did not close details'
                         page.set_viewport_size({'width':1280,'height':900})
                         expect(pane.get_by_text('HTTP(S)',exact=True)).to_be_visible();pane.locator('input').fill('not-found');expect(pane.get_by_text('Ничего не найдено' if locale=='ru' else 'No matching devices',exact=True)).to_be_visible();pane.locator('input').fill('storage');expect(pane.get_by_role('heading',name='Fixture NAS')).to_be_visible();pane.locator('input').fill('')
                         refresh=pane.get_by_role('button',name='Обновить' if locale=='ru' else 'Refresh',exact=True)

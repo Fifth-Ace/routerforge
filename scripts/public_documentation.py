@@ -11,4 +11,5 @@ ACTIVE = [
     "docs/SERVER_MANAGER.md", "docs/TELEMETRY.md",
     "docs/BACKUP_CENTER.md", "docs/BACKUP_CENTER_EN.md", "docs/BACKUP_RECOVERY.md",
     "docs/ENTWARE_MIGRATION.md", "docs/BACKUP_FORMATS.md", "modules/dns-router-lite/README_RU.md",
+    "docs/NATIVE_GATEWAY.md",
 ]

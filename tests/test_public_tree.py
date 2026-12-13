@@ -26,6 +26,7 @@ class PublicTreeTests(unittest.TestCase):
 
     def test_product_documents(self):
         self.check("docs/BACKUP_CENTER.md", "# Backup Center\nSupported migration and process handoff.", True)
+        self.check("docs/NATIVE_GATEWAY.md", "# Native Gateway\nLocal integration API and SDK example.", True)
         self.check("docs/RELEASE_NOTES_1.2.3-beta.1.md", "# Release notes", True)
 
     def test_private_artifacts(self):

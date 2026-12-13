@@ -168,3 +168,48 @@ func TestNativeGatewayRealHTTP(t *testing.T) {
 		t.Fatal(res.StatusCode)
 	}
 }
+
+func TestNativeGatewayAllCapabilities(t *testing.T) {
+	g := newNativeGateway()
+	g.registry.Dir = filepath.Join(t.TempDir(), "registry")
+	g.read = func(_ context.Context, cap string) (any, error) {
+		return map[string]string{"capability_seen": cap}, nil
+	}
+	manifest := keeneticrci.GatewayManifest{ID: "reader.all", Name: "All reads", Version: 1, Capabilities: []string{"interfaces.read", "policies.read", "dns.resolvers.read"}}
+	if _, err := g.registry.Apply(keeneticrci.GatewayAction{Action: "register", Manifest: &manifest}); err != nil {
+		t.Fatal(err)
+	}
+	grant, err := g.registry.Apply(keeneticrci.GatewayAction{Action: "grant", ID: manifest.ID, Grants: manifest.Capabilities})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(g.dispatch(http.NotFoundHandler()))
+	defer server.Close()
+	for _, tc := range []struct{ path, capability string }{
+		{"interfaces", "interfaces.read"}, {"policies", "policies.read"}, {"dns/resolvers", "dns.resolvers.read"},
+	} {
+		t.Run(tc.capability, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodGet, server.URL+gatewayPrefix+tc.path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+grant.Token)
+			res, err := server.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			var body struct {
+				Version    int               `json:"api_version"`
+				Capability string            `json:"capability"`
+				Data       map[string]string `json:"data"`
+			}
+			if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			if res.StatusCode != 200 || body.Version != 1 || body.Capability != tc.capability || body.Data["capability_seen"] != tc.capability {
+				t.Fatalf("status=%d response=%+v", res.StatusCode, body)
+			}
+		})
+	}
+}

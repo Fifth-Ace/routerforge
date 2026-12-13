@@ -17,6 +17,7 @@
 
 - [Архитектура](ARCHITECTURE.md)
 - [Management API](MANAGEMENT_V2_API.md) / [File Manager API](MANAGEMENT_V2_FILES_API.md)
+- [Native Gateway — API локальных интеграций](NATIVE_GATEWAY.md)
 - [Верификация приложений](APP_CENTER_DEVELOPER_GUIDE.md)
 - [Переход между каналами](APP_CENTER_CHANNEL_TRANSITIONS.md)
 - [Политика версий](VERSIONING.md)

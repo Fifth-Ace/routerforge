@@ -481,7 +481,7 @@
     </div>
   </div>
 
-  <div class="module-selector mon-tabs">
+  <div class="module-selector">
     {#each installedDefs as item}
       <button class:active={tab === item.id} aria-pressed={tab === item.id} onclick={() => selectTab(item.id)}>{moduleName(item,locale)}</button>
     {/each}

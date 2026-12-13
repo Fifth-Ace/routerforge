@@ -1,0 +1,71 @@
+/* Settings only. Reuse shell semantic tokens, theme, scale and radius. */
+.rf-p1-settings { gap: 14px; }
+.rf-p1-settings .rf-p1-tabs { padding: 6px; gap: 6px; }
+.rf-p1-settings .rf-p1-tabs > button { display: flex; align-items: center; justify-content: center; gap: 9px; min-height: 44px; min-width: 0; white-space: normal; }
+.rf-p1-settings .rf-settings-icon { display: inline-grid; place-items: center; width: 34px; height: 34px; flex: 0 0 34px; color: var(--rf-accent); background: var(--rf-accent-soft); border-radius: var(--rf-radius-control); }
+.rf-p1-settings .rf-settings-icon svg { width: 20px; height: 20px; }
+.rf-p1-settings .rf-p1-tabs .rf-settings-icon { width: 22px; height: 22px; flex-basis: 22px; background: transparent; color: inherit; }
+.rf-p1-settings .rf-p1-tabs .rf-settings-icon svg { width: 18px; height: 18px; }
+.rf-p1-settings .rf-p1-pane { gap: 14px; }
+.rf-p1-settings .rf-p1-pane-intro { padding: 5px 2px 2px; }
+.rf-p1-settings .settings-section > .settings-title { display: flex; align-items: center; gap: 12px; min-height: 52px; box-sizing: border-box; padding: 10px 15px; background: var(--rf-surface) !important; }
+.rf-p1-settings .settings-section > .settings-title.rf-rci-heading { justify-content: space-between; }
+.rf-p1-settings .settings-section > .settings-title > span:not(.rf-settings-icon) { min-width: 0; }
+/* Shell has important flex rules; explicitly restore the Settings grid. */
+.rf-p1-settings .settings-section .setting-row { display: grid !important; grid-template-columns: minmax(0, 1fr) minmax(0, 38%); gap: 12px 20px !important; align-items: center !important; padding: 12px 15px !important; min-height: var(--rf-setting-row-h, 62px) !important; box-sizing: border-box; }
+.rf-p1-settings .setting-row > div:first-child { min-width: 0; }
+.rf-p1-settings .setting-row > div:first-child strong { font-weight: 650; }
+.rf-p1-settings .setting-row > div:first-child > span:not(.rf-rci-icon) { margin-top: 4px; overflow-wrap: anywhere; }
+.rf-p1-settings .setting-row .rf-rci-icon { display: inline-grid !important; color: var(--rf-accent) !important; margin: 0 !important; }
+.rf-p1-settings .setting-control-slot { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 8px; width: 100%; min-width: 0; }
+.rf-p1-settings .setting-row > code { justify-self: end; text-align: right; max-width: 100%; overflow-wrap: anywhere; padding: 6px 9px; border: 1px solid var(--rf-border); border-radius: var(--rf-radius-control); background: var(--rf-surface-2); }
+.rf-p1-settings .setting-control-slot > :is(select,input:not([type='color']),button),
+.rf-p1-settings .setting-control-slot label > input:not([type='color']),
+.rf-p1-settings .appearance-options-grid select { box-sizing: border-box; min-height: 34px; max-width: 100%; border: 1px solid var(--rf-border); border-radius: var(--rf-radius-control); background: var(--rf-surface-2); color: var(--rf-text); font: inherit; }
+.rf-p1-settings .setting-control-slot > select { width: min(100%, 240px); min-width: 0; padding: 6px 10px; }
+.rf-p1-settings .setting-control-slot > input:not([type='color']) { min-width: 0; width: min(100%, 240px); padding: 6px 10px; }
+.rf-p1-settings .setting-control-slot > input[type='number'],
+.rf-p1-settings .setting-control-slot label > input[type='number'] { width: 88px; padding: 6px 10px; }
+.rf-p1-settings .setting-control-slot .temperature-threshold { display: inline-flex; gap: 8px; align-items: center; flex-wrap: nowrap; }
+.rf-p1-settings .setting-control-slot .temperature-threshold span { margin: 0; color: var(--rf-muted); }
+.rf-p1-settings .setting-control-slot > button:not(.rf-rci-btn) { appearance: none; padding: 7px 13px; font-weight: 650; cursor: pointer; }
+.rf-p1-settings .setting-control-slot > button.rf-settings-primary { background: var(--rf-accent-soft); border-color: var(--rf-accent-border); color: var(--rf-accent); }
+.rf-p1-settings .setting-control-slot > button:not(:disabled):hover { border-color: var(--rf-accent); }
+.rf-p1-settings .setting-control-slot > button:disabled { opacity: .48; cursor: default; }
+.rf-p1-settings :is(button,input,select):focus-visible { outline: 2px solid var(--rf-accent); outline-offset: 2px; }
+.rf-p1-settings .rf-p1-system-card { padding: 0 12px 12px; gap: 8px; border: 1px solid var(--rf-border); border-radius: var(--rf-radius-card); background: var(--rf-surface); }
+.rf-p1-settings .rf-p1-system-card > .panel-head { margin: 0 -12px 0; padding: 10px 15px; border: 0; border-bottom: 1px solid var(--rf-border); border-radius: var(--rf-radius-card) var(--rf-radius-card) 0 0; background: var(--rf-surface); }
+.rf-p1-settings .rf-p1-system-card .rf-settings-heading { display: flex; align-items: center; gap: 12px; }
+.rf-p1-settings .rf-p1-system-card > .system-row { min-height: 72px; background: var(--rf-surface-2); border-color: var(--rf-border); }
+.rf-p1-settings .rf-p1-system-card > .system-row.rf-settings-version { grid-column: span 2; }
+.rf-p1-settings .rf-p1-system-card > .system-row strong { text-align: left; font-weight: 650; overflow-wrap: anywhere; }
+.rf-p1-settings .rf-p1-statistics { min-width: 0; }
+.rf-p1-settings .rf-p1-statistics .settings-section { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.rf-p1-settings .rf-p1-statistics .setting-row { grid-template-columns: minmax(0, 1fr); align-content: start; gap: 8px !important; }
+.rf-p1-settings .rf-p1-statistics .setting-control-slot { justify-content: flex-start; }
+.rf-p1-settings .rf-p1-statistics .setting-row > code { justify-self: start; text-align: left; }
+.rf-p1-settings .rf-p1-statistics .setting-row:nth-child(even) { border-right: 1px solid var(--rf-border); }
+.rf-p1-settings .rf-p1-statistics .setting-row:nth-child(odd) { border-right: 0; }
+.rf-p1-settings .settings-section .appearance-subtitle { margin: 8px 15px; padding: 8px 0 0; }
+.rf-p1-settings .settings-section .theme-grid { gap: 10px; }
+.rf-p1-settings .theme-card { min-width: 0; padding: 12px; text-align: left; }
+.rf-p1-settings .theme-card.active { border-color: var(--rf-accent) !important; }
+.rf-p1-settings .theme-card h3 { margin-top: 0; }
+.rf-p1-settings .appearance-options-grid { padding: 8px 0 14px; gap: 10px; }
+.rf-p1-settings .appearance-options-grid label { padding: 10px; border: 1px solid var(--rf-border); border-radius: var(--rf-radius-card); background: var(--rf-surface-2); }
+.rf-p1-settings .appearance-options-grid select { padding: 6px; }
+.rf-p1-settings .settings-security-error, .rf-p1-settings .settings-security-success { margin: 8px 15px 12px; border-radius: var(--rf-radius-control); overflow-wrap: anywhere; }
+@media (max-width: 900px) {
+  .rf-p1-settings .rf-p1-statistics .settings-section { grid-template-columns: minmax(0, 1fr); }
+  .rf-p1-settings .rf-p1-statistics .setting-row { border-right: 0 !important; }
+  .rf-p1-settings .appearance-options-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 600px) {
+  .rf-p1-settings .settings-section .setting-row { grid-template-columns: minmax(0, 1fr); gap: 8px !important; }
+  .rf-p1-settings .setting-control-slot { justify-content: flex-start; }
+  .rf-p1-settings .setting-row > code { justify-self: start; text-align: left; }
+  .rf-p1-settings .setting-control-slot > select { width: 100%; }
+  .rf-p1-settings .rf-p1-system-card > .system-row.rf-settings-version { grid-column: auto; }
+  .rf-p1-settings .rf-p1-tabs > button { gap: 6px; }
+  .rf-p1-settings .settings-section .theme-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
+}

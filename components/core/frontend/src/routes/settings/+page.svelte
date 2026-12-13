@@ -2,6 +2,8 @@
   import { onMount } from 'svelte';
   import { createReadSessions } from '$lib/readSessions.js';
   import '../../routerforge-settings.css';
+  import '../../routerforge-settings-unified.css';
+  import SettingsIcon from './SettingsIcon.svelte';
   let activeSettingsTab = 'system';
   function onSettingsTabKeydown(event) {
     const tabs = Array.from(event.currentTarget.parentElement.querySelectorAll('[role="tab"]'));
@@ -194,17 +196,17 @@
   {/if}
   <div class="rf-p1-settings">
     <nav class="rf-p1-tabs" role="tablist" aria-label={t(locale, 'settings.l1a.tabsAria')}>
-      <button type="button" id="rf-p1-tab-system" role="tab" aria-controls="rf-p1-pane-system" aria-selected={activeSettingsTab === 'system'} tabindex={activeSettingsTab === 'system' ? 0 : -1} onkeydown={onSettingsTabKeydown} class:active={activeSettingsTab === 'system'} onclick={() => activeSettingsTab = 'system'}>{t(locale, 'settings.l1a.tabSystem')}</button>
-      <button type="button" id="rf-p1-tab-interface" role="tab" aria-controls="rf-p1-pane-interface" aria-selected={activeSettingsTab === 'interface'} tabindex={activeSettingsTab === 'interface' ? 0 : -1} onkeydown={onSettingsTabKeydown} class:active={activeSettingsTab === 'interface'} onclick={() => activeSettingsTab = 'interface'}>{t(locale, 'settings.l1a.tabInterface')}</button>
-      <button type="button" id="rf-p1-tab-logs" role="tab" aria-controls="rf-p1-pane-logs" aria-selected={activeSettingsTab === 'logs'} tabindex={activeSettingsTab === 'logs' ? 0 : -1} onkeydown={onSettingsTabKeydown} class:active={activeSettingsTab === 'logs'} onclick={() => activeSettingsTab = 'logs'}>{t(locale, 'settings.l1a.tabLogs')}</button>
-      <button type="button" id="rf-p1-tab-security" role="tab" aria-controls="rf-p1-pane-security" aria-selected={activeSettingsTab === 'security'} tabindex={activeSettingsTab === 'security' ? 0 : -1} onkeydown={onSettingsTabKeydown} class:active={activeSettingsTab === 'security'} onclick={() => activeSettingsTab = 'security'}>{t(locale, 'settings.l1a.tabSecurity')}</button>
+      <button type="button" id="rf-p1-tab-system" role="tab" aria-controls="rf-p1-pane-system" aria-selected={activeSettingsTab === 'system'} tabindex={activeSettingsTab === 'system' ? 0 : -1} onkeydown={onSettingsTabKeydown} class:active={activeSettingsTab === 'system'} onclick={() => activeSettingsTab = 'system'}><SettingsIcon name="system"/>{t(locale, 'settings.l1a.tabSystem')}</button>
+      <button type="button" id="rf-p1-tab-interface" role="tab" aria-controls="rf-p1-pane-interface" aria-selected={activeSettingsTab === 'interface'} tabindex={activeSettingsTab === 'interface' ? 0 : -1} onkeydown={onSettingsTabKeydown} class:active={activeSettingsTab === 'interface'} onclick={() => activeSettingsTab = 'interface'}><SettingsIcon name="interface"/>{t(locale, 'settings.l1a.tabInterface')}</button>
+      <button type="button" id="rf-p1-tab-logs" role="tab" aria-controls="rf-p1-pane-logs" aria-selected={activeSettingsTab === 'logs'} tabindex={activeSettingsTab === 'logs' ? 0 : -1} onkeydown={onSettingsTabKeydown} class:active={activeSettingsTab === 'logs'} onclick={() => activeSettingsTab = 'logs'}><SettingsIcon name="logs"/>{t(locale, 'settings.l1a.tabLogs')}</button>
+      <button type="button" id="rf-p1-tab-security" role="tab" aria-controls="rf-p1-pane-security" aria-selected={activeSettingsTab === 'security'} tabindex={activeSettingsTab === 'security' ? 0 : -1} onkeydown={onSettingsTabKeydown} class:active={activeSettingsTab === 'security'} onclick={() => activeSettingsTab = 'security'}><SettingsIcon name="security"/>{t(locale, 'settings.l1a.tabSecurity')}</button>
     </nav>
 
     <section id="rf-p1-pane-system" class="rf-p1-pane" class:inactive={activeSettingsTab !== 'system'} role="tabpanel" aria-labelledby="rf-p1-tab-system">
       <div class="rf-p1-pane-intro"><h2>{t(locale, 'settings.l1a.systemIntroTitle')}</h2><p>{t(locale, 'settings.l1a.systemIntroDescription')}</p></div>
 <section class="system-card panel rf-p1-system-card">
-      <div class="panel-head"><div><strong>{t(locale, 'settings.system')}</strong><span>RouterForge</span></div><span class="state-chip {$snapshot.capture_error ? 'error' : 'good'}">{$snapshot.capture_error ? 'ERROR' : 'OK'}</span></div>
-      <div class="system-row"><span>RouterForge</span><strong>v{$snapshot.version || '—'}</strong></div>
+      <div class="panel-head"><div class="rf-settings-heading"><SettingsIcon name="system"/><div><strong>{t(locale, 'settings.system')}</strong><span>RouterForge</span></div></div><span class="state-chip {$snapshot.capture_error ? 'error' : 'good'}">{$snapshot.capture_error ? 'ERROR' : 'OK'}</span></div>
+      <div class="system-row rf-settings-version"><span>RouterForge</span><strong>v{$snapshot.version || '—'}</strong></div>
       <div class="system-row"><span>{t(locale, 'settings.status')}</span><strong>{primaryDown ? 'ERROR' : primaryDegraded ? 'DEGRADED' : 'OK'}</strong></div>
       <div class="system-row"><span>{t(locale, 'settings.primaryDns')}</span><strong>{fmtInt(primaryUpstreams, locale)}</strong></div>
       <div class="system-row"><span>{t(locale, 'settings.uptime')}</span><strong>{fmtDuration($snapshot.uptime_seconds, locale)}</strong></div>
@@ -212,9 +214,11 @@
       <div class="system-row"><span>{t(locale, 'settings.discovery')}</span><strong>{fmtAgo($snapshot.last_discovery, locale)}</strong></div>
       <div class="system-row"><span>RAM</span><strong>{system?.rss_kb ? `${(system.rss_kb / 1024).toFixed(1)} MB` : '—'}</strong></div>
 
+</section>
+      <KeeneticIntegration {locale} />
 <div class="rf-p1-statistics">
 <section class="settings-section panel">
-        <div class="settings-title">{t(locale, 'settings.l1a.statisticsTitle')}</div>
+        <div class="settings-title"><SettingsIcon name="stats"/><span>{t(locale, 'settings.l1a.statisticsTitle')}</span></div>
         <div class="setting-row">
           <div><strong>{t(locale, 'settings.l1a.installsTitle')}</strong><span>{t(locale, 'settings.l1a.installsHint')}</span></div>
           <div class="setting-control-slot"><span class="state-chip neutral">{t(locale, 'settings.l1a.installsBadge')}</span></div>
@@ -229,11 +233,9 @@
         {#if telemetryNotice}<div class="settings-security-success">{telemetryNotice}</div>{/if}
       </section>
 </div>
-</section>
-      <KeeneticIntegration {locale} />
       {#if dnsInstalled}
 <section class="settings-section panel">
-          <div class="settings-title">DNS</div>
+          <div class="settings-title"><SettingsIcon name="dns"/><span>DNS</span></div>
           <div class="appearance-intro">
             {t(locale, 'settings.l1a.dnsThresholdIntro')}
           </div>
@@ -295,7 +297,7 @@
         </section>
       {/if}
 <section class="settings-section panel">
-        <div class="settings-title">{t(locale, 'settings.monitoring')}</div>
+        <div class="settings-title"><SettingsIcon name="monitoring"/><span>{t(locale, 'settings.monitoring')}</span></div>
         <div class="setting-row">
           <div><strong>{t(locale, 'settings.l1a.cpuWarningTitle')}</strong><span>{t(locale, 'settings.l1a.cpuWarningHint')}</span></div>
           <div class="setting-control-slot"><label class="temperature-threshold"><input type="number" min="50" max="89" step="1" value={$settings.cpuTempWarning} onchange={(e) => update('cpuTempWarning', Number(e.currentTarget.value))}/><span>&#176;C</span></label></div>
@@ -309,7 +311,7 @@
     <section id="rf-p1-pane-interface" class="rf-p1-pane" class:inactive={activeSettingsTab !== 'interface'} role="tabpanel" aria-labelledby="rf-p1-tab-interface">
       <div class="rf-p1-pane-intro"><h2>{t(locale, 'settings.l1a.interfaceIntroTitle')}</h2><p>{t(locale, 'settings.l1a.interfaceIntroDescription')}</p></div>
 <section class="settings-section panel">
-        <div class="settings-title">{t(locale, 'settings.general')}</div>
+        <div class="settings-title"><SettingsIcon name="general"/><span>{t(locale, 'settings.general')}</span></div>
         <div class="setting-row">
           <div><strong>{t(locale, 'settings.uiLevel')}</strong><span>{t(locale, 'settings.uiLevelHint')}</span></div>
           <div class="setting-control-slot"><select value={$settings.uiLevel} onchange={(e) => update('uiLevel', e.currentTarget.value)}><option value="normal">{t(locale, 'common.normal')}</option><option value="advanced">{t(locale, 'common.advanced')}</option></select></div>
@@ -324,7 +326,7 @@
         </div>
       </section>
 <section class="settings-section panel">
-        <div class="settings-title">{t(locale, 'settings.appearance')}</div>
+        <div class="settings-title"><SettingsIcon name="appearance"/><span>{t(locale, 'settings.appearance')}</span></div>
         <div class="appearance-intro">{t(locale, 'settings.appearanceIntro')}</div>
         <div class="appearance-subtitle">{t(locale, 'settings.theme')}</div>
         <div class="theme-grid">
@@ -369,7 +371,7 @@
     <section id="rf-p1-pane-logs" class="rf-p1-pane" class:inactive={activeSettingsTab !== 'logs'} role="tabpanel" aria-labelledby="rf-p1-tab-logs">
       <div class="rf-p1-pane-intro"><h2>{t(locale, 'settings.l1a.logsIntroTitle')}</h2><p>{t(locale, 'settings.l1a.logsIntroDescription')}</p></div>
 <section class="settings-section panel">
-        <div class="settings-title">{t(locale, 'settings.l1a.logsTitle')}</div>
+        <div class="settings-title"><SettingsIcon name="logs"/><span>{t(locale, 'settings.l1a.logsTitle')}</span></div>
         <div class="setting-row">
           <div><strong>{t(locale, 'settings.l1a.storageTitle')}</strong><span>{t(locale, 'settings.l1a.storageHint')}</span></div>
           <div class="setting-control-slot">
@@ -394,7 +396,7 @@
           <div><strong>{t(locale, 'settings.l1a.backupsTitle')}</strong><span>{t(locale, 'settings.l1a.backupsHint')}</span></div>
           <div class="setting-control-slot"><select bind:value={loggingBackups}><option value={1}>1</option><option value={2}>2</option><option value={3}>3</option><option value={4}>4</option><option value={5}>5</option></select></div>
         </div>
-        <div class="setting-row"><div><strong>{t(locale, 'settings.l1a.saveLoggingTitle')}</strong><span>{t(locale, 'settings.l1a.saveLoggingHint')}</span></div><div class="setting-control-slot"><button type="button" onclick={saveLogging} disabled={loggingBusy}>{t(locale, 'settings.l1a.save')}</button></div></div>
+        <div class="setting-row"><div><strong>{t(locale, 'settings.l1a.saveLoggingTitle')}</strong><span>{t(locale, 'settings.l1a.saveLoggingHint')}</span></div><div class="setting-control-slot"><button class="rf-settings-primary" type="button" onclick={saveLogging} disabled={loggingBusy}>{t(locale, 'settings.l1a.save')}</button></div></div>
         {#if loggingError}<div class="settings-security-error">{loggingError}</div>{/if}
         {#if loggingSaved}<div class="settings-security-success">{loggingSaved}</div>{/if}
       </section>
@@ -403,7 +405,7 @@
     <section id="rf-p1-pane-security" class="rf-p1-pane" class:inactive={activeSettingsTab !== 'security'} role="tabpanel" aria-labelledby="rf-p1-tab-security">
       <div class="rf-p1-pane-intro"><h2>{t(locale, 'settings.l1a.securityIntroTitle')}</h2><p>{t(locale, 'settings.l1a.securityIntroDescription')}</p></div>
 <section class="settings-section panel">
-        <div class="settings-title">{t(locale, 'settings.security')}</div>
+        <div class="settings-title"><SettingsIcon name="security"/><span>{t(locale, 'settings.security')}</span></div>
         <div class="setting-row static"><div><strong>{locale === 'ru' ? 'Внутренний IP' : 'Private IP'}</strong><span>{locale === 'ru' ? 'Прямой доступ из частной сети, включая маршрутизируемые подсети.' : 'Direct access from a private network, including routed subnets.'}</span></div><code>{locale === 'ru' ? 'Без входа' : 'No login'}</code></div>
         <div class="setting-row static"><div><strong>{locale === 'ru' ? 'Домен или внешний IP' : 'Domain or external IP'}</strong><span>{locale === 'ru' ? 'Вход администратора обязателен.' : 'Administrator login is required.'}</span></div><code>root</code></div>
         <div class="setting-row static"><div><strong>{t(locale, 'settings.session')}</strong><span>{t(locale, 'settings.sessionHint')}</span></div><code>{t(locale, 'common.hours', { count: $authState.session_hours || 12 })}</code></div>

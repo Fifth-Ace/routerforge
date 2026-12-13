@@ -128,7 +128,7 @@ def validate_plan(plan, where):
         raise ValueError(f"{where}: plan must be an object")
     unknown_plan = set(plan) - {
         "method", "repository", "repository_url", "installer_url", "checksum_url",
-        "asset_template", "packages", "notes", "preview_only", "steps",
+        "asset_template", "packages", "notes", "preview_only", "steps", "expected_sha256",
     }
     if unknown_plan:
         raise ValueError(f"{where}: unknown plan keys {sorted(unknown_plan)!r}")
@@ -139,6 +139,8 @@ def validate_plan(plan, where):
 
     for key in ("repository", "repository_url", "installer_url", "checksum_url", "asset_template"):
         validate_optional_string(plan.get(key), f"{where}.{key}")
+    if "expected_sha256" in plan and (not isinstance(plan["expected_sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", plan["expected_sha256"])):
+        raise ValueError(f"{where}: expected_sha256 must be 64 lowercase hex characters")
     if "preview_only" in plan and not isinstance(plan["preview_only"], bool):
         raise ValueError(f"{where}.preview_only: must be boolean")
 

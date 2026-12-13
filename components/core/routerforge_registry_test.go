@@ -181,3 +181,35 @@ func TestVerifiedPackageIntegrationUpdateRequiresRealUpgrade(t *testing.T) {
 		t.Fatalf("update stayed disabled with opkg upgrade state: %#v", actions)
 	}
 }
+
+func TestBeta1UpgradeRepairRegistry(t *testing.T) {
+	item := testBundledRegistryIntegration(t, "routerforge-beta-update-repair")
+	if item.Trust.Status != "official" || item.Install.Method != "official-script" || len(item.Install.ExpectedSHA256) != 64 {
+		t.Fatalf("repair must be an official pinned installer: %#v", item)
+	}
+	if routerForgePackageForItem(item) != "" {
+		t.Fatal("repair entry must not shadow the Core package")
+	}
+	actions := deriveCatalogActions(item)
+	if !actions.Install || actions.Update || actions.Remove {
+		t.Fatalf("unexpected repair actions: %#v", actions)
+	}
+	oldVersion := version
+	defer func() { version = oldVersion }()
+	for _, build := range []string{"1.1.0~beta.1", "1.1.0~beta.2", "1.1.0~beta.3", "1~dev.r1644.f7ea93b7c410", "1.0.0"} {
+		version = build
+		want := build == "1.1.0~beta.1"
+		if betaUpgradeRepairVisible(item.ID) != want || !betaUpgradeRepairVisible("nfqws-web") {
+			t.Fatalf("unexpected repair visibility on %s", build)
+		}
+		found := false
+		for _, integration := range bundledRegistryIntegrations() {
+			if integration.ID == item.ID {
+				found = true
+			}
+		}
+		if found != want {
+			t.Fatalf("unexpected bundled repair visibility on %s", build)
+		}
+	}
+}

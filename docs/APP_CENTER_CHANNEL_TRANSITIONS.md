@@ -29,8 +29,14 @@ matrices and publication approval remain independent of this Dev change.
 
 For the installed Beta 1 UI mismatch, use the one-time Core upgrade described
 in [Installation](INSTALLATION.md#переход-с-beta-1-на-beta-2--beta-3).
-The release asset `routerforge-beta-upgrade.sh` selects the immutable Beta 2 or
-Beta 3 bootstrap and upgrades only the installed Beta 1 Core in place. This is
+The remote official integration `routerforge-beta-update-repair` exposes a
+user-confirmed recovery action to the installed Beta 1 interface. It runs the
+SHA-pinned `routerforge-beta-upgrade.sh` script through the existing official
+script lifecycle, selecting the current rolling Beta bootstrap and upgrading
+only Core in place. The script redirects bootstrap output to a persistent log
+so a Core restart does not interrupt the installer output. Later Core builds
+hide the temporary catalogue entry. SSH remains a fallback: explicit arguments
+2 or 3 select the corresponding immutable bootstrap. This is
 an explicit recovery exception to Core-last ordering: the fixed Core and its
 worker must be present before the remaining installed modules can be updated
 through App Center. Normal worker transactions retain Core-last ordering.

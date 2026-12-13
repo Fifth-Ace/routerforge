@@ -1,5 +1,7 @@
 """Independent Beta component versions, preserved stable train and fail-closed inputs."""
 import copy
+import hashlib
+import sys
 import json
 import os
 import subprocess
@@ -103,5 +105,106 @@ BOOT
         self.assertNotEqual(result.returncode,0)
         self.assertEqual(version,'1.1.0~beta.2')
         self.assertEqual(url,'')
+
+class BetaRecoveryCatalogTests(unittest.TestCase):
+    def test_published_recovery_entry(self):
+        remote=json.loads((ROOT/'marketplace/registry/index.json').read_text(encoding='utf-8'))
+        bundled=json.loads((ROOT/'components/core/embedded/marketplace-index.json').read_text(encoding='utf-8'))
+        self.assertEqual(remote,bundled)
+        card=next(e for e in remote['entries'] if e['id']=='routerforge-beta-update-repair')
+        self.assertEqual(card['kind'],'integration')
+        self.assertEqual(card['trust']['status'],'official')
+        self.assertEqual(card['install']['method'],'official-script')
+        self.assertEqual(card['install']['expected_sha256'],hashlib.sha256((ROOT/'scripts/routerforge-beta-upgrade.sh').read_bytes()).hexdigest())
+        self.assertEqual(set(card['compatibility']['targets']),{'aarch64-3.10','mips-3.4','mipsel-3.4'})
+        self.assertFalse(card['install'].get('packages'))
+        self.assertNotIn('update',card)
+        self.assertNotIn('remove',card)
+
+@unittest.skipUnless(os.name == 'posix', 'router migration script requires POSIX sh')
+class BetaRecoveryCatalogExecutionTests(unittest.TestCase):
+    def run_catalog(self, target, destination, initial='1.1.0~beta.1', download_ok=True, stale_health=False, close_pipe=False):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            (root/'version').write_text(initial,encoding='utf-8')
+            (root/'opkg').write_text('''#!/bin/sh
+case "$1" in
+ list-installed) printf 'routerforge-core - %s\n' "$(cat "$BRIDGE_TMP/version")" ;;
+ print-architecture) printf 'arch all 1\narch %s 10\n' "$BRIDGE_ARCH" ;;
+ compare-versions) [ "$2" = '1.1.0~beta.1' ] && [ "$3" = '<<' ] && [ "$4" = "$BRIDGE_NEXT" ] ;;
+ *) exit 99 ;;
+esac
+''',encoding='utf-8')
+            (root/'curl').write_text('''#!/bin/sh
+set -eu
+case "$*" in
+ *127.0.0.1:2233/api/health*) printf '{"ok":true,"version":"%s"}\n' "$BRIDGE_HEALTH"; exit 0 ;;
+esac
+[ "$BRIDGE_DOWNLOAD_OK" = 1 ] || exit 22
+while [ "$1" != -o ]; do shift; done
+out=$2; url=$3
+printf '%s\n' "$url" >> "$BRIDGE_TMP/urls"
+cp "$BRIDGE_TMP/assets/${url##*/}" "$out"
+''',encoding='utf-8')
+            for f in ('opkg','curl'):(root/f).chmod(0o755)
+            assets=root/'assets';assets.mkdir()
+            targets=('aarch64-3.10','mips-3.4','mipsel-3.4')
+            for arch in targets:
+                (assets/f'routerforge-beta-bootstrap-{arch}.sh').write_text(
+                    '#!/bin/sh\nset -eu\n[ "$BRIDGE_ARCH" = '+arch+' ]\n'
+                    '[ "$ROUTERFORGE_MIPS_ALLOW_DEGRADED" = 1 ]\n'
+                    'sleep 0.1\nprintf "installed %s\\n" "$BRIDGE_NEXT"\n'
+                    'printf "%s\\n" "$BRIDGE_NEXT" > "$BRIDGE_TMP/version"\n',encoding='utf-8')
+            args=[sys.executable,str(ROOT/'scripts/render_universal_bootstrap.py'),'--channel','beta','--output',str(assets/'routerforge-beta-bootstrap.sh')]
+            for arch in targets:args+=['--target',arch]
+            subprocess.run(args,check=True,capture_output=True)
+            next_version='1.1.0~beta.'+str(destination)
+            env=dict(os.environ,PATH=str(root)+os.pathsep+os.environ.get('PATH',''),TMPDIR=d,
+                BRIDGE_TMP=d,BRIDGE_ARCH=target,BRIDGE_NEXT=next_version,
+                BRIDGE_HEALTH=initial if stale_health else next_version,
+                BRIDGE_DOWNLOAD_OK='1' if download_ok else '0',
+                ROUTERFORGE_TMP=str(root/'dispatcher'),ROUTERFORGE_UPGRADE_STATE_DIR=str(root/'state'))
+            cmd=['sh',str(ROOT/'scripts/routerforge-beta-upgrade.sh')]
+            if close_pipe:
+                # Simulate the old Core's streaming pipe disappearing during replacement.
+                with subprocess.Popen(cmd,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True) as proc:
+                    for line in proc.stdout:
+                        if line.startswith('Log: '):break
+                    proc.stdout.close()
+                    rc=proc.wait(timeout=15)
+            else:
+                rc=subprocess.run(cmd,env=env,capture_output=True,text=True,timeout=15).returncode
+            urls=(root/'urls').read_text().splitlines() if (root/'urls').exists() else []
+            marker=(root/'state/completed').read_text().strip() if (root/'state/completed').exists() else ''
+            log=(root/'state/upgrade.log').read_text() if (root/'state/upgrade.log').exists() else ''
+            return rc,(root/'version').read_text().strip(),urls,marker,log
+
+    def test_latest_all_architectures_and_versions(self):
+        for target in ('aarch64-3.10','mips-3.4','mipsel-3.4'):
+            for dest in (2,3):
+                with self.subTest(target=target,dest=dest):
+                    rc,installed,urls,marker,log=self.run_catalog(target,dest,close_pipe=True)
+                    self.assertEqual(rc,0,log)
+                    self.assertEqual(installed,'1.1.0~beta.'+str(dest))
+                    self.assertEqual(marker,installed)
+                    self.assertEqual(urls,[
+                        'https://github.com/Fifth-Ace/routerforge/releases/download/routerforge-beta/routerforge-beta-bootstrap.sh',
+                        'https://github.com/Fifth-Ace/routerforge/releases/download/routerforge-beta/routerforge-beta-bootstrap-'+target+'.sh'])
+                    self.assertIn('PASS / Core:',log)
+
+    def test_refuses_other_versions_and_unhealthy_replacement(self):
+        rc,installed,urls,marker,log=self.run_catalog('mipsel-3.4',3,initial='1.1.0~beta.2')
+        self.assertNotEqual(rc,0)
+        self.assertEqual(installed,'1.1.0~beta.2')
+        self.assertEqual(urls,[])
+        self.assertEqual(marker,'')
+        rc,installed,urls,marker,log=self.run_catalog('mipsel-3.4',3,download_ok=False)
+        self.assertNotEqual(rc,0)
+        self.assertEqual(installed,'1.1.0~beta.1')
+        self.assertEqual(marker,'')
+        rc,installed,urls,marker,log=self.run_catalog('mipsel-3.4',3,stale_health=True)
+        self.assertNotEqual(rc,0)
+        self.assertEqual(marker,'')
+        self.assertIn('Core has not restarted',log)
 
 if __name__=='__main__':unittest.main()

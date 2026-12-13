@@ -1,0 +1,7 @@
+{
+  "id": "routerforge-beta-update-repair",
+  "status": "official",
+  "manifest_sha256": "5d59795958c0eb0ec6b632550bbe51d20abf6256770ed1ccdeab19c487c6e245",
+  "reviewed_by": "routerforge",
+  "note": "Official, user-confirmed Beta 1 upgrade repair. Uses the existing Core-only bootstrap."
+}

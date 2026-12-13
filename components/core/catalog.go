@@ -471,7 +471,7 @@ func bundledRegistryIntegrations() []catalogItem {
 
 	integrations := make([]catalogItem, 0, len(doc.Entries))
 	for _, item := range doc.Entries {
-		if item.Kind != "integration" || item.Builtin {
+		if item.Kind != "integration" || item.Builtin || !betaUpgradeRepairVisible(item.ID) {
 			continue
 		}
 		item.RegistrySource = "bundled"

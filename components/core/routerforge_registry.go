@@ -595,6 +595,10 @@ func ensureBundledRouterForgeModules(snapshot *catalogSnapshot, installed map[st
 	}
 }
 
+func betaUpgradeRepairVisible(id string) bool {
+	return id != "routerforge-beta-update-repair" || version == "1.1.0~beta.1"
+}
+
 func applyRouterForgeRegistry(snapshot *catalogSnapshot, installed map[string]string, processes map[string]bool, exists func(string) bool) {
 	ensureBundledRouterForgeModules(snapshot, installed, processes, exists)
 	doc, status := routerForgeRegistrySnapshot()
@@ -617,6 +621,10 @@ func applyRouterForgeRegistry(snapshot *catalogSnapshot, installed map[string]st
 	}
 
 	for _, incoming := range doc.Entries {
+		// This remotely delivered recovery entry is for the old Beta 1 UI.
+		if !betaUpgradeRepairVisible(incoming.ID) {
+			continue
+		}
 		if incoming.ID == "" {
 			continue
 		}

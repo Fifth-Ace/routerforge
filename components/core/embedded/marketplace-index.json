@@ -2,7 +2,7 @@
   "schema_version": 1,
   "registry_id": "routerforge-community",
   "brand": "RouterForge",
-  "revision": "ca781a3fbb1ec68095d468c64b6f07e099b826d0d58f1b57b3e476c735c5d868",
+  "revision": "fc3acae5be5914ff6c5f50d48cb945d3b980c8ffc202ff3eafbcd228e5eee186",
   "entries": [
     {
       "id": "adguardhome-keenetic",
@@ -1712,6 +1712,56 @@
       "trust": {
         "status": "unverified",
         "note": "Manifest прошёл schema validation, но проект ещё не прошёл verification RouterForge."
+      }
+    },
+    {
+      "id": "routerforge-beta-update-repair",
+      "kind": "integration",
+      "name": "RouterForge Beta 1 — восстановление обновлений / Update repair",
+      "category": "System",
+      "description": "Исправление обновления Beta 1. Обновляет только Core и worker до актуальной Beta; настройки и остальные пакеты сохраняются. Интерфейс временно отключится, затем обновите страницу и остальные модули. На MIPS/MIPSel допускается сниженная производительность, несовместимые устройства не обновляются. / One-time Beta 1 Core update; refresh the page afterwards.",
+      "publisher": {
+        "id": "routerforge",
+        "name": "RouterForge",
+        "url": "https://github.com/Fifth-Ace/routerforge"
+      },
+      "project_url": "https://github.com/Fifth-Ace/routerforge",
+      "source": "routerforge-official",
+      "version_source": "manual",
+      "detection": {
+        "paths": [
+          "/opt/var/lib/routerforge/beta-upgrade/completed"
+        ]
+      },
+      "compatibility": {
+        "status": "requirements",
+        "targets": [
+          "aarch64-3.10",
+          "mips-3.4",
+          "mipsel-3.4"
+        ],
+        "hints": [
+          "RouterForge 1.1.0-beta.1 only"
+        ]
+      },
+      "install": {
+        "method": "official-script",
+        "installer_url": "https://raw.githubusercontent.com/Fifth-Ace/routerforge/dev/scripts/routerforge-beta-upgrade.sh",
+        "expected_sha256": "b7121fda6a94f20dc01878ec8d65b3b8faacbe5a10ef322c1e84804df6cadf64",
+        "notes": [
+          "Только для Beta 1. / Beta 1 only.",
+          "Core и worker обновляются штатным OPKG; Core перезапустится. / Core restarts during the update.",
+          "MIPS/MIPSel: допускается degraded, blocked не обходится. / Degraded operation may be accepted; blocked compatibility is not bypassed."
+        ]
+      },
+      "manifest_id": "routerforge-beta-update-repair",
+      "manifest_sha256": "5d59795958c0eb0ec6b632550bbe51d20abf6256770ed1ccdeab19c487c6e245",
+      "manifest_source": "marketplace/submissions/routerforge-beta-update-repair.json",
+      "registry_source": "routerforge-community",
+      "trust": {
+        "status": "official",
+        "reviewed_by": "routerforge",
+        "note": "Official, user-confirmed Beta 1 upgrade repair. Uses the existing Core-only bootstrap."
       }
     },
     {

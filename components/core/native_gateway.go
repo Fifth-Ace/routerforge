@@ -87,11 +87,15 @@ func (g *nativeGateway) data(w http.ResponseWriter, r *http.Request, cap string)
 		return
 	}
 	a := r.Header.Values("Authorization")
-	if len(a) != 1 || !strings.HasPrefix(a[0], "Bearer ") {
+	if len(a) > 1 || (len(a) == 1 && !strings.HasPrefix(a[0], "Bearer ")) {
 		gatewayError(w, 401, "invalid_identity")
 		return
 	}
-	id, allowed, e := g.registry.Authorize(strings.TrimPrefix(a[0], "Bearer "), cap)
+	token := ""
+	if len(a) == 1 {
+		token = strings.TrimPrefix(a[0], "Bearer ")
+	}
+	id, allowed, e := g.registry.Authorize(token, cap)
 	if e != nil {
 		gatewayError(w, 503, "registry_unavailable")
 		return

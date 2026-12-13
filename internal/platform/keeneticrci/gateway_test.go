@@ -70,3 +70,105 @@ func TestGatewayLifecycle(t *testing.T) {
 		t.Fatal("invalid registry accepted")
 	}
 }
+
+func TestGatewayRegisterAndGrant(t *testing.T) {
+	g := &GatewayRegistry{Dir: filepath.Join(t.TempDir(), "registry")}
+	m := GatewayManifest{ID: "org.example.full", Name: "Full reader", Version: 1, Capabilities: append([]string(nil), GatewayCapabilities...)}
+	if _, err := g.Apply(GatewayAction{Action: "register_and_grant", Manifest: &m, Grants: []string{"native.write"}}); err == nil {
+		t.Fatal("unknown grant accepted")
+	}
+	if _, err := g.Apply(GatewayAction{Action: "register_and_grant", Manifest: &m}); err == nil {
+		t.Fatal("implicit grant accepted")
+	}
+	if rows, err := g.List(); err != nil || len(rows.Integrations) != 0 {
+		t.Fatal("invalid request persisted", err)
+	}
+	out, err := g.Apply(GatewayAction{Action: "register_and_grant", Manifest: &m, Grants: m.Capabilities})
+	if err != nil || len(out.Token) != 64 || len(out.Integrations) != 1 || !out.Integrations[0].Active {
+		t.Fatal("registration and grant failed", err)
+	}
+	for _, cap := range GatewayCapabilities {
+		if id, allowed, err := g.Authorize(out.Token, cap); err != nil || id != m.ID || !allowed {
+			t.Fatal(cap, id, allowed, err)
+		}
+	}
+	if _, allowed, err := g.Authorize(out.Token, "native.write"); err != nil || allowed {
+		t.Fatal("write grant", err)
+	}
+	if _, err := g.Apply(GatewayAction{Action: "register_and_grant", Manifest: &m, Grants: m.Capabilities}); err == nil {
+		t.Fatal("duplicate accepted")
+	}
+	if _, err := g.Apply(GatewayAction{Action: "revoke", ID: m.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if id, allowed, err := g.Authorize(out.Token, "interfaces.read"); err != nil || id != "" || allowed {
+		t.Fatal("revoked token accepted", err)
+	}
+}
+
+func TestGatewayRegisterAndGrantSelective(t *testing.T) {
+	g := &GatewayRegistry{Dir: filepath.Join(t.TempDir(), "registry")}
+	m := GatewayManifest{ID: "org.example.selective", Name: "Selective reader", Version: 1, Capabilities: append([]string(nil), GatewayCapabilities...)}
+	out, err := g.Apply(GatewayAction{Action: "register_and_grant", Manifest: &m, Grants: []string{"interfaces.read"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cap := range GatewayCapabilities {
+		if id, allowed, err := g.Authorize(out.Token, cap); err != nil || id != m.ID || allowed != (cap == "interfaces.read") {
+			t.Fatal(cap, id, allowed, err)
+		}
+	}
+}
+
+func TestGatewayOpenAccess(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "registry")
+	g := &GatewayRegistry{Dir: dir}
+	apply := func(a GatewayAction) GatewayResult {
+		t.Helper()
+		out, e := g.Apply(a)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return out
+	}
+	check := func(token, cap string, want bool) {
+		t.Helper()
+		_, ok, e := g.Authorize(token, cap)
+		if e != nil || ok != want {
+			t.Fatalf("%s: %v %v", cap, ok, e)
+		}
+	}
+	check("", "interfaces.read", false)
+	m := GatewayManifest{ID: "reader", Name: "Reader", Version: 1, Capabilities: GatewayCapabilities}
+	token := apply(GatewayAction{Action: "register_and_grant", Manifest: &m, Grants: []string{"interfaces.read"}}).Token
+	if out := apply(GatewayAction{Action: "enable_open_access"}); !out.OpenAccess || len(out.Integrations) != 1 || out.Token != "" {
+		t.Fatal(out)
+	}
+	g = &GatewayRegistry{Dir: dir}
+	if out, e := g.List(); e != nil || !out.OpenAccess {
+		t.Fatal(out, e)
+	}
+	for _, cap := range GatewayCapabilities {
+		check("", cap, true)
+		check("unregistered", cap, true)
+		check(token, cap, true)
+	}
+	check("", "native.write", false)
+	if out := apply(GatewayAction{Action: "disable_open_access"}); out.OpenAccess {
+		t.Fatal(out)
+	}
+	check("", "interfaces.read", false)
+	check(token, "interfaces.read", true)
+	check(token, "policies.read", false)
+	g = &GatewayRegistry{Dir: dir}
+	check("", "interfaces.read", false)
+	apply(GatewayAction{Action: "enable_open_access"})
+	apply(GatewayAction{Action: "revoke", ID: m.ID})
+	check(token, "interfaces.read", true)
+	apply(GatewayAction{Action: "disable_open_access"})
+	check(token, "interfaces.read", false)
+	fresh := &GatewayRegistry{Dir: filepath.Join(t.TempDir(), "restored")}
+	if out, e := fresh.List(); e != nil || out.OpenAccess {
+		t.Fatal(out, e)
+	}
+}

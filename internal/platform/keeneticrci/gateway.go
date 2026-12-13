@@ -47,6 +47,7 @@ type GatewayAction struct {
 type GatewayResult struct {
 	Integrations []GatewayIntegration `json:"integrations"`
 	Token        string               `json:"token,omitempty"`
+	OpenAccess   bool                 `json:"open_access"`
 }
 type GatewayRegistry struct {
 	Dir string
@@ -139,11 +140,63 @@ func publicGateway(rows []gatewayRecord) GatewayResult {
 	}
 	return out
 }
+
+// openAccess is a persisted, opt-in mode in the same private directory as the registry.
+// A missing marker means managed access, including on first install or restore.
+func (g *GatewayRegistry) openAccess() (bool, error) {
+	if err := (Store{Dir: g.Dir}).directory(false); err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, ErrGatewayStore
+	}
+	st, err := os.Lstat(filepath.Join(g.Dir, "open-access"))
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil || !st.Mode().IsRegular() || !ownedByProcess(st) || st.Mode().Perm()&0077 != 0 || st.Size() != 0 {
+		return false, ErrGatewayStore
+	}
+	return true, nil
+}
+func (g *GatewayRegistry) setOpenAccess(enabled bool) error {
+	current, err := g.openAccess()
+	if err != nil {
+		return err
+	}
+	if current == enabled {
+		return nil
+	}
+	path := filepath.Join(g.Dir, "open-access")
+	if !enabled {
+		if os.Remove(path) != nil {
+			return ErrGatewayStore
+		}
+		return nil
+	}
+	if (Store{Dir: g.Dir}).directory(true) != nil {
+		return ErrGatewayStore
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return ErrGatewayStore
+	}
+	if err = f.Close(); err != nil {
+		_ = os.Remove(path)
+		return ErrGatewayStore
+	}
+	return nil
+}
 func (g *GatewayRegistry) List() (GatewayResult, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	r, e := g.load()
-	return publicGateway(r), e
+	if e != nil {
+		return GatewayResult{}, e
+	}
+	out := publicGateway(r)
+	out.OpenAccess, e = g.openAccess()
+	return out, e
 }
 func (g *GatewayRegistry) Apply(a GatewayAction) (GatewayResult, error) {
 	g.mu.Lock()
@@ -151,6 +204,22 @@ func (g *GatewayRegistry) Apply(a GatewayAction) (GatewayResult, error) {
 	rows, e := g.load()
 	if e != nil {
 		return GatewayResult{}, e
+	}
+	open, e := g.openAccess()
+	if e != nil {
+		return GatewayResult{}, e
+	}
+	if a.Action == "enable_open_access" || a.Action == "disable_open_access" {
+		if a.ID != "" || a.Manifest != nil || len(a.Grants) != 0 {
+			return GatewayResult{}, ErrGatewayInvalid
+		}
+		enabled := a.Action == "enable_open_access"
+		if e := g.setOpenAccess(enabled); e != nil {
+			return GatewayResult{}, e
+		}
+		out := publicGateway(rows)
+		out.OpenAccess = enabled
+		return out, nil
 	}
 	var token string
 	i := -1
@@ -160,8 +229,11 @@ func (g *GatewayRegistry) Apply(a GatewayAction) (GatewayResult, error) {
 			break
 		}
 	}
-	if a.Action == "register" {
-		if a.Manifest == nil || a.ID != "" || len(a.Grants) != 0 || !validManifest(*a.Manifest) || len(rows) >= 128 {
+	if a.Action == "register" || a.Action == "register_and_grant" {
+		if a.Manifest == nil || a.ID != "" || !validManifest(*a.Manifest) || len(rows) >= 128 {
+			return GatewayResult{}, ErrGatewayInvalid
+		}
+		if (a.Action == "register" && len(a.Grants) != 0) || (a.Action == "register_and_grant" && (len(a.Grants) == 0 || !validGrants(a.Grants, a.Manifest.Capabilities))) {
 			return GatewayResult{}, ErrGatewayInvalid
 		}
 		for _, r := range rows {
@@ -170,6 +242,14 @@ func (g *GatewayRegistry) Apply(a GatewayAction) (GatewayResult, error) {
 			}
 		}
 		rows = append(rows, gatewayRecord{GatewayIntegration: GatewayIntegration{GatewayManifest: *a.Manifest, Grants: []string{}}})
+		if a.Action == "register_and_grant" {
+			r := &rows[len(rows)-1]
+			r.Grants = a.Grants
+			token, e = issueGatewayToken(r)
+			if e != nil {
+				return GatewayResult{}, e
+			}
+		}
 	} else {
 		if a.Manifest != nil || !gatewayID.MatchString(a.ID) || (a.Action != "grant" && len(a.Grants) != 0) {
 			return GatewayResult{}, ErrGatewayInvalid
@@ -198,14 +278,10 @@ func (g *GatewayRegistry) Apply(a GatewayAction) (GatewayResult, error) {
 			return GatewayResult{}, ErrGatewayInvalid
 		}
 		if a.Action == "grant" || a.Action == "rotate" {
-			b := make([]byte, 32)
-			if _, e := rand.Read(b); e != nil {
-				return GatewayResult{}, ErrGatewayStore
+			token, e = issueGatewayToken(r)
+			if e != nil {
+				return GatewayResult{}, e
 			}
-			token = hex.EncodeToString(b)
-			d := sha256.Sum256([]byte(token))
-			r.Digest = hex.EncodeToString(d[:])
-			r.Active = true
 		}
 	}
 	if e := g.save(rows); e != nil {
@@ -213,11 +289,33 @@ func (g *GatewayRegistry) Apply(a GatewayAction) (GatewayResult, error) {
 	}
 	out := publicGateway(rows)
 	out.Token = token
+	out.OpenAccess = open
 	return out, nil
+}
+
+func issueGatewayToken(r *gatewayRecord) (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", ErrGatewayStore
+	}
+	token := hex.EncodeToString(b)
+	d := sha256.Sum256([]byte(token))
+	r.Digest = hex.EncodeToString(d[:])
+	r.Active = true
+	return token, nil
 }
 
 // Authorize reads the current registry under the same lock as revoke/rotate.
 func (g *GatewayRegistry) Authorize(token, capability string) (id string, allowed bool, err error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	open, e := g.openAccess()
+	if e != nil {
+		return "", false, e
+	}
+	if open {
+		return "local-open-access", containsGrant(GatewayCapabilities, capability), nil
+	}
 	if len(token) != 64 {
 		return "", false, nil
 	}
@@ -225,8 +323,6 @@ func (g *GatewayRegistry) Authorize(token, capability string) (id string, allowe
 		return "", false, nil
 	}
 	d := sha256.Sum256([]byte(token))
-	g.mu.Lock()
-	defer g.mu.Unlock()
 	rows, e := g.load()
 	if e != nil {
 		return "", false, e

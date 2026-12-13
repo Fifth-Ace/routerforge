@@ -213,3 +213,52 @@ func TestNativeGatewayAllCapabilities(t *testing.T) {
 		})
 	}
 }
+
+func TestNativeGatewayOpenAccessHTTP(t *testing.T) {
+	g := newNativeGateway()
+	g.registry.Dir = filepath.Join(t.TempDir(), "registry")
+	g.read = func(_ context.Context, cap string) (any, error) { return map[string]string{"cap": cap}, nil }
+	h := g.dispatch(http.NotFoundHandler())
+	server := httptest.NewServer(h)
+	defer server.Close()
+	check := func(method, path, header string, want int) {
+		t.Helper()
+		r, e := http.NewRequest(method, server.URL+gatewayPrefix+path, nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if header != "" {
+			r.Header.Set(header, "test")
+		}
+		res, e := server.Client().Do(r)
+		if e != nil {
+			t.Fatal(e)
+		}
+		res.Body.Close()
+		if res.StatusCode != want {
+			t.Fatalf("%s %s: %d want %d", method, path, res.StatusCode, want)
+		}
+	}
+	check("GET", "interfaces", "", 401)
+	if _, e := g.registry.Apply(keeneticrci.GatewayAction{Action: "enable_open_access"}); e != nil {
+		t.Fatal(e)
+	}
+	for _, p := range []string{"interfaces", "policies", "dns/resolvers"} {
+		check("GET", p, "", 200)
+	}
+	check("POST", "interfaces", "", 405)
+	check("GET", "interfaces", "Origin", 403)
+	check("GET", "interfaces", "X-Forwarded-For", 403)
+	r := httptest.NewRequest("GET", "http://127.0.0.1:2233"+gatewayPrefix+"interfaces", nil)
+	r.RemoteAddr = "192.168.1.2:1111"
+	r = r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 2233}))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 403 {
+		t.Fatal(w.Code)
+	}
+	if _, e := g.registry.Apply(keeneticrci.GatewayAction{Action: "disable_open_access"}); e != nil {
+		t.Fatal(e)
+	}
+	check("GET", "interfaces", "", 401)
+}

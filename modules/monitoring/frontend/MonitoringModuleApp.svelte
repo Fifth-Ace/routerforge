@@ -4,11 +4,13 @@
   import { replaceState } from '$app/navigation';
   import { catalog } from '$lib/stores/catalog.js';
   import { settings } from '$lib/stores/settings.js';
-  import { getModule, preflightEntwarePackage, entwarePackageAction } from '$lib/api.js';
+  import { getModule, getPlatformAlerts, preflightEntwarePackage, entwarePackageAction } from '$lib/api.js';
   import { startSerialPolling } from '$lib/polling.js';
   import { createReadSessions } from '$lib/readSessions.js';
   import { bytes, fmtDuration, fmtInt } from '$lib/utils.js';
   import { t } from '$lib/i18n/index.js';
+  import MonitoringCharts from './MonitoringCharts.svelte';
+  import { monitoringSamples, recordMonitoring, HISTORY_MINUTES } from './monitoring-history.js';
   import EventsPane from './EventsPane.svelte';
   import StorageHistory from './StorageHistory.svelte';
   import NetworkHistory from './NetworkHistory.svelte';
@@ -24,6 +26,10 @@
   ];
 
   let tab = 'system';
+  let history = {};
+  let minutes = 15;
+  let processMetrics = {};
+  let processMetricsAt = 0;
   let loading = false;
   let errorText = '';
   let data = {};
@@ -87,17 +93,24 @@
   };
   const cpuText = (n) => Number(n || 0) > 0 && Number(n) < 1 ? '<1%' : `${Number(n || 0).toFixed(1)}%`;
   const tempClass = (sensor) => sensor.status === 'critical' ? 'error' : sensor.status === 'warn' ? 'warn' : 'good';
-  const moduleName = (item) => item?.id === 'events' ? t(locale, 'monitoring.events.title') : t(locale, item?.nameKey || 'monitoring.title');
+  const moduleName = (item, lang=locale) => item?.id === 'system' ? (lang==='ru'?'Обзор':'Overview') : item?.id === 'events' ? t(lang, 'monitoring.events.title') : t(lang, item?.nameKey || 'monitoring.title');
 
+  const optional = promise => promise.catch(() => null);
   async function loadSystem(signal) {
-    const [summary, cpu, memory] = await Promise.all([
-      getModule('system', 'summary', signal), getModule('system', 'cpu', signal), getModule('system', 'memory', signal)
+    const [summary, cpu, memory, thermal, storage, interfaces, alerts] = await Promise.all([
+      getModule('system', 'summary', signal), getModule('system', 'cpu', signal), getModule('system', 'memory', signal),
+      optional(getModule('thermal', 'sensors', signal)), optional(getModule('storage', 'storage', signal)),
+      optional(getModule('network', 'interfaces', signal)), optional(getPlatformAlerts(signal))
     ]);
-    return { summary, cpu, memory };
+    return { summary, cpu, memory, thermal, storage, interfaces, alerts };
   }
 
   async function loadProcesses(signal) {
-    return { processes: await getModule('system', 'processes', signal) };
+    const due = Date.now() - processMetricsAt >= 5000;
+    const [processes, metrics] = await Promise.all([getModule('system', 'processes', signal), due ? Promise.all([
+      optional(getModule('system', 'cpu', signal)), optional(getModule('system', 'memory', signal))
+    ]) : null]);
+    return { processes, metrics };
   }
 
   async function loadThermal(signal) {
@@ -166,10 +179,20 @@
         doctorError = validErrors;
         doctorDriverSaveError = validDriverErrors;
       }
+      if (currentTab === 'processes') {
+        if (result.metrics) {
+          processMetrics = {cpu:result.metrics[0],memory:result.metrics[1]};
+          processMetricsAt = Date.now();
+          history = recordMonitoring(history, monitoringSamples(currentTab, processMetrics));
+        }
+      } else {
+        history = recordMonitoring(history, monitoringSamples(currentTab, result));
+      }
       data = result;
       errorText = '';
     } catch (error) {
       if (!read.isCurrent() || tab !== currentTab) return;
+      history = recordMonitoring(history, monitoringSamples(currentTab, {}));
       data = {};
       errorText = error?.payload?.error || error?.message || t(locale, 'common.unavailable');
     } finally {
@@ -182,7 +205,7 @@
     if (tab === 'events') { if (stopPolling) stopPolling(); stopPolling = null; viewReads.cancel('active-tab'); loading = false; errorText = ''; return; }
     if (stopPolling) stopPolling();
     viewReads.cancel('active-tab');
-    const interval = tab === 'processes' ? 1000 : tab === 'thermal' ? 10000 : tab === 'profiling' ? 5000 : 3000;
+    const interval = tab === 'processes' ? 1000 : tab === 'system' ? 5000 : tab === 'thermal' ? 10000 : tab === 'profiling' ? 5000 : 3000;
     let first = true;
     stopPolling = startSerialPolling(() => {
       if (document.hidden) return;
@@ -195,6 +218,9 @@
   function selectTab(id) {
     if (tab === id) return;
     tab = id;
+    data = {};
+    errorText = '';
+    if (id === 'processes') processMetricsAt = 0;
     replaceState(`/monitoring?tab=${encodeURIComponent(id)}`, {});
     startTimer(true);
   }
@@ -436,28 +462,32 @@
 
 <svelte:head><title>RouterForge — {t(locale, 'monitoring.title')}</title></svelte:head>
 
-<div class="page modules-page">
+<div class="page modules-page mon-workspace">
   <div class="page-head">
     <div>
       <h1>{t(locale, 'monitoring.title')}</h1>
-      <p>{t(locale, 'monitoring.subtitle')}</p>
+      <p>{locale==='ru'?'Состояние роутера и динамика системных показателей.':'Router status and resource history.'}</p>
     </div>
+    <div class="mon-header-tools">
     <span class="state-chip {currentModule?.service_running ? 'good' : currentModule?.installed ? 'warn' : 'info'}">
       {currentModule?.service_running ? t(locale, 'monitoring.moduleOnline') : currentModule?.installed ? t(locale, 'monitoring.installedOffline') : t(locale, 'monitoring.optional')}
     </span>
+    {#if tab !== 'events'}
+      <button class="button" onclick={()=>startTimer(false)} disabled={loading}>{locale==='ru'?'Обновить':'Refresh'}</button>
+      <select class="mon-period" bind:value={minutes} aria-label={locale==='ru'?'Период графиков':'Chart period'}>
+        {#each HISTORY_MINUTES as period}<option value={period}>{period} {locale==='ru'?'мин':'min'}</option>{/each}
+      </select>
+    {/if}
+    </div>
   </div>
 
-  <div class="module-selector">
+  <div class="module-selector mon-tabs">
     {#each installedDefs as item}
-      {@const catalogItem = monitoringModule}
-      <button class:active={tab === item.id} onclick={() => selectTab(item.id)}>
-        <span class="module-selector-icon mono">{item.short}</span>
-        <span><strong>{moduleName(item)}</strong><small>{catalogItem?.service_running ? t(locale, 'common.online') : catalogItem?.installed ? t(locale, 'common.installed') : t(locale, 'common.optional')}</small></span>
-        <i class="status-dot {catalogItem?.service_running ? 'good' : catalogItem?.installed ? 'warn' : 'muted'}"></i>
-      </button>
+      <button class:active={tab === item.id} aria-pressed={tab === item.id} onclick={() => selectTab(item.id)}>{moduleName(item,locale)}</button>
     {/each}
   </div>
 
+  {#if tab !== 'events'}<p class="mon-history-note">{locale==='ru'?'История накапливается при открытом модуле. Недоступные данные не заменяются нулями.':'History accumulates while the module is open. Missing data is not replaced with zeros.'}</p>{/if}
   {#if errorText}
     <section class="panel module-offline">
       <div class="panel-head">
@@ -477,13 +507,8 @@
     <EventsPane />
 
   {:else if tab === 'system' && data.summary}
-    <section class="metric-grid module-metric-grid">
-      <div class="metric-card"><span>{t(locale, 'monitoring.system.host')}</span><strong>{data.summary.hostname || '—'}</strong><small>{data.summary.kernel || '—'} · {data.summary.architecture || '—'}</small></div>
-      <div class="metric-card"><span>{t(locale, 'monitoring.system.load')}</span><strong>{Number(data.summary.load_1 || 0).toFixed(2)}</strong><small>{Number(data.summary.load_5 || 0).toFixed(2)} · {Number(data.summary.load_15 || 0).toFixed(2)}</small></div>
-      <div class="metric-card"><span>{t(locale, 'monitoring.system.ram')}</span><strong>{Number(data.memory?.used_pct || 0).toFixed(1)}%</strong><small>{bytes(Number(data.memory?.used_kb || 0) * 1024)} / {bytes(Number(data.memory?.total_kb || 0) * 1024)}</small></div>
-      <div class="metric-card"><span>{t(locale, 'monitoring.system.uptime')}</span><strong>{fmtDuration(data.summary.uptime_seconds || 0, locale)}</strong><small>{t(locale, 'monitoring.system.coresProcesses', { cores: data.summary.cpu_count || 0, processes: data.summary.process_count || 0 })}</small></div>
-    </section>
-
+    <MonitoringCharts {history} {data} {tab} {minutes} {locale} {selectTab}/>
+    <div class="mon-device-caption">{data.summary.hostname || '—'} · {data.summary.kernel || '—'} · {data.summary.architecture || '—'}</div>
     <div class="two-col">
       <section class="panel">
         <div class="panel-head"><div><strong>{t(locale, 'monitoring.system.cpuByCore')}</strong><span>{t(locale, 'monitoring.system.rolling', { seconds: data.cpu?.window_seconds || 5 })}</span></div><span class="state-chip {data.cpu?.ready ? 'good' : 'info'}">{data.cpu?.ready ? t(locale, 'common.live') : t(locale, 'common.sampling')}</span></div>
@@ -506,6 +531,7 @@
     </div>
 
   {:else if tab === 'processes' && data.processes}
+    <MonitoringCharts {history} {data} {tab} {minutes} {locale}/>
         <section class="metric-grid module-metric-grid process-metric-grid">
       <div class="metric-card"><span>{t(locale, 'monitoring.processes.total')}</span><strong>{fmtInt(data.processes.total || processItems.length)}</strong><small>{t(locale, 'monitoring.processes.visible', { visible: fmtInt(filteredProcessItems.length), total: fmtInt(data.processes.total || processItems.length) })}</small></div>
       <div class="metric-card"><span>{t(locale, 'monitoring.processes.refresh')}</span><strong>{Number(data.processes.interval_ms || 1000) / 1000}s</strong><small>{t(locale, 'monitoring.processes.cpuHint')}</small></div>
@@ -550,6 +576,7 @@
     </section>
 
   {:else if tab === 'thermal' && data.thermal}
+    <MonitoringCharts {history} {data} {tab} {minutes} {locale}/>
     <div class="module-meta-strip mono">
       <span>{t(locale, 'monitoring.thermal.sensors')} <strong>{data.thermal.sensor_count || 0}</strong></span>
       <span>{t(locale, 'monitoring.thermal.cache')} <strong>{data.thermal.cache_seconds || 0}s</strong></span>
@@ -601,6 +628,7 @@
     </section>
 
   {:else if tab === 'storage' && data.storage}
+    <MonitoringCharts {history} {data} {tab} {minutes} {locale}/>
     {#if data.doctor}
       <section class="panel rf-doctor-shell rf-doctor-friendly">
         <div class="rf-doctor-intro">
@@ -814,6 +842,7 @@
     </details>
 
   {:else if tab === 'network' && data.summary}
+    <MonitoringCharts {history} {data} {tab} {minutes} {locale}/>
     <section class="metric-grid module-metric-grid">
       <div class="metric-card"><span>{t(locale, 'monitoring.network.activeInterfaces')}</span><strong>{fmtInt(data.summary.interface_count || 0)}</strong><small>{advanced ? t(locale, 'monitoring.network.systemCount', { count: fmtInt(data.summary.system_interface_count || 0, locale) }) : ''}</small></div>
       <div class="metric-card"><span>{t(locale, 'monitoring.network.conntrack')}</span><strong>{data.summary.conntrack_count==null?'—':fmtInt(data.summary.conntrack_count)}</strong><small>{t(locale, 'monitoring.network.max', { value: data.summary.conntrack_max==null?'—':fmtInt(data.summary.conntrack_max) })}</small></div>

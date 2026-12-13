@@ -58,7 +58,16 @@ def main():
       elif path=='/api/platform/alert-sources/ack' and method=='POST':
        if r.request.post_data_json!={'id':incident}:status=409
        else:ack=True;v={'ok':True}
-      elif path=='/api/modules/storage/doctor':v={'history':[]}
+      elif path=='/api/modules/system/summary':v={'hostname':'DSTest','kernel':'4.9','architecture':'arm64','cpu_count':2,'process_count':172,'uptime_seconds':51400,'load_1':.03,'load_5':.27,'load_15':.27}
+      elif path=='/api/modules/system/cpu':v={'ready':True,'sampled_at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'cpus':[{'name':'cpu0','usage_pct':6},{'name':'cpu1','usage_pct':10}]}
+      elif path=='/api/modules/system/memory':v={'used_pct':65.2,'used_kb':324505,'total_kb':497664,'available_kb':173159,'cached_kb':166502,'swap_total_kb':1572864,'swap_free_kb':1554432}
+      elif path=='/api/modules/system/processes':v={'ready':True,'total':1,'interval_ms':1000,'processes':[{'name':'routerforge-core','pid':1,'user':'root','cpu_pct':8,'rss_kb':1024}]}
+      elif path=='/api/modules/thermal/sensors':v={'scanned_at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'sensor_count':2,'sensors':[{'id':'soc','name':'SoC','category':'cpu','role':'soc','temp_c':61.4,'status':'normal','warn_c':75,'critical_c':90},{'id':'wifi','name':'Wi-Fi','category':'wifi','temp_c':52,'status':'normal','warn_c':75,'critical_c':90}]}
+      elif path=='/api/modules/storage/storage':v={'sampled_at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'mounts':[{'mount':'/opt','device':'/dev/sda2','used_pct':1.3,'used_bytes':751500000,'total_bytes':56640000000}],'disks':[{'name':'sda','model':'Silicon-Power64G','size_bytes':63199772672,'rate':{'read_bps':1024,'write_bps':2048}}]}
+      elif path=='/api/modules/network/interfaces':v={'sampled_at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'interfaces':[{'name':'eth3','display_name':'ISP','default_route_f12':True,'logical_state':'up','rate':{'rx_bps':4096,'tx_bps':92400}},{'name':'br0','logical_state':'up','rate':{'rx_bps':999999,'tx_bps':999999}}]}
+      elif path=='/api/modules/network/summary':v={'interface_count':2,'conntrack_count':122,'conntrack_max':32768,'errors':0,'drops':0}
+      elif path=='/api/modules/network/routes':v={'routes':[]}
+      elif path=='/api/modules/storage/doctor':v={'history':[],'disks':[],'entware':{'mounted':True,'writable':True,'init_present':True,'package_db_present':True},'smartctl_installed':True}
       elif path=='/api/auth/status':v={'auth_required':False,'authenticated':True}
       else:
        if method!='GET':unexpected.append(method+' '+path);status=403
@@ -67,6 +76,37 @@ def main():
      step='route setup'
      try:
       context.route('**/*',route)
+      step='MON-UI-01 overview / live charts';print('BROWSER STEP / '+lang+' / '+theme+' / '+step,flush=True)
+      page.goto(base+'/index.html?view=system&locale='+lang,wait_until='domcontentloaded')
+      expect(page.locator('[data-mon-overview] .mon-metric')).to_have_count(6,timeout=30000)
+      expect(page.locator('[data-mon-charts=system] .rf-chart')).to_have_count(5)
+      expect(page.locator('[data-mon-overview]')).to_contain_text('65.2%')
+      expect(page.locator('[data-mon-overview]')).to_contain_text('61.4 °C')
+      expect(page.locator('[data-mon-overview]')).to_contain_text('8.0%')
+      expect(page.locator('[data-mon-charts=system] .rf-chart').nth(3)).to_contain_text('eth3')
+      expect(page.locator('[data-mon-charts=system] .chart-line').first).to_be_visible(timeout=15000)
+      page.locator('.mon-period').select_option('1')
+      expect(page.locator('.mon-tabs button')).to_have_count(6)
+      page.set_viewport_size({'width':390,'height':844})
+      assert page.locator('.mon-tabs').evaluate('e=>e.scrollWidth<=e.clientWidth+1'), 'Monitoring tabs must wrap without overflow'
+      for button in page.locator('.mon-tabs button').all():expect(button).to_be_visible()
+      page.screenshot(path=str(out/f'overview-mobile-{lang}-{theme}.png'),full_page=True)
+      page.set_viewport_size({'width':1365,'height':1000})
+      page.screenshot(path=str(out/f'overview-{lang}-{theme}.png'),full_page=True)
+      page.locator('.mon-tabs button').nth(1).click()
+      expect(page.locator('[data-mon-charts=processes] .rf-chart')).to_have_count(2,timeout=15000)
+      expect(page.locator('.process-manager-panel')).to_be_visible()
+      page.locator('.mon-tabs button').nth(2).click()
+      expect(page.locator('[data-mon-charts=thermal] .rf-chart')).to_have_count(1,timeout=15000)
+      expect(page.locator('.module-thermal-grid')).to_be_visible()
+      page.locator('.mon-tabs button').nth(3).click()
+      expect(page.locator('[data-mon-charts=storage] .rf-chart')).to_have_count(1,timeout=15000)
+      expect(page.locator('.rf-doctor-health')).to_be_visible()
+      page.locator('.mon-tabs button').nth(4).click()
+      expect(page.locator('[data-mon-charts=network] .rf-chart')).to_have_count(2,timeout=15000)
+      page.locator('.mon-tabs button').nth(0).click()
+      expect(page.locator('[data-mon-overview] .mon-metric')).to_have_count(6,timeout=15000)
+      print('MON_UI_01: PASS / '+lang+' / '+theme,flush=True)
       step='load events pane';print('BROWSER STEP / '+lang+' / '+theme+' / '+step,flush=True)
       response=page.goto(base+'/index.html?view=events&locale='+lang,wait_until='domcontentloaded');assert response and response.ok,'fixture navigation failed';page.locator('.event-settings-toggle').wait_for(timeout=30000)
       expect(page.locator('html')).to_have_attribute('lang',lang);expect(page.locator('html')).to_have_attribute('data-theme',theme)

@@ -160,3 +160,38 @@ body { color: var(--rf-text, var(--text, #f5f7fa)); }
   .events-center .event-summary .event-chevron {grid-column:4;grid-row:1;}
   .events-center .event-expanded {padding:7px 5px 9px 16px;}
 }
+
+/* MON-UI-01: responsive workspace using the same semantic RouterForge tokens. */
+.mon-workspace {min-width:0; max-width:100%;}
+.mon-workspace .page-head {align-items:center; flex-wrap:wrap; padding:6px 0;}
+.mon-header-tools {display:flex; align-items:center; flex-wrap:wrap; gap:8px;}
+.mon-period {min-height:34px; padding:5px 10px; border:1px solid var(--rf-border); border-radius:var(--rf-radius-control); color:var(--rf-text); background:var(--rf-surface-2); font:inherit;}
+.mon-workspace .mon-tabs {display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:5px; overflow:visible; margin-bottom:8px;}
+.mon-workspace .mon-tabs button {min-width:0; min-height:38px; width:100%; padding:8px 5px; white-space:normal; overflow-wrap:anywhere;}
+.mon-history-note,.mon-device-caption {font-size:12px; color:var(--rf-muted); margin:0 0 10px;}
+.mon-metrics {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr)); gap:10px; margin-bottom:12px;}
+.mon-metric {min-width:0; display:flex; flex-direction:column; gap:5px; padding:12px; border:1px solid var(--rf-border); background:var(--rf-surface); border-radius:var(--rf-radius-panel,8px);}
+.mon-metric-label {display:flex; gap:7px; align-items:center; color:var(--rf-muted); font-weight:600; font-size:12px;}
+.mon-metric-icon {color:var(--rf-accent); font:600 11px/1.2 var(--font-mono);}
+.mon-metric-value {font:650 clamp(18px,2vw,24px)/1.2 var(--font-sans); font-variant-numeric:tabular-nums; overflow-wrap:anywhere;}
+.mon-metric-secondary {font-size:14px; color:#a795eb;}
+.mon-metric small {color:var(--rf-muted); font-size:11px; overflow-wrap:anywhere;}
+.mon-spark {color:var(--rf-accent); width:100%; height:24px; margin-top:auto;}
+.mon-metric-link {align-self:flex-start; border:0; padding:3px 0; background:none; color:var(--rf-accent); cursor:pointer; font:500 11px var(--font-sans);}
+.mon-chart-grid {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-bottom:12px; min-width:0;}
+.mon-chart-grid .rf-chart {background:var(--rf-surface); border-radius:var(--rf-radius-panel,8px); min-width:0;}
+.mon-summary-grid {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin-bottom:12px;}
+.mon-summary {min-width:0; margin:0;}
+.mon-summary .panel-head {gap:6px; flex-wrap:wrap;}
+.mon-summary .panel-head .button {min-height:28px; padding:4px 8px;}
+.mon-summary-row {display:flex; gap:8px; align-items:center; justify-content:space-between; padding:8px 12px; border-top:1px solid var(--rf-border); font-size:12px;}
+.mon-summary-row > span:first-child {min-width:0; display:grid; gap:3px; overflow-wrap:anywhere;}
+.mon-summary-row small {color:var(--rf-muted); font-size:11px;}
+.mon-workspace .module-metric-grid {gap:10px;}
+.mon-workspace .module-thermal-grid {grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));}
+.mon-workspace .panel-head {flex-wrap:wrap; gap:8px;}
+@media (max-width:900px) {.mon-workspace .mon-tabs {grid-template-columns:repeat(3,minmax(0,1fr));}.mon-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr));}}
+@media (max-width:620px) {.mon-workspace .mon-tabs {grid-template-columns:repeat(2,minmax(0,1fr));}.mon-chart-grid,.mon-summary-grid{grid-template-columns:minmax(0,1fr);}.mon-metrics{grid-template-columns:repeat(2,minmax(0,1fr));}}
+@media (max-width:350px) {.mon-metrics{grid-template-columns:minmax(0,1fr);}}
+
+.mon-chart-grid .rf-chart:last-child:nth-child(odd){grid-column:1/-1;}

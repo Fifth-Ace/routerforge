@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Validate candidate assets and metadata without publishing or touching /opt."""
 import argparse
+import gzip
 import hashlib
 import io
 import json
@@ -9,6 +10,7 @@ import runpy
 import subprocess
 import sys
 import tarfile
+import tempfile
 
 ROOT=Path(__file__).resolve().parents[1]
 TARGETS=('aarch64-3.10','mips-3.4','mipsel-3.4')
@@ -66,7 +68,21 @@ def runtime(dist,target,idx,check_qemu):
     rows={r['package']:r for r in idx['components']}
     dns=rows['routerforge-dns-router']
     command(sys.executable,ROOT/'scripts/verify-beta-dns-router-package.py',dist/dns['asset'],target,dns['version'],*(['--qemu'] if check_qemu else []))
-    if check_qemu:return
+    admin=rows['routerforge-admin']; admin_data=member((dist/admin['asset']).read_bytes(),'data.tar.gz')
+    worker=member(admin_data,'opt/bin/routerforge-current-restore-worker')
+    packed_elf(worker,target,'routerforge-current-restore-worker')
+    if check_qemu:
+        emulator={'mips-3.4':'qemu-mips','mipsel-3.4':'qemu-mipsel'}[target]
+        with tempfile.TemporaryDirectory(prefix='rf-beta-restore-worker-') as folder:
+            exe=Path(folder)/'routerforge-current-restore-worker'
+            exe.write_bytes(worker);exe.chmod(0o700)
+            subprocess.run([emulator,str(exe),'--self-check'],cwd=folder,check=True,timeout=90)
+            sample=b'RouterForge packed recovery worker gzip smoke\n'*128
+            output=subprocess.run([emulator,'-0','gzip',str(exe),'-dc'],cwd=folder,input=gzip.compress(sample),stdout=subprocess.PIPE,check=True,timeout=90)
+            need(output.stdout==sample,'packed recovery worker gzip mismatch '+target)
+        print('BETA_RESTORE_WORKER_QEMU: PASS / '+target+' / self-check and gzip',flush=True)
+        return
+    print('BETA_RESTORE_WORKER_PACKED: PASS / '+target,flush=True)
     server=rows['routerforge-server-manager']
     command(sys.executable,ROOT/'scripts/verify-server-manager-ipk.py',dist/server['asset'],target,server['version'],'packed')
     core=rows['routerforge-core']; outer=(dist/core['asset']).read_bytes(); data=member(outer,'data.tar.gz')

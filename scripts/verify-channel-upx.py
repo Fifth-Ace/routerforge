@@ -8,6 +8,7 @@ and validated with the pinned UPX host tool. Profiling is config-only.
 import argparse
 import io
 from pathlib import Path
+import re
 import subprocess
 import tarfile
 import tempfile
@@ -101,7 +102,27 @@ def _fake_package(root, package, blob, target='aarch64-3.10'):
     return out
 
 
+def verify_builder_outputs(root):
+    """Early source contract; real IPK/UPX validation still runs after build."""
+    builders = (
+        'build-opkg.sh', 'build-admin-opkg.sh', 'build-module-opkg.sh',
+        'build-network-tools-opkg.sh', 'build-port-access-manager-opkg.sh',
+        'build-crowdsec-manager-opkg.sh', 'build-dns-router-experimental.sh',
+    )
+    total = 0
+    for name in builders:
+        body = (root / 'scripts' / name).read_text(encoding='utf-8')
+        outputs = set(re.findall(r'-o\s+"\$WORK/data/opt/bin/([^"]+)"', body))
+        packed = set(re.findall(r'sh "\$ROOT/scripts/upx-pack\.sh" "\$TARGET" "\$WORK/data/opt/bin/([^"]+)"', body))
+        if not outputs or outputs != packed:
+            raise ValueError('UPX_BUILDER_OUTPUT_MISMATCH: %s missing=%s extra=%s' %
+                             (name, sorted(outputs - packed), sorted(packed - outputs)))
+        total += len(outputs)
+    print('UPX_BUILDER_OUTPUTS: PASS / %d scripts / %d output paths' % (len(builders), total))
+
+
 def selftest():
+    verify_builder_outputs(Path(__file__).resolve().parents[1])
     # Big enough to satisfy the nonempty package check; no real UPX call.
     import hashlib
     plain = b'\x7fELF' + b''.join(hashlib.sha256(str(i).encode()).digest() for i in range(160))

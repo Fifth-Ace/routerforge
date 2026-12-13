@@ -36,6 +36,7 @@ CORE_SOURCES="
 main.go
 core_log.go
 core_keenetic_settings.go
+native_gateway.go
 core_logging_settings.go
 core_logging_linux.go
 web.go

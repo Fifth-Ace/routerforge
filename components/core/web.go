@@ -249,6 +249,8 @@ func startWeb(listen string, version string) error {
 	mux := http.NewServeMux()
 	auth := newAuthManager()
 	auth.registerHandlers(mux)
+	gateway := newNativeGateway()
+	mux.HandleFunc(gatewaySettings, gateway.management(auth))
 	mux.HandleFunc("/api/settings/logging", coreLoggingHandler)
 	mux.HandleFunc("/api/settings/keenetic", coreKeeneticHandler)
 	registerRouterForgeTelemetryHandlers(mux)
@@ -459,7 +461,7 @@ func startWeb(listen string, version string) error {
 
 	server := newCoreHTTPServer(
 		listen,
-		profiledHTTPHandler(auth.middleware(mux)),
+		profiledHTTPHandler(gateway.dispatch(auth.middleware(mux))),
 	)
 	return serveCoreHTTPWithEvidence(server, version)
 }

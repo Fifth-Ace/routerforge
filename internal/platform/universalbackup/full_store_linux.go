@@ -203,7 +203,7 @@ func (s Store) fullExclusions(encrypted bool) ([]string, error) {
 	}
 	// /opt/tmp is volatile scratch space and may change during a live walk.
 	// Omit it rather than weakening consistency checks for persistent files.
-	out = append(out, "opt/tmp", "opt/"+currentSwapWork)
+	out = append(out, "opt/tmp", "opt/"+currentSwapWork, "opt/"+keeneticrci.GatewayStateRelative)
 	if !encrypted {
 		out = append(out, "opt/"+keeneticrci.StateRelative)
 	}

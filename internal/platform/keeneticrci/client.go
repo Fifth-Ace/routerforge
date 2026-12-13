@@ -85,6 +85,18 @@ func NewClient(timeout time.Duration) *http.Client {
 	return newHTTPClient(timeout, DefaultStore().Load)
 }
 
+// NewRequiredClient is used by external integrations: missing credentials must
+// not silently become anonymous requests even during a concurrent detach.
+func NewRequiredClient(timeout time.Duration) *http.Client {
+	return newHTTPClient(timeout, func() (Credential, error) {
+		c, err := DefaultStore().Load()
+		if err != nil || c.Token == "" {
+			return Credential{}, ErrCredential
+		}
+		return c, nil
+	})
+}
+
 type ProbeResult struct {
 	State   string `json:"state"`
 	Version string `json:"version,omitempty"`

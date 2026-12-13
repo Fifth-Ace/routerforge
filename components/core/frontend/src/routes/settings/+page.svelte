@@ -28,6 +28,7 @@
   import { t } from '$lib/i18n/index.js';
   import RfToggle from '$lib/components/RfToggle.svelte';
   import KeeneticIntegration from './KeeneticIntegration.svelte';
+  import NativeGateway from './NativeGateway.svelte';
 
   let system = {};
   let loggingMode = 'entware';
@@ -216,6 +217,7 @@
 
 </section>
       <KeeneticIntegration {locale} />
+      <NativeGateway {locale} />
 <div class="rf-p1-statistics">
 <section class="settings-section panel">
         <div class="settings-title"><SettingsIcon name="stats"/><span>{t(locale, 'settings.l1a.statisticsTitle')}</span></div>

@@ -109,6 +109,11 @@ func (a *authManager) sessionUser(r *http.Request) (string, bool) {
 	if routerForgeTrustedLAN(r) {
 		return "root", true
 	}
+	return a.passwordSessionUser(r)
+}
+
+// passwordSessionUser requires an actual login, even on a trusted LAN.
+func (a *authManager) passwordSessionUser(r *http.Request) (string, bool) {
 	cookie, err := r.Cookie(authCookieName)
 	if err != nil || cookie.Value == "" {
 		return "", false

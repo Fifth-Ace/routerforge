@@ -1,0 +1,170 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"github.com/Fifth-Ace/routerforge/internal/platform/keeneticrci"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestNativeGatewayHTTP(t *testing.T) {
+	g := newNativeGateway()
+	g.registry.Dir = filepath.Join(t.TempDir(), "registry")
+	calls := 0
+	g.read = func(context.Context, string) (any, error) {
+		calls++
+		return map[string]any{"interfaces": []string{"Bridge0"}}, nil
+	}
+	m := keeneticrci.GatewayManifest{ID: "org.example.reader", Name: "Reader", Version: 1, Capabilities: []string{"interfaces.read"}}
+	if _, e := g.registry.Apply(keeneticrci.GatewayAction{Action: "register", Manifest: &m}); e != nil {
+		t.Fatal(e)
+	}
+	out, e := g.registry.Apply(keeneticrci.GatewayAction{Action: "grant", ID: m.ID, Grants: m.Capabilities})
+	if e != nil {
+		t.Fatal(e)
+	}
+	h := g.dispatch(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(418) }))
+	for _, tc := range []struct {
+		name, path, method, peer, token string
+		header                          string
+		want                            int
+	}{{"ok", "interfaces", "GET", "127.0.0.1:1234", out.Token, "", 200}, {"missing", "interfaces", "GET", "127.0.0.1:1234", "", "", 401}, {"wrong grant", "policies", "GET", "127.0.0.1:1234", out.Token, "", 403}, {"remote", "interfaces", "GET", "192.168.1.8:1234", out.Token, "", 403}, {"forwarded", "interfaces", "GET", "127.0.0.1:1234", out.Token, "X-Forwarded-For", 403}, {"browser", "interfaces", "GET", "127.0.0.1:1234", out.Token, "Origin", 403}, {"encoded", "%69nterfaces", "GET", "127.0.0.1:1234", out.Token, "", 400}, {"write", "interfaces", "POST", "127.0.0.1:1234", out.Token, "", 405}, {"unknown", "other", "GET", "127.0.0.1:1234", out.Token, "", 404}} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(tc.method, "http://127.0.0.1:2233"+gatewayPrefix+tc.path, nil)
+			r.RemoteAddr = tc.peer
+			r = r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 2233}))
+			if tc.token != "" {
+				r.Header.Set("Authorization", "Bearer "+tc.token)
+			}
+			if tc.header != "" {
+				r.Header.Set(tc.header, "test")
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != tc.want {
+				t.Fatalf("status %d want %d: %s", w.Code, tc.want, w.Body.String())
+			}
+		})
+	}
+	if calls != 1 {
+		t.Fatalf("native calls %d", calls)
+	}
+	r := httptest.NewRequest("GET", "http://127.0.0.1:2233/api/health", nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 418 {
+		t.Fatal("ordinary handler changed")
+	}
+}
+func TestNativeGatewayRequiresPasswordSessionOnLAN(t *testing.T) {
+	a := newAuthManager()
+	g := newNativeGateway()
+	g.registry.Dir = filepath.Join(t.TempDir(), "registry")
+	r := httptest.NewRequest("GET", "http://192.168.1.1:2233"+gatewaySettings, nil)
+	r.RemoteAddr = "192.168.1.2:1111"
+	r = r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP("192.168.1.1"), Port: 2233}))
+	if !routerForgeTrustedLAN(r) {
+		t.Fatal("not a trusted LAN fixture")
+	}
+	w := httptest.NewRecorder()
+	g.management(a)(w, r)
+	if w.Code != 401 {
+		t.Fatal(w.Code)
+	}
+	login := httptest.NewRecorder()
+	if e := a.createSession(login, "root"); e != nil {
+		t.Fatal(e)
+	}
+	r.AddCookie(login.Result().Cookies()[0])
+	w = httptest.NewRecorder()
+	g.management(a)(w, r)
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}
+func TestNativeGatewayProjections(t *testing.T) {
+	decode := func(s string) any {
+		var v any
+		if e := json.Unmarshal([]byte(s), &v); e != nil {
+			t.Fatal(e)
+		}
+		return v
+	}
+	p, e := gatewayPolicies(decode(`{"Policy0":{"description":"main","secret":"private"}}`))
+	if e != nil {
+		t.Fatal(e)
+	}
+	b, _ := json.Marshal(p)
+	if strings.Contains(string(b), "private") || !strings.Contains(string(b), "Policy0") {
+		t.Fatal(string(b))
+	}
+	if _, e = gatewayPolicies(decode(`{"unknown":{}}`)); e == nil {
+		t.Fatal("unknown accepted")
+	}
+	d, e := gatewayDNS(decode(`{"tls":{"upstream":[{"address":"secret"}]}}`), decode(`[]`), decode(`{"server":[]}`))
+	if e != nil {
+		t.Fatal(e)
+	}
+	b, _ = json.Marshal(d)
+	if strings.Contains(string(b), "secret") || !strings.Contains(string(b), `"DoT":1`) {
+		t.Fatal(string(b))
+	}
+	if _, e = gatewayInterfaces("id: Bridge0\ninterface-name: Home\nstate: up\naddress: 192.168.1.1"); e != nil {
+		t.Fatal(e)
+	}
+}
+
+func TestNativeGatewayRealHTTP(t *testing.T) {
+	g := newNativeGateway()
+	g.registry.Dir = filepath.Join(t.TempDir(), "registry")
+	g.read = func(context.Context, string) (any, error) { return map[string]int{"count": 1}, nil }
+	m := keeneticrci.GatewayManifest{ID: "reader", Name: "Reader", Version: 1, Capabilities: []string{"interfaces.read"}}
+	if _, e := g.registry.Apply(keeneticrci.GatewayAction{Action: "register", Manifest: &m}); e != nil {
+		t.Fatal(e)
+	}
+	out, e := g.registry.Apply(keeneticrci.GatewayAction{Action: "grant", ID: m.ID, Grants: m.Capabilities})
+	if e != nil {
+		t.Fatal(e)
+	}
+	s := httptest.NewServer(g.dispatch(http.NotFoundHandler()))
+	defer s.Close()
+	for _, tc := range []struct {
+		duplicate bool
+		want      int
+	}{{false, 200}, {true, 401}} {
+		r, e := http.NewRequest("GET", s.URL+gatewayPrefix+"interfaces", nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		r.Header.Add("Authorization", "Bearer "+out.Token)
+		if tc.duplicate {
+			r.Header.Add("Authorization", "Bearer "+out.Token)
+		}
+		response, e := s.Client().Do(r)
+		if e != nil {
+			t.Fatal(e)
+		}
+		response.Body.Close()
+		if response.StatusCode != tc.want {
+			t.Fatal(response.StatusCode, tc.want)
+		}
+	}
+	if _, e := g.registry.Apply(keeneticrci.GatewayAction{Action: "revoke", ID: m.ID}); e != nil {
+		t.Fatal(e)
+	}
+	r, _ := http.NewRequest("GET", s.URL+gatewayPrefix+"interfaces", nil)
+	r.Header.Set("Authorization", "Bearer "+out.Token)
+	res, e := s.Client().Do(r)
+	if e != nil {
+		t.Fatal(e)
+	}
+	res.Body.Close()
+	if res.StatusCode != 401 {
+		t.Fatal(res.StatusCode)
+	}
+}

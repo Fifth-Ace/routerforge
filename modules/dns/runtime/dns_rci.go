@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/Fifth-Ace/routerforge/internal/platform/keeneticrci"
 )
 
 type dnsRCIClient struct {
@@ -40,7 +42,7 @@ func (e *dnsRCIAppError) Error() string {
 func newDNSRCIClient(baseURL string) *dnsRCIClient {
 	return &dnsRCIClient{
 		baseURL: strings.TrimRight(baseURL, "/"),
-		http:    &http.Client{Timeout: 20 * time.Second},
+		http:    keeneticrci.NewClient(20 * time.Second),
 	}
 }
 

@@ -25,6 +25,7 @@
   import { fmtInt, fmtDuration, fmtAgo } from '$lib/utils.js';
   import { t } from '$lib/i18n/index.js';
   import RfToggle from '$lib/components/RfToggle.svelte';
+  import KeeneticIntegration from './KeeneticIntegration.svelte';
 
   let system = {};
   let loggingMode = 'entware';
@@ -229,6 +230,7 @@
       </section>
 </div>
 </section>
+      <KeeneticIntegration {locale} />
       {#if dnsInstalled}
 <section class="settings-section panel">
           <div class="settings-title">DNS</div>

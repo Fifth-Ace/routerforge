@@ -24,6 +24,8 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Fifth-Ace/routerforge/internal/platform/keeneticrci"
 )
 
 const (
@@ -69,7 +71,7 @@ func Normalize(root string, paths []string, exclude string) ([]string, error) {
 	}
 	out := make([]string, 0, len(paths))
 	for _, p := range paths {
-		if !utf8.ValidString(p) || len(p) > 512 || strings.ContainsAny(p, "\\\x00\r\n") || p != filepath.Clean(p) || !within(root, p) || within(exclude, p) || within(filepath.Join(root, currentSwapWork), p) {
+		if !utf8.ValidString(p) || len(p) > 512 || strings.ContainsAny(p, "\\\x00\r\n") || p != filepath.Clean(p) || !within(root, p) || within(exclude, p) || within(filepath.Join(root, currentSwapWork), p) || within(filepath.Join(root, keeneticrci.StateRelative), p) {
 			return nil, ErrSource
 		}
 		out = append(out, p)
@@ -187,7 +189,7 @@ func (w *writer) visit(f *os.File, relative string, depth int) error {
 		return ErrLimit
 	}
 	full := filepath.Join(w.root, relative)
-	if within(w.exclude, full) || within(filepath.Join(w.root, currentSwapWork), full) {
+	if within(w.exclude, full) || within(filepath.Join(w.root, currentSwapWork), full) || within(filepath.Join(w.root, keeneticrci.StateRelative), full) {
 		w.skip(relative, true)
 		return nil
 	}

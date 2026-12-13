@@ -250,6 +250,7 @@ func startWeb(listen string, version string) error {
 	auth := newAuthManager()
 	auth.registerHandlers(mux)
 	mux.HandleFunc("/api/settings/logging", coreLoggingHandler)
+	mux.HandleFunc("/api/settings/keenetic", coreKeeneticHandler)
 	registerRouterForgeTelemetryHandlers(mux)
 	registerAppCenterHandlers(mux)
 	registerReleaseNotesHandlers(mux)

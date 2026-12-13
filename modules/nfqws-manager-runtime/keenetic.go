@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -19,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Fifth-Ace/routerforge/internal/platform/keeneticrci"
 	"github.com/Fifth-Ace/routerforge/internal/safety"
 )
 
@@ -305,15 +305,8 @@ func readKeeneticPolicyIdentity() (string, string, int, error) {
 	if err != nil {
 		return "", "", 0, err
 	}
-	client := &http.Client{
-		Timeout: keeneticReadTimeout,
-		Transport: &http.Transport{
-			Proxy: nil,
-			DialContext: (&net.Dialer{
-				Timeout: 2 * time.Second,
-			}).DialContext,
-		},
-	}
+	client := keeneticrci.NewClient(keeneticReadTimeout)
+	defer client.CloseIdleConnections()
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", "", 0, err

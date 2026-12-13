@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/Fifth-Ace/routerforge/internal/platform/keeneticrci"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -262,3 +263,61 @@ func TestNativeGatewayOpenAccessHTTP(t *testing.T) {
 	}
 	check("GET", "interfaces", "", 401)
 }
+
+// KeeneticOS 5.2.1: configured TLS upstreams are readable even when
+// the active-name-server command responds with a native status only.
+func TestNativeGatewayDNSStatusOnly(t *testing.T) {
+	decode := func(raw string) any {
+		t.Helper()
+		var v any
+		if err := json.Unmarshal([]byte(raw), &v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	proxy := decode(`{"rebind-protect":{"auto":true},"intercept":{"enable":true},"tls":{"upstream":[{"address":"a"},{"address":"b"},{"address":"c"},{"address":"d","domain":"example"},{"address":"e"},{"address":"f"}]}}`)
+	saved := decode(`[]`)
+	for _, status := range []string{"warning", "error"} {
+		t.Run(status, func(t *testing.T) {
+			raw := `{"status":[{"status":"` + status + `","code":"test","ident":"test","warning":"test","message":"private"}]}`
+			client := &http.Client{Transport: gatewayDNSFixtureTransport(func(r *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(raw)), Header: make(http.Header)}, nil
+			})}
+			active, err := gatewayRCI(context.Background(), client, "/show/ip/name-server")
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := gatewayDNS(proxy, saved, active)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, _ := json.Marshal(data)
+			want := `{"active_count":null,"available":true,"configured_counts":{"DNS":0,"DoH":0,"DoT":6}}`
+			if string(got) != want {
+				t.Fatalf("got %s want %s", got, want)
+			}
+			if status == "error" {
+				if _, err := gatewayRCI(context.Background(), client, "/show/sc/dns-proxy"); err == nil {
+					t.Fatal("required source error accepted")
+				}
+			}
+		})
+	}
+	for _, raw := range []string{`{"status":[]}`, `{"status":[{}]}`, `{"unrecognized":true}`} {
+		if _, err := gatewayDNS(proxy, saved, decode(raw)); err == nil {
+			t.Fatalf("unexpected success: %s", raw)
+		}
+	}
+	data, err := gatewayDNS(proxy, saved, decode(`{"server":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := json.Marshal(data)
+	if !strings.Contains(string(got), `"active_count":0`) {
+		t.Fatal(string(got))
+	}
+}
+
+type gatewayDNSFixtureTransport func(*http.Request) (*http.Response, error)
+
+func (f gatewayDNSFixtureTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

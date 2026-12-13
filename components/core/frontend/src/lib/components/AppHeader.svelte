@@ -7,6 +7,7 @@
   import { catalog, catalogOnline } from '$lib/stores/catalog.js';
   import { authState, logoutAuth } from '$lib/stores/auth.js';
   import { settings } from '$lib/stores/settings.js';
+  import { moduleDisplayName } from '$lib/app-center-i18n.js';
   import { t } from '$lib/i18n/index.js';
   import { integrationHubAvailable } from '$lib/integrations.js';
 
@@ -21,25 +22,29 @@
     .filter((item) => item.installed && item.presentation?.navigation?.href)
     .map((item) => ({
       href: item.presentation.navigation.href,
-      label: item.presentation.navigation.label || item.name,
+      label: moduleDisplayName({...item,name:item.presentation.navigation.label || item.name},locale),
       order: Number(item.presentation.navigation.order || 50)
     }))
     .sort((a, b) => a.order - b.order);
 
+  let menuOpen = false;
+  let menuNode;
   $: items = [
     { href: '/', labelKey: 'nav.home', order: 10 },
-    ...(telemetryInstalled ? [{ href: '/monitoring', labelKey: 'nav.monitoring', order: 20 }] : []),
+    ...(telemetryInstalled ? [{ href: '/monitoring', label: moduleDisplayName({kind:'module',id:'monitoring'},locale), order: 20 }] : []),
     ...dynamicModuleItems,
     ...(showIntegrationHub ? [{ href: '/integrations', labelKey: 'integrationsUi.title', order: 60 }] : []),
     { href: '/policy-objects', label: 'Policy objects', order: 75 },
     { href: '/apps', labelKey: 'nav.marketplace', order: 80 },
     { href: '/settings', labelKey: 'nav.settings', order: 90 }
-  ].sort((a, b) => a.order - b.order);
+  ].sort((a, b) => a.order - b.order).filter((item,index,all)=>all.findIndex(other=>other.href===item.href)===index);
 
   $: s = $snapshot || {};
   $: coreModule = modules.find((item) => item.id === 'routerforge-core');
   $: coreVersion = String(coreModule?.version || s.version || '').trim();
-  $: current = $page.url.pathname;
+  $: current = $page.url;
+  $: activeItem = items.find(item=>active(item.href,current));
+  $: if (current) menuOpen = false;
   $: hostTelemetry = $adminOnline ? $adminSummary : $systemModuleOnline ? $systemModuleSummary : null;
   $: dnsInstalled = modules.some((item) => item.id === 'dns' && item.installed);
   $: primaryActiveDown = Number(s.primary_active_down ?? s.active_down ?? 0);
@@ -54,22 +59,28 @@
   $: state = dnsInstalled ? dnsState : 'OK';
   $: stateClass = state === 'OK' ? 'good' : state === 'DEGRADED' ? 'warn' : 'error';
 
-  function active(href) {
-    if (href === '/') return current === '/';
-    if (href === '/integrations' && current === '/server-hub') return true;
-    return current === href || current.startsWith(`${href}/`);
+  function active(href, url) {
+    const target = new URL(href, url);
+    if (target.pathname === '/') return url.pathname === '/';
+    if (target.pathname === '/integrations' && !target.search && url.pathname === '/server-hub') return true;
+    if (!(url.pathname === target.pathname || url.pathname.startsWith(`${target.pathname}/`))) return false;
+    return [...target.searchParams].every(([key,value])=>url.searchParams.get(key)===value);
   }
 
-  function navLabel(item) {
-    if (item.href === '/policy-objects') return locale === 'en' ? 'Policy objects' : 'Объекты политик';
-    if (item.labelKey) return t(locale, item.labelKey);
-    if (item.href === '/network-tools') return t(locale, 'moduleFrame.networkToolsTitle');
-    const known = {
-      '/manage': 'nav.manage',
-      '/dns': null
-    };
-    const key = known[item.href];
-    return key ? t(locale, key) : item.label;
+  function navLabel(item, language) {
+    if (!item) return '';
+    if (item.href === '/policy-objects') return language === 'en' ? 'Policy objects' : 'Объекты политик';
+    return item.labelKey ? t(language, item.labelKey) : item.label;
+  }
+
+  function closeOutside(event) {
+    if (menuOpen && !menuNode?.contains(event.target)) menuOpen = false;
+  }
+  function closeOnEscape(event) {
+    if (menuOpen && event.key === 'Escape') {
+      menuOpen = false;
+      menuNode?.querySelector('summary')?.focus();
+    }
   }
 
   function setLocale(value) {
@@ -80,6 +91,8 @@
     await logoutAuth();
   }
 </script>
+
+<svelte:window onpointerdown={closeOutside} onkeydown={closeOnEscape} />
 
 <header class="app-header">
   <div class="header-inner">
@@ -92,11 +105,30 @@
       <span class="version-badge">v{coreVersion || '…'}</span>
     </a>
 
-    <nav class="main-nav" data-sveltekit-preload-code="eager" data-sveltekit-preload-data="hover">
-      {#each items as item}
-        <a class:active={active(item.href)} class="nav-link" href={item.href}>{navLabel(item)}</a>
-      {/each}
-    </nav>
+    <div class="header-navigation">
+      <nav class="main-nav" aria-label={locale==='ru'?'Основная навигация':'Main navigation'} data-sveltekit-preload-code="eager" data-sveltekit-preload-data="hover">
+        {#each items as item (item.href)}
+          <a class:active={active(item.href,current)} class="nav-link" href={item.href} aria-current={active(item.href,current)?'page':undefined}>{navLabel(item,locale)}</a>
+        {/each}
+      </nav>
+      <span class="compact-current">{navLabel(activeItem,locale)}</span>
+      <details class="header-menu" bind:open={menuOpen} bind:this={menuNode}>
+        <summary class="button" aria-label={locale==='ru'?'Все разделы':'All sections'}><span aria-hidden="true">☰</span> {locale==='ru'?'Меню':'Menu'}</summary>
+        <div class="header-menu-panel">
+          <nav aria-label={locale==='ru'?'Все разделы':'All sections'}>
+            {#each items as item (item.href)}
+              <a class="nav-link" class:active={active(item.href,current)} href={item.href} aria-current={active(item.href,current)?'page':undefined} onclick={()=>menuOpen=false}>{navLabel(item,locale)}</a>
+            {/each}
+          </nav>
+          <div class="header-menu-tools">
+            <div class="rf-language-switch" aria-label={t(locale,'common.language')}>
+              <button type="button" class:active={locale==='ru'} aria-pressed={locale==='ru'} onclick={()=>setLocale('ru')}>RU</button><span>/</span><button type="button" class:active={locale==='en'} aria-pressed={locale==='en'} onclick={()=>setLocale('en')}>EN</button>
+            </div>
+            {#if $authState.required}<button class="button" type="button" onclick={()=>{menuOpen=false;void logout();}}>{t(locale,'nav.logout')}</button>{/if}
+          </div>
+        </div>
+      </details>
+    </div>
 
     <div class="header-status mono">
       <TransactionPlanner {locale} />
@@ -117,13 +149,33 @@
       <span class="stream-label">{$streamMode.toUpperCase()}</span>
       <span class="core-state {stateClass}">
         <span class="status-dot {stateClass}"></span>
-        CORE: {$catalogOnline ? t(locale, 'common.online') : t(locale, 'common.offline')}
+        {moduleDisplayName({id:'routerforge-core',kind:'module'},locale)}: {$catalogOnline ? t(locale, 'common.online') : t(locale, 'common.offline')}
       </span>
     </div>
   </div>
 </header>
 
 <style>
+  .header-navigation {display:flex;align-items:center;gap:6px;min-width:0;height:100%;justify-content:flex-end;}
+  .header-navigation .main-nav {flex:1;min-width:0;white-space:nowrap;}
+  .header-navigation .main-nav .nav-link {flex:none;white-space:nowrap;}
+  .compact-current {display:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--rf-muted,var(--muted));}
+  .header-menu {position:relative;flex:none;}
+  .header-menu summary {list-style:none;white-space:nowrap;cursor:pointer;}
+  .header-menu summary::-webkit-details-marker {display:none;}
+  .header-menu-panel {position:absolute;top:calc(100% + 8px);right:0;z-index:110;width:min(290px,calc(100vw - 24px));max-height:calc(100dvh - var(--header-height) - 16px);overflow:auto;padding:6px;border:1px solid var(--rf-border,var(--border));border-radius:8px;background:var(--rf-surface,var(--surface));box-shadow:0 12px 30px #0005;}
+  .header-menu-panel nav {display:grid;gap:3px;}
+  .header-menu-panel .nav-link {display:flex;min-height:36px;white-space:normal;overflow-wrap:anywhere;}
+  .header-menu-tools {display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 6px 2px;border-top:1px solid var(--rf-border,var(--border));margin-top:5px;}
+  @media(max-width:1500px) {
+    .header-navigation .main-nav {display:none;}
+    .compact-current {display:block;}
+  }
+  @media(max-width:920px) {
+    .header-inner {grid-template-columns:auto minmax(0,1fr);width:100%;}
+  }
+  @media(max-width:520px) { .compact-current {display:none;} }
+
   .rf-language-switch {
     display: inline-flex;
     align-items: center;

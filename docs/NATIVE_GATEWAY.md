@@ -16,7 +16,7 @@ Data API is only available to local processes at `http://127.0.0.1:2233` (use th
 | `/api/native-gateway/v1/policies` | `policies.read` | `policies`: ID, description when available |
 | `/api/native-gateway/v1/dns/resolvers` | `dns.resolvers.read` | `configured_counts` (DNS/DoT/DoH physical entries), `active_count`, `available` |
 
-Responses contain `api_version`, `capability` and `data`. Errors contain `error`; 401 invalid identity, 403 missing permission or local boundary, 405 invalid method, 429 busy, 502/503 native failure or unsupported shape. HTTP-backed capabilities require the existing KeeneticOS token to be configured in Core settings. No native writes are exposed. A count is not a DNS health test.
+Responses contain `api_version`, `capability` and `data`. Errors contain `error`; 401 invalid identity, 403 missing permission or local boundary, 405 invalid method, 429 busy, 502/503 native failure or unsupported shape. HTTP-backed capabilities require the existing KeeneticOS token to be configured in Core settings. No native writes are exposed. A count is not a DNS health test. `active_count` is `null` when the firmware returns a native status instead of the active DNS inventory; configured counts remain available.
 
 ## Open access example
 

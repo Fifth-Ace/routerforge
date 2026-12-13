@@ -179,15 +179,41 @@ const copy = {
     jobSucceeded:'УСПЕШНО',
     jobFailed:'ОШИБКА',
     jobCancelled:'ОТМЕНЕНО',
+    moduleNames: {
+      "routerforge-core": "Ядро",
+      "admin": "Управление",
+      "monitoring": "Мониторинг",
+      "dns": "DNS",
+      "dns-router": "DNS-маршрутизатор",
+      "network-tools": "Сетевые инструменты",
+      "nfqws-manager": "Управление NFQWS",
+      "antiscan-manager": "Управление Antiscan",
+      "port-access-manager": "Доступ к портам",
+      "crowdsec-manager": "Управление CrowdSec",
+      "profiling": "Профилирование",
+      "server-manager": "Серверы",
+      "system": "Система",
+      "thermal": "Температуры",
+      "storage": "Накопители",
+      "network": "Сеть"
+    },
     moduleDescriptions: {
-      'routerforge-core':'Локальная платформа RouterForge: web shell, авторизация, Центр приложений, registry, маршрутизация модулей, настройки и безопасный lifecycle пакетов.',
-      dns:'Наблюдение за DNS: обычный DNS, DoT/DoH, клиенты, потоки, состояние и диагностика маршрутизации.',
-      admin:'Управление и инспекция процессов, listening sockets, служб Entware и пакетов без дублирования системной телеметрии.',
-      system:'Легковесная системная телеметрия: CPU по ядрам, RAM, swap, uptime, load и процессы.',
-      thermal:'Все реальные thermal/hwmon датчики, Wi-Fi debugfs и optional SMART температуры накопителей.',
-      storage:'Файловые системы, block devices и пассивные I/O rates без фоновых benchmark-тестов.',
-      network:'Интерфейсы, адреса, RX/TX rates, errors/drops, wireless counters, routes и conntrack.',
-      profiling:'Опциональный pprof Core listener на loopback и slow-request logging.'
+      "routerforge-core": "Основная платформа RouterForge: веб-интерфейс, настройки, Центр приложений, интеграция с KeeneticOS и управление модулями.",
+      "admin": "Управление роутером и Entware: процессы, службы, пакеты, файлы, терминал и резервное копирование.",
+      "monitoring": "Нагрузка процессора, память, температуры, накопители и сетевые интерфейсы в реальном времени.",
+      "dns": "Управление DNS-серверами KeeneticOS, обычным DNS, DoT и DoH; статистика запросов, клиенты, состояние и диагностика.",
+      "dns-router": "Маршрутизация DNS по спискам доменов и политикам, управление профилями DNS, диагностика и проверка конфигурации.",
+      "network-tools": "Диагностика сети и доступности ресурсов, трассировка, анализ маршрутов, соединений и сетевых интерфейсов.",
+      "nfqws-manager": "Управление установленным NFQWS/NFQWS2: состояние службы, настройки, списки, журналы и диагностика. Сам NFQWS устанавливается отдельно.",
+      "antiscan-manager": "Управление установленным Antiscan: состояние, причины блокировок, списки IP-адресов, журнал и снятие блокировок.",
+      "port-access-manager": "Управление правилами доступа к сетевым портам, проверка конфигурации и диагностика действующих правил.",
+      "crowdsec-manager": "Управление установленным CrowdSec: состояние, решения о блокировках, журналы и диагностика.",
+      "profiling": "Диагностика производительности ядра RouterForge: локальное профилирование Go и журнал медленных запросов.",
+      "server-manager": "Управление инфраструктурой RouterForge Server: каталог серверов, проверки доступности ICMP, TCP и HTTP(S), подключение к серверным функциям.",
+      "system": "Нагрузка процессора, память, swap, время работы и процессы.",
+      "thermal": "Температурные датчики устройства и поддерживаемых накопителей.",
+      "storage": "Файловые системы, блочные устройства и скорость чтения и записи.",
+      "network": "Сетевые интерфейсы, адреса, трафик, маршруты и таблица соединений."
     }
   },
   en: {
@@ -370,15 +396,41 @@ const copy = {
     jobSucceeded:'SUCCEEDED',
     jobFailed:'FAILED',
     jobCancelled:'CANCELLED',
+    moduleNames: {
+      "routerforge-core": "Core",
+      "admin": "Management",
+      "monitoring": "Monitoring",
+      "dns": "DNS",
+      "dns-router": "DNS Router",
+      "network-tools": "Network Tools",
+      "nfqws-manager": "NFQWS Manager",
+      "antiscan-manager": "Antiscan Manager",
+      "port-access-manager": "Port Access",
+      "crowdsec-manager": "CrowdSec Manager",
+      "profiling": "Profiling",
+      "server-manager": "Servers",
+      "system": "System",
+      "thermal": "Temperatures",
+      "storage": "Storage",
+      "network": "Network"
+    },
     moduleDescriptions: {
-      'routerforge-core':'Local RouterForge platform: web shell, authentication, App Center, registry, module routing, settings, and safe package lifecycle.',
-      dns:'DNS observability: plain DNS, DoT/DoH, clients, flows, health, and routing diagnostics.',
-      admin:'Management and inspection of processes, listening sockets, Entware services, and packages without duplicating system telemetry.',
-      system:'Lightweight system telemetry: per-core CPU, RAM, swap, uptime, load, and processes.',
-      thermal:'Real thermal/hwmon sensors, Wi-Fi debugfs, and optional SMART drive temperatures.',
-      storage:'Filesystems, block devices, and passive I/O rates without background benchmark tests.',
-      network:'Interfaces, addresses, RX/TX rates, errors/drops, wireless counters, routes, and conntrack.',
-      profiling:'Optional Core pprof listener on loopback plus slow-request logging.'
+      "routerforge-core": "The RouterForge platform: web console, settings, App Center, KeeneticOS integration, and module management.",
+      "admin": "Router and Entware administration: processes, services, packages, files, terminal, and backups.",
+      "monitoring": "Real-time CPU, memory, temperatures, storage, and network interface monitoring.",
+      "dns": "Manage KeeneticOS DNS resolvers, plain DNS, DoT and DoH; query statistics, clients, health, and diagnostics.",
+      "dns-router": "Domain-list and policy-based DNS routing, resolver profiles, diagnostics, and configuration checks.",
+      "network-tools": "Network and reachability diagnostics, traceroute, route, connection, and interface inspection.",
+      "nfqws-manager": "Manage an installed NFQWS/NFQWS2 runtime: service status, configuration, lists, logs, and diagnostics. NFQWS is installed separately.",
+      "antiscan-manager": "Manage an installed Antiscan runtime: status, block reasons, IP lists, logs, and unblocking.",
+      "port-access-manager": "Manage network port access rules, review configuration, and diagnose effective rules.",
+      "crowdsec-manager": "Manage an installed CrowdSec runtime: status, blocking decisions, logs, and diagnostics.",
+      "profiling": "RouterForge Core performance diagnostics: local Go profiling and slow-request logging.",
+      "server-manager": "Manage RouterForge Server infrastructure: server inventory, ICMP, TCP and HTTP(S) reachability checks, and server features.",
+      "system": "CPU, memory, swap, uptime, and processes.",
+      "thermal": "Device and supported drive temperature sensors.",
+      "storage": "Filesystems, block devices, and read/write throughput.",
+      "network": "Interfaces, addresses, traffic, routes, and connection tracking."
     }
   }
 };
@@ -390,4 +442,22 @@ export function appText(locale, key, vars = {}) {
   if (value == null) value = lookup(copy.ru);
   if (value == null) return key;
   return String(value).replace(/\{([a-zA-Z0-9_]+)\}/g, (_, name) => vars[name] ?? `{${name}}`);
+}
+
+// Presentation only: package identities, upstream names and API payloads remain unchanged.
+export function moduleDisplayName(item, locale = 'ru') {
+  const id = item?.id;
+  if (item?.kind === 'module' || id === 'routerforge-core') {
+    const key = `moduleNames.${id}`;
+    const name = appText(locale, key);
+    if (name !== key) return name;
+  }
+  return String(item?.name || id || '');
+}
+
+export function moduleDescription(item, locale = 'ru') {
+  if (item?.kind !== 'module' && item?.id !== 'routerforge-core') return '';
+  const key = `moduleDescriptions.${item.id}`;
+  const description = appText(locale, key);
+  return description === key ? '' : description;
 }

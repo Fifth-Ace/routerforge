@@ -327,10 +327,36 @@ func gatewayRCI(ctx context.Context, client *http.Client, path string) (any, err
 	}
 	b, e := io.ReadAll(io.LimitReader(resp.Body, 1<<20+1))
 	var v any
-	if e != nil || len(b) > 1<<20 || json.Unmarshal(b, &v) != nil || gatewayNativeError(v) {
+	if e != nil || len(b) > 1<<20 || json.Unmarshal(b, &v) != nil {
+		return nil, gatewayUnsupported
+	}
+	// Some KeeneticOS builds return a native status instead of the optional active DNS inventory.
+	// Preserve that recognized response so configured counts can still be returned.
+	if gatewayNativeError(v) && !(path == "/show/ip/name-server" && gatewayStatusOnly(v)) {
 		return nil, gatewayUnsupported
 	}
 	return v, nil
+}
+func gatewayStatusOnly(v any) bool {
+	m, ok := v.(map[string]any)
+	if !ok || len(m) != 1 {
+		return false
+	}
+	rows, ok := m["status"].([]any)
+	if !ok || len(rows) == 0 {
+		return false
+	}
+	for _, row := range rows {
+		entry, ok := row.(map[string]any)
+		if !ok {
+			return false
+		}
+		status, ok := entry["status"].(string)
+		if !ok || strings.TrimSpace(status) == "" {
+			return false
+		}
+	}
+	return true
 }
 func gatewayNativeError(v any) bool {
 	switch x := v.(type) {
@@ -407,6 +433,9 @@ func gatewayDNS(proxy, saved, active any) (any, error) {
 		return nil, e
 	}
 	counts["DNS"] = n
+	if gatewayStatusOnly(active) {
+		return map[string]any{"configured_counts": counts, "active_count": nil, "available": true}, nil
+	}
 	m, ok := active.(map[string]any)
 	if !ok {
 		return nil, gatewayUnsupported

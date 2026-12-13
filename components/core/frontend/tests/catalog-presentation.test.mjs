@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { moduleDisplayName, moduleDescription } from '../src/lib/app-center-i18n.js';
 
 import {
   catalogCategoryKey,
@@ -75,4 +77,22 @@ test('grouping emits stable category headers and item rows', () => {
     'vpn-a',
     'vpn-b'
   ]);
+});
+
+
+test('all published official modules have consistent RU/EN names and useful descriptions', () => {
+  const release = JSON.parse(readFileSync(new URL('../../../../release/channels/dev.json', import.meta.url), 'utf8'));
+  const components = release.components;
+  assert.equal(components.length,12);
+  for (const component of components) {
+    const item={kind:'module',id:component.id,name:'Original name'};
+    for(const locale of ['ru','en']) {
+      assert.notEqual(moduleDisplayName(item,locale),'Original name',component.id);
+      assert.ok(moduleDescription(item,locale).length>35,component.id);
+    }
+    assert.equal(item.name,'Original name');
+  }
+  assert.equal(moduleDisplayName({kind:'module',id:'admin'},'ru'),'Управление');
+  assert.equal(moduleDisplayName({kind:'integration',id:'dns',name:'Upstream DNS'},'ru'),'Upstream DNS');
+  assert.equal(moduleDisplayName({kind:'module',id:'new-module',name:'New module'},'ru'),'New module');
 });

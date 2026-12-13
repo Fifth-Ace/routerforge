@@ -5,6 +5,7 @@
   import { catalogWebPort, bytes, stateInfo } from '$lib/utils.js';
   import { catalogCategoryLabel } from '$lib/catalogPresentation.js';
   import { displayVersion, integrationDescription } from '$lib/app-center-ux.js';
+  import { moduleDisplayName } from '$lib/app-center-i18n.js';
   import CatalogIcon from './CatalogIcon.svelte';
   export let item;
   export let description='';
@@ -82,9 +83,9 @@
   }
 </script>
 {#if item}
-  <dialog bind:this={dialog} class="rf-app-detail" aria-modal="true" aria-label={item.name} oncancel={cancelDetail} onclick={outsideDetail}>
+  <dialog bind:this={dialog} class="rf-app-detail" aria-modal="true" aria-label={moduleDisplayName(item,locale)} oncancel={cancelDetail} onclick={outsideDetail}>
     <header class="rf-detail-header">
-      <div class="rf-detail-heading"><div class="rf-detail-icon"><CatalogIcon {item}/></div><div class="rf-detail-title"><h2>{item.name}</h2><span>{catalogCategoryLabel(item,locale)} · {item.publisher?.name || item.source || '—'}</span></div><button bind:this={closeButton} class="icon-button rf-detail-close" type="button" aria-label={t(locale,'common.close')} onclick={onclose}>×</button></div>
+      <div class="rf-detail-heading"><div class="rf-detail-icon"><CatalogIcon {item}/></div><div class="rf-detail-title"><h2>{moduleDisplayName(item,locale)}</h2><span>{catalogCategoryLabel(item,locale)} · {item.publisher?.name || item.source || '—'}</span></div><button bind:this={closeButton} class="icon-button rf-detail-close" type="button" aria-label={t(locale,'common.close')} onclick={onclose}>×</button></div>
       <div class="rf-detail-status"><span class="state-chip {status.cls}">{status.label}</span>{#if item.version}<span class="mono">{displayVersion(item.version)}</span>{/if}{#if item.release?.version || item.available_version}<span class="muted">{w.available}: {displayVersion(item.release?.version || item.available_version)}</span>{/if}</div>
       <div class="rf-detail-tabs" aria-label={w.overview}>{#each ['about','install','tech'] as tab}<button type="button" class:active={activeTab===tab} aria-pressed={activeTab===tab} onclick={()=>activeTab=tab}>{w[tab]}</button>{/each}</div>
     </header>

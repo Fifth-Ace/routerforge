@@ -8,6 +8,7 @@
   import { authState } from '$lib/stores/auth.js';
   import { probeCatalogWeb } from '$lib/api.js';
   import { bytes, fmtDuration, catalogWebURL, catalogWebSecurityDecision, catalogWebResolvedURL, catalogWebProbeStatusAllowed } from '$lib/utils.js';
+  import { moduleDisplayName } from '$lib/app-center-i18n.js';
   import { t } from '$lib/i18n/index.js';
   import { catalogItemServiceNeedsAttention, railInstalledIntegrations } from '$lib/integrations.js';
   import ExternalWebWorkspace from '$lib/components/ExternalWebWorkspace.svelte';
@@ -203,11 +204,11 @@
     for (const item of [...modules, ...installedIntegrations]) {
       if (!item.installed || item.builtin) continue;
       if (catalogItemServiceNeedsAttention(item)) {
-        push('warning', `${item.name}: ${t(locale, 'home.issueServiceStopped')}`, '', '/apps?tab=installed');
+        push('warning', `${moduleDisplayName(item,locale)}: ${t(locale, 'home.issueServiceStopped')}`, '', '/apps?tab=installed');
       }
       const trust = String(item.trust?.status || '').toLowerCase();
       if (['changed','blocked','deprecated'].includes(trust)) push(trust === 'blocked' ? 'critical' : 'warning',
-        `${item.name}: ${t(locale, 'home.issueManifestAttention')}`, trust.toUpperCase(), '/apps?tab=installed');
+        `${moduleDisplayName(item,locale)}: ${t(locale, 'home.issueManifestAttention')}`, trust.toUpperCase(), '/apps?tab=installed');
     }
 
     if (cpuTemp >= cpuTempWarning) push(cpuTemp >= 90 ? 'critical' : 'warning',
@@ -296,7 +297,7 @@
 
     if (updates.length) push('info',
       t(locale, 'home.updatesAvailable', {count: updates.length}),
-      updates.slice(0,4).map((item) => `${item.name} ${item.version || ''} \u2192 ${item.release?.version || item.available_version || ''}`.trim()).join(' \u00b7 '),
+      updates.slice(0,4).map((item) => `${moduleDisplayName(item,locale)} ${item.version || ''} \u2192 ${item.release?.version || item.available_version || ''}`.trim()).join(' \u00b7 '),
       '/apps?tab=updates');
 
     const rank = { critical:0, warning:1, info:2 };
@@ -466,7 +467,7 @@
         <div class="routerforge-installed-list">
           {#each installedModules as item (item.id)}
             <a href={hrefFor(item)} class="routerforge-installed-row">
-              <span><strong>{item.name}</strong><small>{item.version ? `v${item.version}` : '—'}</small></span>
+              <span><strong>{moduleDisplayName(item,locale)}</strong><small>{item.version ? `v${item.version}` : '—'}</small></span>
               <span class="state-chip {stateClass(item)}">{stateText(item)}</span>
             </a>
           {/each}
@@ -485,7 +486,7 @@
               aria-busy={webProbeBusyId === item.id}
               onclick={(event) => openHomeIntegration(event, item)}
             >
-              <span><strong>{item.name}</strong><small>{item.version ? `v${item.version}` : '—'}</small></span>
+              <span><strong>{moduleDisplayName(item,locale)}</strong><small>{item.version ? `v${item.version}` : '—'}</small></span>
               <span class="state-chip {stateClass(item)}">{stateText(item)}</span>
             </a>
           {/each}
@@ -495,7 +496,7 @@
   </section>
   {/snippet}
 
-  <HomeWorkspace {locale} platform={telem.platform} metrics={workspaceMetrics} sampleKeys={{cpu:telem.cpu,ram:memory,thermal:telem.thermal,'traffic-rx':workspaceMetrics.traffic?.sampleKey,'traffic-tx':workspaceMetrics.traffic?.sampleKey}} ready={$backendReady} online={$backendOnline} issueCount={actionableIssues.length} criticalCount={actionableIssues.filter(x=>x.severity==='critical').length} alerts={issues} installed={($catalogReady&&$catalogOnline)?[...installedModules.map(item=>({name:item.name||item.id,state:$backendOnline?stateClass(item):'neutral',href:hrefFor(item)})),...installedIntegrations.map(item=>({name:item.name||item.id,state:stateClass(item),href:'/apps?tab=integrations'}))]:[]} catalogKnown={$catalogReady&&$catalogOnline} {attention} modules={installedPanel} />
+  <HomeWorkspace {locale} platform={telem.platform} metrics={workspaceMetrics} sampleKeys={{cpu:telem.cpu,ram:memory,thermal:telem.thermal,'traffic-rx':workspaceMetrics.traffic?.sampleKey,'traffic-tx':workspaceMetrics.traffic?.sampleKey}} ready={$backendReady} online={$backendOnline} issueCount={actionableIssues.length} criticalCount={actionableIssues.filter(x=>x.severity==='critical').length} alerts={issues} installed={($catalogReady&&$catalogOnline)?[...installedModules.map(item=>({name:moduleDisplayName(item,locale),state:$backendOnline?stateClass(item):'neutral',href:hrefFor(item)})),...installedIntegrations.map(item=>({name:moduleDisplayName(item,locale),state:stateClass(item),href:'/apps?tab=integrations'}))]:[]} catalogKnown={$catalogReady&&$catalogOnline} {attention} modules={installedPanel} />
 </div>
 
 {#if webWorkspace}

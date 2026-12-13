@@ -5,6 +5,7 @@
   import { catalog, catalogOnline, catalogReady, startCatalogPolling } from '$lib/stores/catalog.js';
   import { settings } from '$lib/stores/settings.js';
   import { overview, refreshOverview, startOverviewPolling } from '$lib/stores/overview.js';
+  import { moduleDisplayName } from '$lib/app-center-i18n.js';
   import { t } from '$lib/i18n/index.js';
   import { railInstalledIntegrations } from '$lib/integrations.js';
   import { snapshot } from '$lib/stores/snapshot.js';
@@ -182,16 +183,16 @@
     <div class="rail-main">
       <section class="rail-block">
         <div class="rail-section-label">RouterForge</div>
-        <div class="global-module-tree mono">
+        <div class="global-module-tree mono official-module-tree">
           <div class="global-tree-root">
-            <span class="status-dot {stateClass(coreModule)}"></span><strong>Core</strong>
+            <span class="status-dot {stateClass(coreModule)}"></span><strong>{moduleDisplayName(coreModule || {id:'routerforge-core',kind:'module'},locale)}</strong>
             <span class="global-tree-state {stateClass(coreModule)}">[{stateLabel(coreModule)}]</span>
           </div>
           {#each installedModules as item, index (item.id)}
             <div class="global-tree-row">
               <span class="tree-branch">{index === installedModules.length - 1 ? '└─' : '├─'}</span>
               <span class="status-dot {stateClass(item)}"></span>
-              {#if item.id === 'server-manager'}<a class="global-tree-name" href="/server-hub" title={item.name}>{locale === 'ru' ? 'Серверы' : 'Servers'}</a>{:else}<span class="global-tree-name" title={item.name}>{compactModuleName(item)}</span>{/if}
+              {#if item.id === 'server-manager'}<a class="global-tree-name" href="/server-hub" title={moduleDisplayName(item,locale)}>{moduleDisplayName(item,locale)}</a>{:else}<span class="global-tree-name" title={moduleDisplayName(item,locale)}>{moduleDisplayName(item,locale)}</span>{/if}
               <span class="global-tree-state {stateClass(item)}">[{stateLabel(item)}]</span>
             </div>
           {/each}
@@ -291,6 +292,8 @@
 {/if}
 
 <style>
+  .official-module-tree .global-tree-name {white-space:normal;overflow-wrap:anywhere;line-height:1.35;}
+
   .rail-release-notes-link {
     appearance: none;
     width: 100%;

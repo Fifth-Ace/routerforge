@@ -10,7 +10,7 @@
     getAppActions, getAppAction, getAppTransactionHistoryDetail, cancelAppAction, appActionEventsURL, probeCatalogWeb
   } from '$lib/api.js';
   import { stateInfo, catalogWebURL, catalogWebPort, catalogWebSecurityDecision, catalogWebResolvedURL, catalogWebProbeStatusAllowed, bytes } from '$lib/utils.js';
-  import { appText as a } from '$lib/app-center-i18n.js';
+  import { appText as a, moduleDisplayName, moduleDescription } from '$lib/app-center-i18n.js';
   import { t } from '$lib/i18n/index.js';
   import InstallPlanner from '$lib/components/InstallPlanner.svelte';
   import CatalogIcon from '$lib/components/CatalogIcon.svelte';
@@ -150,7 +150,7 @@
     : tab === 'installed' ? installedCatalog
     : tab === 'updates' ? updateCatalog
     : [];
-  $: catalogSearchItems = filterCatalog(catalogBaseItems, search);
+  $: catalogSearchItems = filterCatalog(catalogBaseItems, search, locale);
   $: categoryOptions = buildCategoryOptions(catalogSearchItems, locale);
   $: catalogItems = filterCatalogCategory(catalogSearchItems, categoryFilter);
   $: effectiveGroupMode = tab === 'routerforge' ? 'none' : groupMode;
@@ -227,11 +227,11 @@
     );
   }
 
-  function filterCatalog(items, query) {
+  function filterCatalog(items, query, language) {
     const q = String(query || '').trim().toLowerCase();
     if (!q) return items;
     return items.filter((item) =>
-      `${item.name} ${item.category || ''} ${catalogCategoryLabel(item, locale)} ${item.description || ''} ${item.version || ''} ${item.available_version || ''} ${(item.detection?.packages || []).join(' ')} ${(item.capabilities || []).join(' ')} ${item.publisher?.name || ''}`
+      `${moduleDisplayName(item, 'ru')} ${moduleDisplayName(item, 'en')} ${item.name} ${item.id} ${item.category || ''} ${catalogCategoryLabel(item, language)} ${descriptionText(item, language)} ${item.description || ''} ${item.version || ''} ${item.available_version || ''} ${(item.detection?.packages || []).join(' ')} ${(item.capabilities || []).join(' ')} ${item.publisher?.name || ''}`
         .toLowerCase().includes(q)
     );
   }
@@ -260,11 +260,6 @@
     return currentLocale === 'ru' ? 'версия —' : 'version —';
   }
 
-  function cardTitle(item) {
-    const names={'routerforge-core':'Core','routerforge-admin':'Control','routerforge-monitoring':'Monitoring','routerforge-dns':'DNS','routerforge-dns-router':'DNS Router','routerforge-network-tools':'Network Tools','routerforge-nfqws-manager':'NFQWS Manager','routerforge-antiscan-manager':'Antiscan Manager','routerforge-crowdsec-manager':'CrowdSec Manager','routerforge-port-access-manager':'Port Access Manager','routerforge-profiling':'Profiling'};
-    if (item.id==='routerforge-core') return 'Core';
-    return names[item.release?.package] || item.name;
-  }
   function acronym(item) {
     const icons={'routerforge-nfqws-manager':'NFQ','routerforge-antiscan-manager':'ANT','routerforge-port-access-manager':'PAM','routerforge-crowdsec-manager':'CRW','routerforge-dns-router':'DR','routerforge-network-tools':'NET'};
     return icons[item.release?.package] || acronyms[item.id] || String(item.name || 'APP').replace(/[^A-Za-z0-9]/g,'').slice(0,3).toUpperCase() || 'APP';
@@ -282,12 +277,7 @@
   }
 
   function descriptionText(item, language=locale) {
-    if (item?.kind === 'module') {
-      const key = `moduleDescriptions.${item.id}`;
-      const translated = a(language, key);
-      if (translated !== key) return translated;
-    }
-    return integrationDescription(item, language);
+    return moduleDescription(item, language) || integrationDescription(item, language);
   }
 
   function hasServiceContract(item) {
@@ -739,14 +729,14 @@
     actionNotice = null;
     let handedOff = false;
     try {
-      const title = `${action === 'install' ? a(locale,'install') : action === 'remove' ? a(locale,'remove') : a(locale,'update')} ${item.name}?`;
+      const title = `${action === 'install' ? a(locale,'install') : action === 'remove' ? a(locale,'remove') : a(locale,'update')} ${moduleDisplayName(item,locale)}?`;
       const result = await reviewCatalogAction({
         item, action, typed:confirm,
         officialInstall:officialRouterForgeLifecycleAction(item, action),
         preflight:preflightAppAction,
         ask:message=>window.confirm(message),
         describe:plan=>preflightMessage(plan,title),
-        riskText:a(locale,'msgUnverifiedRisk',{name:item.name,source:item.registry_source,publisher:item.publisher?.name || '—'})
+        riskText:a(locale,'msgUnverifiedRisk',{name:moduleDisplayName(item,locale),source:item.registry_source,publisher:item.publisher?.name || '—'})
       });
       if (result.state === 'rejected') {
         actionNotice = {cls:'error',text:result.reason || a(locale,'msgPreflightRejected')};
@@ -796,7 +786,7 @@
       await runAsyncCatalogAction(item, action, confirm);
       return;
     }
-    if (!skipConfirm && !window.confirm(`${action === 'install' ? a(locale,'install') : a(locale,'update')} ${item.name}?`)) return;
+    if (!skipConfirm && !window.confirm(`${action === 'install' ? a(locale,'install') : a(locale,'update')} ${moduleDisplayName(item,locale)}?`)) return;
 
     const targetVersion = String(item.release?.version || item.available_version || '').trim();
     busyId = item.id;
@@ -815,11 +805,11 @@
         throw new Error(a(locale,'coreRecoveryTimeout',{version:targetVersion || '?'}));
       }
 
-      actionNotice = { cls:'good', text:a(locale,'actionDone',{name:item.name}) };
+      actionNotice = { cls:'good', text:a(locale,'actionDone',{name:moduleDisplayName(item,locale)}) };
       if (action === 'remove') removeItem = null;
       setTimeout(() => window.location.reload(), 250);
     } catch (error) {
-      actionNotice = { cls:'error', text:a(locale,'actionFailed',{name:item.name,error:error?.payload?.detail || error?.payload?.error || error?.message || 'error'}) };
+      actionNotice = { cls:'error', text:a(locale,'actionFailed',{name:moduleDisplayName(item,locale),error:error?.payload?.detail || error?.payload?.error || error?.message || 'error'}) };
     } finally {
       busyId = '';
       busyAction = '';
@@ -1039,7 +1029,7 @@
     const initial = [...officialRouterForgeUpdates];
     if (!initial.length) return;
 
-    const names = initial.map((item) => item.name || item.id).join('\n• ');
+    const names = initial.map((item) => moduleDisplayName(item,locale)).join('\n• ');
     const question = a(locale,'msgBulkConfirm',{count:initial.length,names});
     const mode=await selectedOfficialUpdateMode();
     if (bulkUpdating || busyId || updateBusy || channelBusy) return;
@@ -1060,7 +1050,7 @@
 
         actionNotice = {
           cls:'warn',
-          text: a(locale,'msgBulkProgress',{index:index + 1,total:queue.length,name:current.name || current.id})
+          text: a(locale,'msgBulkProgress',{index:index + 1,total:queue.length,name:moduleDisplayName(current,locale)})
         };
 
         if (current.id === 'routerforge-core' || current.id === 'profiling') {
@@ -1503,13 +1493,13 @@
                 <div class="catalog-identity">
                   <div class="catalog-icon rf-app-icon"><CatalogIcon {item}/></div>
                   <div>
-                    <h3><button class="rf-app-title" type="button" title={item.name} onclick={()=>openDetails(item)}>{cardTitle(item)}</button></h3>
+                    <h3><button class="rf-app-title" type="button" title={moduleDisplayName(item,locale)} onclick={()=>openDetails(item)}>{moduleDisplayName(item,locale)}</button></h3>
                     <span class="mono">{item.publisher?.name || item.source || 'community'} · {catalogCategory(item)}</span>
                   </div>
                 </div>
                 <div class="catalog-state-stack">
                   {#if item.update_available}<span class="state-chip warn">{a(locale,'updateBadge')}</span>{/if}
-                  {#if workerMode && tab==='routerforge' && isOfficialRouterForgeUpdate(item)}<input type="checkbox" aria-label={(locale==='ru'?'Выбрать ':'Select ')+item.name} checked={selectedUpdates.includes(item.id)} disabled={updateBusy} onchange={()=>toggleSelected(item.id)} />{/if}
+                  {#if workerMode && tab==='routerforge' && isOfficialRouterForgeUpdate(item)}<input type="checkbox" aria-label={(locale==='ru'?'Выбрать ':'Select ')+moduleDisplayName(item,locale)} checked={selectedUpdates.includes(item.id)} disabled={updateBusy} onchange={()=>toggleSelected(item.id)} />{/if}
                   {#if !(item.installed && item.service_running && !item.disabled && hasServiceContract(item))}<span class="state-chip {st.cls}">{st.label}</span>{/if}
                 </div>
               </div>

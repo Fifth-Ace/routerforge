@@ -1,3 +1,5 @@
+import { moduleDisplayName } from './app-center-i18n.js';
+
 const CATEGORY_ORDER = [
   'system',
   'network',
@@ -109,8 +111,8 @@ export function buildCatalogCategoryOptions(items = [], locale = 'ru') {
 }
 
 function compareName(left, right, locale) {
-  return String(left?.name || left?.id || '').localeCompare(
-    String(right?.name || right?.id || ''),
+  return moduleDisplayName(left, locale).localeCompare(
+    moduleDisplayName(right, locale),
     lang(locale) === 'en' ? 'en' : 'ru',
     { numeric: true, sensitivity: 'base' }
   );

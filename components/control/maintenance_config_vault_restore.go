@@ -221,9 +221,6 @@ func validateAdminConfigVaultRestoreManifest(root string, manifest configvault.M
 	if manifest.Component != "admin" {
 		return errors.New("snapshot component must be admin")
 	}
-	if len(manifest.Artifacts) > adminConfigVaultMaxFiles {
-		return fmt.Errorf("snapshot contains more than %d artifacts", adminConfigVaultMaxFiles)
-	}
 
 	paths := make(map[string]struct{}, len(manifest.Artifacts))
 	ids := make(map[string]struct{}, len(manifest.Artifacts))

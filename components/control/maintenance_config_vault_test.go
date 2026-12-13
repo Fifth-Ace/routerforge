@@ -85,6 +85,12 @@ func TestAdminConfigVaultOverviewAndCaptureMoreThan128Files(t *testing.T) {
 	if err != nil || len(captured.Artifacts) != 129 {
 		t.Fatalf("capture of 129 files: %d: %v", len(captured.Artifacts), err)
 	}
+	if err := validateAdminConfigVaultRestoreContent(store, managed, captured); err != nil {
+		t.Fatalf("restore validation of 129 files: %v", err)
+	}
+	if backupOnly, err := adminMaintenanceNeedsBackupOnly(managed); err != nil || backupOnly {
+		t.Fatalf("129 small files must not require backup-only restore: %v / %v", backupOnly, err)
+	}
 	rec := httptest.NewRecorder()
 	writeAdminConfigVaultOverview(rec, store, managed)
 	var response struct {

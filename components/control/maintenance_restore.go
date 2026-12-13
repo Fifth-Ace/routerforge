@@ -112,11 +112,10 @@ func handleAdminMaintenanceBackups(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
-// Config Vault intentionally has a much smaller size/entry budget than portable
+// Config Vault intentionally has a much smaller byte budget than portable
 // backup. An explicitly confirmed restore can use a verified pre-restore backup
 // when the current tree is too large for the Vault; other Vault errors still block.
 func adminMaintenanceNeedsBackupOnly(root string) (bool, error) {
-	count := 0
 	var total int64
 	tooLarge := false
 	err := filepath.Walk(root, func(path string, info os.FileInfo, walkErr error) error {
@@ -126,9 +125,8 @@ func adminMaintenanceNeedsBackupOnly(root string) (bool, error) {
 		if !info.Mode().IsRegular() {
 			return nil
 		}
-		count++
 		total += info.Size()
-		if count > adminConfigVaultMaxFiles || info.Size() > 2<<20 || total > 8<<20 {
+		if info.Size() > 2<<20 || total > 8<<20 {
 			tooLarge = true
 		}
 		return nil

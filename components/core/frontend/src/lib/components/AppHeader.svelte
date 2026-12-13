@@ -197,6 +197,8 @@
   .header-menu summary {list-style:none;white-space:nowrap;cursor:pointer;}
   .header-menu summary::-webkit-details-marker {display:none;}
   .header-menu-panel {position:absolute;top:calc(100% + 8px);right:0;z-index:110;width:min(290px,calc(100vw - 24px));max-height:calc(100dvh - var(--header-height) - 16px);overflow:auto;padding:6px;border:1px solid var(--rf-border,var(--border));border-radius:8px;background:var(--rf-surface,var(--surface));box-shadow:0 12px 30px #0005;}
+  .header-navigation.compact .live-service-slot {margin-left:0;}
+  .header-navigation.compact .header-menu-panel {position:fixed;top:calc(var(--header-height) + 8px);right:12px;}
   .header-menu:not([open]) .header-menu-panel {display:none;}
   .header-menu-panel nav {display:grid;gap:3px;}
   .header-menu-panel .nav-link {display:flex;min-height:36px;white-space:normal;overflow-wrap:anywhere;}

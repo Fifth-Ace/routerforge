@@ -582,35 +582,6 @@
       <span>{t(locale, 'monitoring.thermal.cache')} <strong>{data.thermal.cache_seconds || 0}s</strong></span>
       <span>{t(locale, 'monitoring.thermal.smartctl')} <strong class={data.thermal.optional_smartctl ? 'good' : 'muted'}>{data.thermal.optional_smartctl ? t(locale, 'common.available') : t(locale, 'common.optional')}</strong></span>
     </div>
-    {#if data.storageDoctor}
-      <section class="panel rf-thermal-disks">
-        <div class="panel-head"><div><strong>{doctorTr('Температура накопителей','Drive temperatures')}</strong><span>{doctorTr('Отдельно для каждого диска. Показания из датчика устройства или последней ручной проверки SMART.','Per-drive temperature from device sensors or the last manual SMART check.')}</span></div></div>
-        {#if data.storageDoctor.disks?.length}
-          <div class="rf-thermal-disk-grid">
-            {#each data.storageDoctor.disks as disk (disk.device)}
-              {@const measurement = data.storageDoctor.temperatures?.[disk.device]}
-              {@const previous = (data.storageDoctor.temperature_history?.[disk.device] || []).filter((item) => new Date(item.at).getTime() > Date.now() - 86400000)}
-              <article class="rf-thermal-disk-card">
-                <div class="rf-thermal-disk-header"><strong>{disk.model || disk.vendor || disk.device}</strong><small>{disk.device} · {storageType(disk)}</small></div>
-                <div class="rf-thermal-disk-reading" class:rf-thermal-hot={measurement && measurement.celsius >= 65}>
-                  {#if measurement}<strong>{Number(measurement.celsius).toFixed(1)} °C</strong>{:else}<strong>— °C</strong>{/if}
-                  <span>{!measurement ? doctorTr('Нет доступного датчика','No temperature sensor available') : measurement.celsius >= 75 ? doctorTr('Сильный нагрев','High temperature') : measurement.celsius >= 65 ? doctorTr('Повышенная температура','Elevated temperature') : doctorTr('Температура получена','Temperature available')}</span>
-                </div>
-                {#if measurement}<small>{measurement.source} · {new Date(measurement.at).toLocaleString(locale)}</small>{/if}
-                {#if previous.length > 1}
-                  <small>{doctorTr('За последние 24 часа','Last 24 hours')}: {Math.min(...previous.map((p) => p.celsius)).toFixed(1)}–{Math.max(...previous.map((p) => p.celsius)).toFixed(1)} °C · {previous.length} {doctorTr('измерений','readings')}</small>
-                {:else}<small>{doctorTr('История появится после получения нескольких измерений.','History will appear after several readings.')}</small>{/if}
-                {#if !measurement && data.storageDoctor.smartctl_installed}
-                  <button type="button" class="button" disabled={!!doctorBusy[disk.device]} onclick={() => doctorCheckSmart(disk.device)}>{doctorBusy[disk.device] ? doctorTr('Проверяем…','Checking…') : doctorTr('Проверить температуру вручную','Read temperature manually')}</button>
-                {:else if !measurement}<small>{doctorTr('Обычная USB-флешка может не иметь температурного датчика.','Ordinary USB flash drives may not provide temperature data.')}</small>{/if}
-                {#if doctorError[disk.device]}<small class="rf-doctor-bad">{doctorError[disk.device]}</small>{/if}
-              </article>
-            {/each}
-          </div>
-          <p class="rf-doctor-note">{doctorTr('Автоматический опрос SMART отключён: спящие HDD не пробуждаются ради температуры. Для SMART-измерения нажми кнопку вручную.','Automatic SMART polling is disabled: sleeping HDDs are not woken up for temperature. Use the manual check for SMART readings.')}</p>
-        {:else}<p class="rf-doctor-note">{doctorTr('Диски не найдены.','No drives detected.')}</p>{/if}
-      </section>
-    {/if}
     <section class="module-thermal-grid">
       {#if (data.thermal.sensors || []).length}
         {#each data.thermal.sensors.filter((sensor) => !data.storageDoctor || sensor.category !== "storage") as sensor (sensor.id)}
@@ -626,6 +597,36 @@
         <section class="panel"><div class="empty">{t(locale, 'monitoring.thermal.none')}</div></section>
       {/if}
     </section>
+
+    {#if data.storageDoctor}
+      <section class="panel rf-thermal-disks">
+        <div class="panel-head"><div><strong>{doctorTr('Температура накопителей','Drive temperatures')}</strong><span>{doctorTr('Датчики и ручные проверки SMART.','Sensors and manual SMART checks.')}</span></div></div>
+        {#if data.storageDoctor.disks?.length}
+          <div class="rf-thermal-disk-grid">
+            {#each data.storageDoctor.disks as disk (disk.device)}
+              {@const measurement = data.storageDoctor.temperatures?.[disk.device]}
+              {@const previous = (data.storageDoctor.temperature_history?.[disk.device] || []).filter((item) => new Date(item.at).getTime() > Date.now() - 86400000)}
+              <article class="rf-thermal-disk-card">
+                <div class="rf-thermal-disk-header"><strong>{disk.model || disk.vendor || disk.device}</strong><small>{disk.device} · {storageType(disk)}</small></div>
+                <div class="rf-thermal-disk-reading" class:rf-thermal-hot={measurement && measurement.celsius >= 65}>
+                  {#if measurement}<strong>{Number(measurement.celsius).toFixed(1)} °C</strong>{:else}<strong>— °C</strong>{/if}
+                  <span>{!measurement ? doctorTr('Нет доступного датчика','No temperature sensor available') : measurement.celsius >= 75 ? doctorTr('Сильный нагрев','High temperature') : measurement.celsius >= 65 ? doctorTr('Повышенная температура','Elevated temperature') : doctorTr('Температура получена','Temperature available')}</span>
+                </div>
+                {#if measurement}<small>{measurement.source} · {new Date(measurement.at).toLocaleString(locale)}</small>{/if}
+                {#if previous.length > 1}
+                  <small>{doctorTr('За последние 24 часа','Last 24 hours')}: {Math.min(...previous.map((p) => p.celsius)).toFixed(1)}–{Math.max(...previous.map((p) => p.celsius)).toFixed(1)} °C · {previous.length} {doctorTr('измерений','readings')}</small>
+                {/if}
+                {#if !measurement && data.storageDoctor.smartctl_installed}
+                  <button type="button" class="button" disabled={!!doctorBusy[disk.device]} onclick={() => doctorCheckSmart(disk.device)}>{doctorBusy[disk.device] ? doctorTr('Проверяем…','Checking…') : doctorTr('Проверить вручную','Check manually')}</button>
+                {:else if !measurement}<small>{doctorTr('Обычная USB-флешка может не иметь температурного датчика.','Ordinary USB flash drives may not provide temperature data.')}</small>{/if}
+                {#if doctorError[disk.device]}<small class="rf-doctor-bad">{doctorError[disk.device]}</small>{/if}
+              </article>
+            {/each}
+          </div>
+          <p class="rf-doctor-note">{doctorTr('SMART — только по запросу. Спящие HDD не пробуждаются автоматически.','SMART is manual only; sleeping HDDs are not woken automatically.')}</p>
+        {:else}<p class="rf-doctor-note">{doctorTr('Диски не найдены.','No drives detected.')}</p>{/if}
+      </section>
+    {/if}
 
   {:else if tab === 'storage' && data.storage}
     <MonitoringCharts {history} {data} {tab} {minutes} {locale}/>
@@ -1200,11 +1201,14 @@
   .rf-doctor-extras>summary{cursor:pointer;font-size:13px;color:var(--rf-muted,#aab1b9);font-weight:650}
   .rf-doctor-extras[open]>summary{margin-bottom:10px}
   @media(max-width:720px){.rf-doctor-install{flex-direction:column;align-items:stretch}.rf-doctor-install-button{width:100%}.rf-doctor-health{flex-wrap:wrap}.rf-doctor-pill{margin-left:42px}.rf-doctor-drive-head{align-items:flex-start}.rf-doctor-space-label{flex-wrap:wrap}}
-  .rf-thermal-disks{display:grid;gap:12px}
-  .rf-thermal-disk-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:12px}
-  .rf-thermal-disk-card{display:grid;gap:8px;padding:14px;border:1px solid var(--rf-border,#38404c);border-radius:12px;min-width:0}
-  .rf-thermal-disk-header{display:grid;gap:3px}.rf-thermal-disk-header strong{overflow-wrap:anywhere}.rf-thermal-disk-header small,.rf-thermal-disk-card small{color:var(--rf-muted,#9ba5b1);font-size:12px}
-  .rf-thermal-disk-reading{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
-  .rf-thermal-disk-reading strong{font-size:26px;line-height:1.2;font-variant-numeric:tabular-nums}.rf-thermal-disk-reading span{font-size:12px;color:var(--rf-muted,#9ba5b1)}
+  .rf-thermal-disks{display:grid;gap:6px;margin-top:12px}
+  .rf-thermal-disk-grid{display:grid;gap:4px;padding:0 10px}
+  .rf-thermal-disk-card{display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;padding:8px 10px;border:1px solid var(--rf-border,#38404c);border-radius:8px;min-width:0}
+  .rf-thermal-disk-card .button{margin-left:auto;min-height:30px;padding:5px 10px;width:auto}
+  .rf-thermal-disks .rf-doctor-note{margin:0;padding:5px 12px 9px}
+  .rf-thermal-disk-header{display:grid;gap:2px;min-width:0;flex:1 1 150px}.rf-thermal-disk-header strong{overflow-wrap:anywhere}.rf-thermal-disk-header small,.rf-thermal-disk-card small{color:var(--rf-muted,#9ba5b1);font-size:12px}
+  .rf-thermal-disk-reading{display:flex;align-items:baseline;justify-content:flex-start;gap:8px;flex-wrap:wrap}
+  .rf-thermal-disk-reading strong{font-size:18px;line-height:1.2;font-variant-numeric:tabular-nums}.rf-thermal-disk-reading span{font-size:12px;color:var(--rf-muted,#9ba5b1)}
+  @media(max-width:540px){.rf-thermal-disk-card .button{margin-left:0}.rf-thermal-disk-header{flex-basis:100%}}
   .rf-thermal-hot strong,.rf-thermal-hot span{color:var(--warn,#ebba66)}
 </style>

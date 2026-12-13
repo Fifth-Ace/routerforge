@@ -170,3 +170,14 @@ test('DNS chart uses actual bucket times and separate count domains', () => {
   assert.equal(countCeiling(rows,['fallbacks','errors','timeouts']),4);
   assert.equal(chartGeometry(rows,'requests',800).length,2);
 });
+
+
+test('chart transition uses timestamp matches and starts appended points from last observation', async()=>{
+ const { chartTransitionPoints }=await import('../src/lib/chart-primitives.js');
+ const prev=[{time:1,x:0,y:20},{time:2,x:100,y:30}];
+ const next=[{time:2,x:0,y:31},{time:3,x:100,y:10}];
+ assert.deepEqual(chartTransitionPoints(prev,next),[{time:2,x:100,y:30},{time:3,x:100,y:30}]);
+ assert.equal(chartTransitionPoints(prev,[{time:4,x:0,y:0}]),null);
+ assert.equal(next[1].y,10);
+ assert.deepEqual(sparkSegments([0,5],['a','b'])[0].points.map(p=>p.time),['a','b']);
+});

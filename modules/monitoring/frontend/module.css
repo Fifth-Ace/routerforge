@@ -195,3 +195,9 @@ body { color: var(--rf-text, var(--text, #f5f7fa)); }
 @media (max-width:350px) {.mon-metrics{grid-template-columns:minmax(0,1fr);}}
 
 .mon-chart-grid .rf-chart:last-child:nth-child(odd){grid-column:1/-1;}
+
+/* MON-UI-02: compact live charts, without changing the shared default card size. */
+.mon-chart-grid {gap:10px;margin-bottom:10px;}
+.mon-metrics {gap:8px;margin-bottom:10px;}
+.mon-metric {padding:10px;gap:4px;}
+.mon-spark {height:20px;}

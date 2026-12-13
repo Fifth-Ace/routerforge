@@ -79,7 +79,7 @@ def main():
       step='MON-UI-01 overview / live charts';print('BROWSER STEP / '+lang+' / '+theme+' / '+step,flush=True)
       page.goto(base+'/index.html?view=system&locale='+lang,wait_until='domcontentloaded')
       expect(page.locator('[data-mon-overview] .mon-metric')).to_have_count(6,timeout=30000)
-      expect(page.locator('[data-mon-charts=system] .rf-chart')).to_have_count(5)
+      expect(page.locator('[data-mon-charts=system] .rf-chart.compact')).to_have_count(5)
       expect(page.locator('[data-mon-overview]')).to_contain_text('65.2%')
       expect(page.locator('[data-mon-overview]')).to_contain_text('61.4 °C')
       expect(page.locator('[data-mon-overview]')).to_contain_text('8.0%')
@@ -112,6 +112,8 @@ def main():
       page.locator('.mon-workspace .module-selector button').nth(2).click()
       expect(page.locator('[data-mon-charts=thermal] .rf-chart')).to_have_count(1,timeout=15000)
       expect(page.locator('.module-thermal-grid')).to_be_visible()
+      expect(page.locator('.rf-thermal-disks')).to_be_visible()
+      assert page.locator('.module-thermal-grid').evaluate("e => Boolean(e.compareDocumentPosition(document.querySelector('.rf-thermal-disks')) & Node.DOCUMENT_POSITION_FOLLOWING)"), 'Drive temperatures must follow SoC/Wi-Fi sensors'
       page.locator('.mon-workspace .module-selector button').nth(3).click()
       expect(page.locator('[data-mon-charts=storage] .rf-chart')).to_have_count(1,timeout=15000)
       expect(page.locator('.rf-doctor-health')).to_be_visible()

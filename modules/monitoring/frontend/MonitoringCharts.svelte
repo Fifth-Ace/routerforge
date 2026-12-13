@@ -1,6 +1,6 @@
 <script>
   import ServerResourceChart from '$lib/components/ServerResourceChart.svelte';
-  import { sparkSegments } from '$lib/chart-primitives.js';
+  import { sparkSegments, animateChartPath } from '$lib/chart-primitives.js';
   import { visibleRows, chartCeilingFor } from './monitoring-history.js';
   import { bytes, fmtDuration } from '$lib/utils.js';
   export let history = {};
@@ -55,9 +55,10 @@
         {#if card.second}<strong class="mon-metric-secondary">{card.second}</strong>{/if}
         <small>{card.detail}</small>
         {#if card.spark}
-          {@const segments = sparkSegments(visibleRows(history[card.key],minutes).map(row=>row[card.spark]))}
+          {@const samples = visibleRows(history[card.key],minutes)}
+          {@const segments = sparkSegments(samples.map(row=>row[card.spark]),samples.map(row=>row.at))}
           <svg class="mon-spark" viewBox="0 0 100 32" preserveAspectRatio="none" role="img" aria-label={card.title}>
-            {#each segments as segment}<path d={segment.line} fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke"/>{#if segment.points.length===1}<circle cx={segment.points[0].x} cy={segment.points[0].y} r="1.5" fill="currentColor"/>{/if}{/each}
+            {#each segments as segment}<path use:animateChartPath={{segment,bottom:32,area:false}} fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke"/>{#if segment.points.length===1}<circle cx={segment.points[0].x} cy={segment.points[0].y} r="1.5" fill="currentColor"/>{/if}{/each}
           </svg>
         {/if}
         {#if card.target}<button class="mon-metric-link" type="button" onclick={()=>selectTab(card.target)}>{ru?'Подробнее':'Details'} ›</button>{/if}
@@ -67,7 +68,7 @@
 {/if}
 <div class="mon-chart-grid" data-mon-charts={tab}>
   {#each models as model (model.key)}
-    <ServerResourceChart rows={model.rows} series={model.series} ceiling={model.ceiling} label={model.label} kind={model.kind} {locale} chartId={'monitor-'+model.key}/>
+    <ServerResourceChart compact rows={model.rows} series={model.series} ceiling={model.ceiling} label={model.label} kind={model.kind} {locale} chartId={'monitor-'+model.key}/>
   {/each}
 </div>
 {#if tab === 'system'}

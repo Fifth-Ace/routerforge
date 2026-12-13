@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte';
+  import { animateChartPath } from '$lib/chart-primitives.js';
   import { WIDGETS, STORAGE_KEY, getWidget, defaultLayout, profileTiles, parseLayout, normalizeLayout, updateSpace, compactReorder, boundedPercent, widgetFor, ACCENTS, spatialOrder, safeExternal, recordHistory, HISTORY_STORAGE_KEY, workspaceHistoryCache, restoreWorkspaceHistory, sameWorkspaceBoot, columnsForWidth, compactTiles, compactLayout, compactResize, moveToCell, metricStats, widgetCategory, panelTrackCount, canExpand, chartDomain, chartGeometry, nearestChartPoint, visualLayout, seedAnchors, moveFree, fitSize, resizeChoice, chartReady, corePreview } from '$lib/workspace.js';
   export let locale='ru';
   export let metrics={};
@@ -180,7 +181,7 @@
       <svg class="rf-ws-chart" viewBox="0 0 240 60" preserveAspectRatio="none" role="img" aria-label={tr('График за текущий сеанс','Current session chart',en)} onpointermove={e=>hover(e,id,parts)} onpointerleave={()=>chartHover=null}>
         <defs>{#each parts as part,i}<linearGradient id={'rf-fill-'+id+'-'+i} x1="0" x2="0" y1="0" y2="1" gradientUnits="objectBoundingBox"><stop offset="0%" stop-color={i?'var(--rf-chart-tx,#a78bfa)':'var(--tile-accent)'} stop-opacity=".26"/><stop offset="100%" stop-color={i?'var(--rf-chart-tx,#a78bfa)':'var(--tile-accent)'} stop-opacity=".025"/></linearGradient>{/each}</defs>
         {#each [2,30,58] as y}<line x1="0" x2="240" y1={y} y2={y} stroke="var(--border)" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"/>{/each}
-        {#each parts as part,i}{#each part as segment}{#if segment.area}<path d={segment.area} fill={'url(#rf-fill-'+id+'-'+i+')'}/>{/if}{#if segment.points.length>1}<path d={segment.line} fill="none" stroke={i?'var(--rf-chart-tx,#a78bfa)':'var(--tile-accent)'} stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>{:else}<circle cx={segment.points[0].x} cy={segment.points[0].y} r="2" fill={i?'var(--rf-chart-tx,#a78bfa)':'var(--tile-accent)'}/>{/if}{/each}{/each}
+        {#each parts as part,i}{#each part as segment}{#if segment.area}<path use:animateChartPath={{segment,bottom:60,area:true}} fill={'url(#rf-fill-'+id+'-'+i+')'}/>{/if}{#if segment.points.length>1}<path use:animateChartPath={{segment,bottom:60,area:false}} fill="none" stroke={i?'var(--rf-chart-tx,#a78bfa)':'var(--tile-accent)'} stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>{:else}<circle cx={segment.points[0].x} cy={segment.points[0].y} r="2" fill={i?'var(--rf-chart-tx,#a78bfa)':'var(--tile-accent)'}/>{/if}{/each}{/each}
         {#if chartHover?.id===id}{@const cursor=chartHover.values.find(Boolean)}{#if cursor}<line x1={cursor.x} x2={cursor.x} y1="0" y2="60" stroke="var(--muted)" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/>{/if}{/if}
       </svg>
       {#if large}<div class="rf-ws-plot-time"><span>{chartTime(domain.start)}</span><span>{chartTime(domain.end)}</span></div>{/if}

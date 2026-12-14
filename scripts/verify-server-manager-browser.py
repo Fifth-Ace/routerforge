@@ -139,7 +139,7 @@ def browser_test(build, chrome, work):
             elif action=='tasks':data=copy.deepcopy(model['backup_tasks'])
             elif action=='scheduler-status':data={'enabled':False,'active':False,'installed':False}
             elif action=='task-save':
-                assert a['spec']['profile']=='fixture-store' and a['spec']['id']=='fixture-new' and a['spec']['mode']=='config',a
+                assert a['spec']=={'id':'fixture-new','profile':'fixture-store','mode':'config','paths':[],'sqlite':[],'postgresql':[],'mysql':[],'schedule':'manual','retention':{'last':1,'hourly':0,'daily':0,'weekly':0,'monthly':0}},a
                 data=dict(a['spec'],identity='c'*32,schedule_since=0);model['backup_tasks'].append(copy.deepcopy(data))
             elif action=='runs':data=copy.deepcopy(model['backup_runs'])
             elif action=='run':
@@ -757,9 +757,20 @@ def browser_test(build, chrome, work):
                                 backup.get_by_role('button',name='Новое задание' if locale=='ru' else 'New task',exact=True).click()
                                 backup.get_by_label('Имя задания' if locale=='ru' else 'Task ID',exact=True).fill('fixture-new')
                                 backup.get_by_label('Что сохраняем' if locale=='ru' else 'Backup scope',exact=True).select_option('config')
-                                backup.get_by_role('button',name='Сохранить задание' if locale=='ru' else 'Save task',exact=True).click()
-                                expect(backup.get_by_text('fixture-new',exact=True)).to_be_visible(timeout=20000)
-                                backup.locator('.rb-panel').filter(has=backup.get_by_text('fixture-task',exact=True)).get_by_role('button',name='Создать копию' if locale=='ru' else 'Create backup',exact=True).click()
+                                task_form=backup.locator('form.rb-form')
+                                expect(task_form).to_have_count(1)
+                                expect(task_form.locator('[name=id]')).to_have_value('fixture-new')
+                                expect(task_form.locator('[name=profile]')).to_have_value('fixture-store')
+                                expect(task_form.locator('[name=mode]')).to_have_value('config')
+                                save_task=backup.get_by_role('button',name='Сохранить задание' if locale=='ru' else 'Save task',exact=True)
+                                expect(save_task).to_be_enabled();save_task.click()
+                                try:
+                                    expect(backup.get_by_text('fixture-new',exact=True)).to_be_visible(timeout=20000)
+                                    assert model['backup_calls'].count('task-save')==1,model['backup_calls']
+                                except Exception:
+                                    print('W49C_TASK_SAVE_DIAGNOSTIC:',json.dumps({'rpc_actions':model['backup_calls'],'url':page.url,'panel':backup.inner_text(timeout=3000)},ensure_ascii=False),flush=True)
+                                    raise
+                                backup.locator('.rb-panel').filter(has=page.get_by_text('fixture-task',exact=True)).get_by_role('button',name='Создать копию' if locale=='ru' else 'Create backup',exact=True).click()
                                 assert 'start' not in model['backup_calls']
                                 backup.get_by_role('button',name='Подтвердить' if locale=='ru' else 'Confirm',exact=True).click()
                                 expect(backup.get_by_text('50.0%',exact=False)).to_be_visible(timeout=20000)
@@ -848,6 +859,12 @@ def browser_test(build, chrome, work):
                                 expect(transfer.get_by_role('alert')).to_contain_text('CATALOG_CHANGED_REFRESH_REQUIRED',timeout=15000);assert next(d for d in model['foundation']['devices'] if d['id']==did)['name']=='Imported VPS'
                                 transfer.get_by_role('button',name='Закрыть перенос' if locale=='ru' else 'Close transfer',exact=True).click();assert model['mutations'][before:]==['preview','save','preview']
                                 print('W47_CATALOG_TRANSFER: PASS / '+locale+' / '+transport,flush=True)
+                            except Exception:
+                                try:
+                                    page.screenshot(path=str(work/f'workspace-fail-{locale}-{transport}.png'),full_page=True)
+                                    (work/f'workspace-fail-{locale}-{transport}.json').write_text(json.dumps({'url':page.url,'backup_calls':model.get('backup_calls',[]),'errors':errors,'transport':transport_errors},ensure_ascii=False),encoding='utf-8')
+                                except Exception:pass
+                                raise
                             finally:
                                 page.goto('about:blank');origin=BASE_URL;model['secure']=False;model['local_http']=False
                         model.update(secure=True,local_http=False,mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7,credential_actions=[],profile_revision='',ssh_fixture_id=sshc['id'])

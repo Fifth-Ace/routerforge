@@ -114,7 +114,7 @@ func handler(store catalogueReader, monitors ...*monitor) http.Handler {
 			m.doctor.action(store, w, r)
 			return
 		}
-		if r.Method == http.MethodGet && (r.URL.EscapedPath() == "/v1/terminal/ws" || r.URL.EscapedPath() == "/v1/sftp/ws" || r.URL.EscapedPath() == "/v1/proxy/ws" || r.URL.EscapedPath() == "/v1/backup/ws" || r.URL.EscapedPath() == "/v1/backup-credentials/ws") && trust != nil {
+		if trust != nil && ((r.Method == http.MethodPost && r.URL.EscapedPath() == "/v1/backup/download") || (r.Method == http.MethodGet && (r.URL.EscapedPath() == "/v1/terminal/ws" || r.URL.EscapedPath() == "/v1/sftp/ws" || r.URL.EscapedPath() == "/v1/proxy/ws" || r.URL.EscapedPath() == "/v1/backup/ws" || r.URL.EscapedPath() == "/v1/backup-credentials/ws"))) {
 			m.remoteTerminal(trust, store, w, r)
 			return
 		}

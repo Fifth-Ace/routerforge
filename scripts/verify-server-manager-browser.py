@@ -136,9 +136,40 @@ def browser_test(build, chrome, work):
         query=urllib.parse.parse_qs(urllib.parse.urlsplit(ws.url).query)
         assert model.get('secure') and query['connectionId']==[model['ssh_fixture_id']] and query['etag']==['fixture-etag'],query
         assert model.get('profile_revision')
+        transfer={}
         def message(value):
+            if value=='ping':return
+            if isinstance(value,bytes):
+                assert transfer.get('mode')=='upload' and 0<len(value)<=16384
+                transfer['data'].extend(value)
+                n=len(transfer['data']);assert n<=transfer['size']
+                if n%1048576==0 or n==transfer['size']:
+                    ws.send(json.dumps({'state':'ack','size':n}))
+                if n==transfer['size']:
+                    assert bytes(transfer['data'])==model['portable_wire']
+                    model['portable_catalog'].append(dict(model['portable_catalog'][0],id='f'*32))
+                    ws.send(json.dumps({'state':'closed','error':''}))
+                return
+            if value=='ack':
+                assert transfer.get('mode')=='download'
+                wire=model['portable_wire'];start=transfer['sent']
+                if start==len(wire):ws.send(json.dumps({'state':'closed','error':''}));return
+                end=min(start+1048576,len(wire))
+                for offset in range(start,end,16384):ws.send(wire[offset:min(offset+16384,end)])
+                transfer['sent']=end;return
             a=json.loads(value);action=a['action'];model.setdefault('backup_calls',[]).append(action)
-            if action=='capabilities': data={'schema':1,'configuration':1,'restic_available':True,'nas_management':1,'nas_tools':{'smb':True,'nfs':True},'bare_metal_restore':False}
+            if action=='capabilities': data={'schema':1,'configuration':1,'restic_available':True,'nas_management':1,'nas_tools':{'smb':True,'nfs':True},'bare_metal_restore':False,'portable_rff':2,'portable_storage':1,'portable_ready':True}
+            elif action=='portable-list':
+                assert a['storage'] in ('server','nas:nas-fixture'),a
+                data=copy.deepcopy([x for x in model['portable_catalog'] if x['storage']==a['storage']])
+            elif action=='portable-export-start':
+                assert '/backup-credentials/ws?' in ws.url
+                assert a=={'action':'portable-export-start','profile':'fixture-store','snapshot':'a'*64,'compression':'balanced','key':None,'storage':'nas:nas-fixture'},a
+                data={'id':'9'*32,'state':'running','operation':'portable-export','profile':'fixture-store','storage':a['storage'],'created':ago()}
+                model['backup_runs'].insert(0,copy.deepcopy(data));model['portable_export_pending']=True
+            elif action=='portable-import':
+                assert '/backup-credentials/ws?' in ws.url and a=={'action':'portable-import','size':len(model['portable_wire']),'key':None,'storage':'nas:nas-fixture'}
+                transfer.update(mode='upload',size=a['size'],data=bytearray());ws.send(json.dumps({'state':'ready','size':a['size']}));return
             elif action=='profiles':data=[{'id':'fixture-store','repository':'/srv/backups','backend':'local','mount':None}]+([copy.deepcopy(model['backup_nas'])] if model.get('backup_nas') else [])
             elif action=='tasks':data=copy.deepcopy(model['backup_tasks'])
             elif action=='profile-add':
@@ -152,7 +183,10 @@ def browser_test(build, chrome, work):
             elif action=='runs':data=copy.deepcopy(model['backup_runs'])
             elif action=='run':
                 data=next(x for x in model['backup_runs'] if x['id']==a['id'])
-                if model.get('backup_finish') and data['state']=='running':data.update(state='success',result_snapshot='a'*64,progress={'percent_done':1,'bytes_done':1024,'total_bytes':1024})
+                if data['operation']=='portable-export' and model.get('portable_export_pending'):
+                    model['portable_export_pending']=False;data.update(state='success',result_archive='e'*32)
+                    model['portable_catalog']=[{'id':'e'*32,'bytes':len(model['portable_wire']),'snapshot':{'time':ago()},'format':{'profile':'balanced','encrypted':False},'storage':'nas:nas-fixture'}]
+                elif model.get('backup_finish') and data['state']=='running':data.update(state='success',result_snapshot='a'*64,progress={'percent_done':1,'bytes_done':1024,'total_bytes':1024})
                 data=copy.deepcopy(data)
             elif action=='start':
                 assert a=={'action':'start','task':'fixture-task'} and not model['backup_runs'],a
@@ -237,6 +271,12 @@ def browser_test(build, chrome, work):
             return
         model['calls'].append(path)
         status=200;v={}
+        if path=='/api/modules/server-manager/backup/download':
+            assert method=='POST' and model.get('secure')
+            q=urllib.parse.parse_qs(urllib.parse.urlsplit(url).query);assert q['connectionId']==[model['ssh_fixture_id']] and q['etag']==['fixture-etag'],q
+            assert urllib.parse.parse_qs(r.request.post_data)=={'id':['e'*32],'storage':['nas:nas-fixture']}
+            model['backup_calls'].append('portable-download')
+            r.fulfill(status=200,headers={'Content-Type':'application/octet-stream','Content-Disposition':'attachment; filename="server-'+'e'*32+'.rff"','Content-Length':str(len(model['portable_wire']))},body=model['portable_wire']);return
         if path=='/api/live-service':
             items=model.get('live_items',[])
             if method=='POST':
@@ -784,7 +824,7 @@ def browser_test(build, chrome, work):
                                 model['software_package_enabled']=False
                                 print('W410_APT_CATALOG_AND_UPDATE: PASS / '+locale+' / '+transport,flush=True)
                                 # W4.9C: independent backup workspace, task configuration, durable job and isolated restore.
-                                model['backup_calls']=[];model['backup_runs']=[];model['backup_finish']=False;model['backup_nas']=None
+                                model['backup_calls']=[];model['backup_runs']=[];model['backup_finish']=False;model['backup_nas']=None;model['portable_catalog']=[];model['portable_wire']=b'RFRFF\n'+bytes(range(256))*8193
                                 model['backup_tasks']=[{'id':'fixture-task','profile':'fixture-store','mode':'config','schedule':'manual','paths':[],'retention':{'last':1}}]
                                 row.get_by_role('button',name='Резервное копирование' if locale=='ru' else 'Backup Center',exact=True).click()
                                 backup=row.locator('.rf-remote-backup');create=backup.get_by_role('button',name='Создать копию' if locale=='ru' else 'Create backup',exact=True)
@@ -851,6 +891,30 @@ def browser_test(build, chrome, work):
                                 else:
                                     expect(add).to_be_disabled()
                                     assert 'profile-add' not in model['backup_calls']
+                                # Portable workflow: NAS selection, background worker, native download and import.
+                                backup.get_by_role('button',name='Снимки' if locale=='ru' else 'Snapshots',exact=True).click()
+                                portable=backup.get_by_role('button',name='Создать RFF' if locale=='ru' else 'Create RFF',exact=True)
+                                if transport=='https':
+                                    expect(portable).to_be_enabled(timeout=20000);portable.click()
+                                    form=backup.locator('form.rb-form');form.get_by_role('checkbox').uncheck();form.locator('select[name=storage]').select_option('nas:nas-fixture')
+                                    form.get_by_role('button',name='Продолжить' if locale=='ru' else 'Continue',exact=True).click()
+                                    expect(backup.get_by_text('e'*32,exact=True)).to_be_visible(timeout=20000)
+                                    # Explicitly disable the Chromium-only picker; native download must still work.
+                                    page.evaluate("()=>{window.showSaveFilePicker=undefined;}")
+                                    with page.expect_download(timeout=30000) as event:
+                                        backup.get_by_role('button',name='Скачать на компьютер' if locale=='ru' else 'Download to computer',exact=True).click()
+                                    download=event.value;assert download.suggested_filename=='server-'+'e'*32+'.rff'
+                                    import hashlib
+                                    assert hashlib.sha256(Path(download.path()).read_bytes()).hexdigest()==hashlib.sha256(model['portable_wire']).hexdigest()
+                                    backup.get_by_role('button',name='Импортировать RFF' if locale=='ru' else 'Import RFF',exact=True).click()
+                                    form=backup.locator('form.rb-form');form.locator('input[type=file]').set_input_files({'name':'portable.rff','mimeType':'application/octet-stream','buffer':model['portable_wire']})
+                                    form.get_by_role('button',name='Продолжить' if locale=='ru' else 'Continue',exact=True).click()
+                                    expect(backup.get_by_text('f'*32,exact=True)).to_be_visible(timeout=30000)
+                                    assert model['backup_calls'].count('portable-export-start')==1 and model['backup_calls'].count('portable-import')==1 and model['backup_calls'].count('portable-download')==1
+                                else:
+                                    expect(portable).to_be_disabled(timeout=20000)
+                                    assert 'portable-export-start' not in model['backup_calls']
+                                print('W411_PORTABLE_BROWSER: PASS / '+locale+' / '+transport,flush=True)
                                 backup.get_by_role('button',name='Закрыть бэкапы' if locale=='ru' else 'Close backups',exact=True).click();expect(backup).to_have_count(0)
                                 print('W411_NAS_UI: PASS / '+locale+' / '+transport,flush=True)
                                 print('W49C_BACKUP_WORKSPACE: PASS / '+locale+' / '+transport,flush=True)

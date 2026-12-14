@@ -250,9 +250,30 @@ func (m *monitor) remoteTerminal(h *hostTrust, store catalogueReader, w http.Res
 	}
 	// URL.Query silently drops malformed fields; parse explicitly below.
 	parsed, err := parseTerminalQuery(r.URL.RawQuery)
-	if err != nil || !terminalUpgrade(r) {
+	download := r.Method == http.MethodPost && r.URL.EscapedPath() == "/v1/backup/download"
+	if err != nil || (!download && !terminalUpgrade(r)) {
 		fail(400, "TERMINAL_REQUEST_INVALID")
 		return
+	}
+	var downloadRequest []byte
+	var archiveID string
+	if download {
+		// Bounded form fields, no key or path from the browser.
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		if r.ParseForm() != nil || len(r.PostForm) != 2 || len(r.PostForm["id"]) != 1 || len(r.PostForm["storage"]) != 1 {
+			fail(400, "RFF_REQUEST_INVALID")
+			return
+		}
+		archiveID = r.PostForm.Get("id")
+		downloadRequest, _ = json.Marshal(map[string]string{"action": "portable-download", "id": archiveID, "storage": r.PostForm.Get("storage")})
+		if _, _, ok := portableRequest(downloadRequest); !ok {
+			fail(400, "RFF_REQUEST_INVALID")
+			return
+		}
+		if err := http.NewResponseController(w).SetWriteDeadline(time.Time{}); err != nil {
+			fail(500, "RFF_STREAM_UNAVAILABLE")
+			return
+		}
 	}
 	id := parsed.id
 	slot, helper := id, "--ssh-terminal-helper"
@@ -264,6 +285,8 @@ func (m *monitor) remoteTerminal(h *hostTrust, store catalogueReader, w http.Res
 		slot, helper = id+"/backup", "--backup-helper"
 	} else if r.URL.EscapedPath() == "/v1/backup-credentials/ws" {
 		slot, helper = id+"/backup", "--backup-credentials-helper"
+	} else if download {
+		slot, helper = id+"/backup-download", "--backup-credentials-helper"
 	}
 	if !takeTerminal(slot) {
 		fail(429, "TERMINAL_BUSY")
@@ -311,7 +334,7 @@ func (m *monitor) remoteTerminal(h *hostTrust, store catalogueReader, w http.Res
 		return
 	}
 	hijacker, ok := w.(http.Hijacker)
-	if !ok {
+	if !download && !ok {
 		fail(500, "TERMINAL_UPGRADE_UNAVAILABLE")
 		return
 	}
@@ -321,7 +344,13 @@ func (m *monitor) remoteTerminal(h *hostTrust, store catalogueReader, w http.Res
 		return
 	}
 	defer clear(raw)
-	ctx, cancel := context.WithTimeout(r.Context(), terminalLifetime)
+	var ctx context.Context
+	var cancel context.CancelFunc
+	if helper == "--backup-credentials-helper" {
+		ctx, cancel = context.WithCancel(r.Context())
+	} else {
+		ctx, cancel = context.WithTimeout(r.Context(), terminalLifetime)
+	}
 	defer cancel()
 	handshakeTimer := time.AfterFunc(16*time.Second, cancel)
 	defer handshakeTimer.Stop()
@@ -365,18 +394,6 @@ func (m *monitor) remoteTerminal(h *hostTrust, store catalogueReader, w http.Res
 	}
 	clear(raw)
 	in.Profile = nil
-	conn, rw, err := hijacker.Hijack()
-	if err != nil {
-		return
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Time{})
-	stop := context.AfterFunc(ctx, func() { _ = conn.Close(); _ = stdin.Close() })
-	defer stop()
-	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	if _, err = fmt.Fprintf(rw, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", terminalAccept(r.Header.Get("Sec-WebSocket-Key"))); err != nil || rw.Flush() != nil {
-		return
-	}
 	// Periodically fail closed if catalogue, pinned key, profile or vault key
 	// changes. All files are atomically replaced; no credential is decrypted here.
 	go func() {
@@ -396,6 +413,47 @@ func (m *monitor) remoteTerminal(h *hostTrust, store catalogueReader, w http.Res
 			}
 		}
 	}()
+	if download {
+		first, e := readTerminalState(stdout)
+		if e != nil || ctx.Err() != nil || first.State != "connected" {
+			fail(502, "RFF_SSH_CONNECTION_FAILED")
+			return
+		}
+		latest, e := store.Get()
+		current, se := m.sealTerminal(h, id)
+		if e != nil || se != nil || latest.Current.ETag != parsed.etag || current != seal {
+			fail(409, "CATALOG_CHANGED")
+			return
+		}
+		unlock()
+		if !handshakeTimer.Stop() || ctx.Err() != nil {
+			fail(502, "RFF_SSH_CONNECTION_FAILED")
+			return
+		}
+		started, e := portableHTTPDownload(w, stdout, stdin, downloadRequest, archiveID)
+		if e != nil {
+			if started {
+				panic(http.ErrAbortHandler)
+			}
+			w.Header().Del("Content-Length")
+			w.Header().Del("Content-Disposition")
+			fail(502, "RFF_DOWNLOAD_FAILED_OR_INTEGRITY_ERROR")
+		}
+		return
+	}
+	conn, rw, err := hijacker.Hijack()
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Time{})
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close(); _ = stdin.Close() })
+	defer stop()
+	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	if _, err = fmt.Fprintf(rw, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", terminalAccept(r.Header.Get("Sec-WebSocket-Key"))); err != nil || rw.Flush() != nil {
+		return
+	}
+
 	go func() { _, _ = io.Copy(stdin, deadlineTerminalReader{rw.Reader, conn}); _ = stdin.Close(); cancel() }()
 	first, err := readTerminalState(stdout)
 	if err != nil || ctx.Err() != nil {

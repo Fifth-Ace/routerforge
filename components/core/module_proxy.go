@@ -263,8 +263,9 @@ func securedModuleProxy(auth *authManager) http.HandlerFunc {
 			writeModuleJSON(w, http.StatusOK, map[string]any{"local_access": routerForgeTrustedLAN(r) && serverManagerAccessAllowed(auth, r), "local_http": serverManagerLocalHTTP(r) && serverManagerAccessAllowed(auth, r)})
 			return
 		}
-		if serverManagerTerminalRequest(r) {
-			if r.URL.EscapedPath() == "/api/modules/server-manager/backup-credentials/ws" && !serverManagerProtectedOrigin(r, func(*http.Request) bool { return false }) {
+		if serverManagerTerminalRequest(r) || serverManagerPortableDownload(r) {
+			longTransfer := r.URL.EscapedPath() == "/api/modules/server-manager/backup-credentials/ws" || serverManagerPortableDownload(r)
+			if longTransfer && !serverManagerProtectedOrigin(r, func(*http.Request) bool { return false }) {
 				writeModuleJSON(w, http.StatusForbidden, map[string]any{"error": "BACKUP_CREDENTIALS_HTTPS_REQUIRED"})
 				return
 			}
@@ -274,7 +275,13 @@ func securedModuleProxy(auth *authManager) http.HandlerFunc {
 			}
 			// An upgraded connection must not outlive an external login. The
 			// reverse proxy closes its upstream on context cancellation.
-			ctx, cancel := context.WithTimeout(r.Context(), 30*time.Minute)
+			var ctx context.Context
+			var cancel context.CancelFunc
+			if longTransfer {
+				ctx, cancel = context.WithCancel(r.Context())
+			} else {
+				ctx, cancel = context.WithTimeout(r.Context(), 30*time.Minute)
+			}
 			defer cancel()
 			if auth.requiredFor(r) {
 				go func() {
@@ -810,6 +817,10 @@ func serverManagerDoctorRequest(r *http.Request) bool {
 	return r.Method == http.MethodPost && r.URL.EscapedPath() == "/api/modules/server-manager/network-doctor" && r.URL.RawQuery == "" && !r.URL.ForceQuery
 }
 
+func serverManagerPortableDownload(r *http.Request) bool {
+	return r.Method == http.MethodPost && r.URL.EscapedPath() == "/api/modules/server-manager/backup/download"
+}
+
 func serverManagerProtectedWrite(r *http.Request) bool {
-	return rfsCredentialWrite(r) || sshHostTrustWrite(r) || sshCredentialWrite(r) || serverManagerManualCheck(r) || serverManagerDoctorRequest(r)
+	return serverManagerPortableDownload(r) || rfsCredentialWrite(r) || sshHostTrustWrite(r) || sshCredentialWrite(r) || serverManagerManualCheck(r) || serverManagerDoctorRequest(r)
 }

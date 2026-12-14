@@ -809,7 +809,13 @@ func localSFTPHelper(mode ...string) error {
 	}
 	clear(raw)
 	w := &terminalWriter{out: os.Stdout}
-	ctx, cancel := context.WithTimeout(context.Background(), terminalLifetime)
+	var ctx context.Context
+	var cancel context.CancelFunc
+	if len(mode) > 0 && mode[0] == "backup-credentials" {
+		ctx, cancel = context.WithCancel(context.Background())
+	} else {
+		ctx, cancel = context.WithTimeout(context.Background(), terminalLifetime)
+	}
 	defer cancel()
 	dialCtx, stop := context.WithTimeout(ctx, 5*time.Second)
 	defer stop()
@@ -1035,11 +1041,22 @@ func validBackupRPC(raw []byte, credentialRoute bool) bool {
 		return false
 	}
 	a, ok := m["action"].(string)
-	if !ok || (a == "profile-add") != credentialRoute {
+	if !ok {
+		return false
+	}
+	if a == "portable-export-start" {
+		_, _, valid := portableRequest(raw)
+		return credentialRoute && valid
+	}
+	if a == "portable-list" && len(m) == 2 {
+		storage, ok := m["storage"].(string)
+		return !credentialRoute && ok && portableStorage(storage)
+	}
+	if (a == "profile-add") != credentialRoute {
 		return false
 	}
 	keys := map[string][]string{
-		"capabilities": {}, "profiles": {}, "tasks": {}, "inventory": {}, "runs": {}, "history": {}, "scheduler-status": {},
+		"capabilities": {}, "profiles": {}, "tasks": {}, "inventory": {}, "runs": {}, "history": {}, "scheduler-status": {}, "portable-list": {},
 		"snapshots": {"profile"}, "run": {"id"}, "start": {"task"}, "check": {"profile"}, "restore": {"profile", "snapshot"}, "cancel": {"id"},
 		"task-save": {"spec"}, "profile-add": {"spec"}, "scheduler-set": {"enabled"}, "retention-preview": {"task"},
 	}
@@ -1103,6 +1120,11 @@ func serveRFSBackup(ctx context.Context, conn net.Conn, client *ssh.Client, r io
 		return e
 	}
 	defer clear(raw)
+	if op == 1 && credentials {
+		if action, size, ok := portableRequest(raw); ok && action != "portable-export-start" {
+			return servePortableBackup(ctx, conn, client, r, w, raw, action, size)
+		}
+	}
 	if op != 1 || !validBackupRPC(raw, credentials) {
 		return w.state("error", "BACKUP_REQUEST_INVALID")
 	}

@@ -138,9 +138,13 @@ def browser_test(build, chrome, work):
         assert model.get('profile_revision')
         def message(value):
             a=json.loads(value);action=a['action'];model.setdefault('backup_calls',[]).append(action)
-            if action=='capabilities': data={'schema':1,'configuration':1,'restic_available':True,'bare_metal_restore':False}
-            elif action=='profiles':data=[{'id':'fixture-store','repository':'/srv/backups','backend':'local','mount':None}]
+            if action=='capabilities': data={'schema':1,'configuration':1,'restic_available':True,'nas_management':1,'nas_tools':{'smb':True,'nfs':True},'bare_metal_restore':False}
+            elif action=='profiles':data=[{'id':'fixture-store','repository':'/srv/backups','backend':'local','mount':None}]+([copy.deepcopy(model['backup_nas'])] if model.get('backup_nas') else [])
             elif action=='tasks':data=copy.deepcopy(model['backup_tasks'])
+            elif action=='profile-add':
+                assert '/backup-credentials/ws?' in ws.url,'NAS_CREDENTIAL_ROUTE_REQUIRED'
+                spec=a['spec'];assert spec=={'id':'nas-fixture','backend':'smb','repository':'//nas.example/backups','mount':'rfs-fixture','password':'fixture-restic','initialize':True,'credentials':{'username':'fixture-user','password':'fixture-smb','domain':''}},'NAS_SPEC_MISMATCH'
+                data={'id':spec['id'],'backend':'local','repository':'/mnt/routerforge-server/nas-fixture/rfs-fixture','mount':'/mnt/routerforge-server/nas-fixture','nas':{'backend':'smb','source':'//nas.example/backups','folder':'rfs-fixture'}};model['backup_nas']=copy.deepcopy(data)
             elif action=='scheduler-status':data={'enabled':False,'active':False,'installed':False}
             elif action=='task-save':
                 assert a['spec']=={'id':'fixture-new','profile':'fixture-store','mode':'config','paths':[],'sqlite':[],'postgresql':[],'mysql':[],'schedule':'manual','retention':{'last':1,'hourly':0,'daily':0,'weekly':0,'monthly':0}},a
@@ -780,7 +784,7 @@ def browser_test(build, chrome, work):
                                 model['software_package_enabled']=False
                                 print('W410_APT_CATALOG_AND_UPDATE: PASS / '+locale+' / '+transport,flush=True)
                                 # W4.9C: independent backup workspace, task configuration, durable job and isolated restore.
-                                model['backup_calls']=[];model['backup_runs']=[];model['backup_finish']=False
+                                model['backup_calls']=[];model['backup_runs']=[];model['backup_finish']=False;model['backup_nas']=None
                                 model['backup_tasks']=[{'id':'fixture-task','profile':'fixture-store','mode':'config','schedule':'manual','paths':[],'retention':{'last':1}}]
                                 row.get_by_role('button',name='Резервное копирование' if locale=='ru' else 'Backup Center',exact=True).click()
                                 backup=row.locator('.rf-remote-backup');create=backup.get_by_role('button',name='Создать копию' if locale=='ru' else 'Create backup',exact=True)
@@ -816,6 +820,39 @@ def browser_test(build, chrome, work):
                                 expect(backup.get_by_text('/var/lib/routerforge-server/backup-engine/restores/fixture',exact=False)).to_be_visible(timeout=20000)
                                 assert model['backup_calls'].count('start')==1 and model['backup_calls'].count('restore')==1
                                 backup.get_by_role('button',name='Закрыть бэкапы' if locale=='ru' else 'Close backups',exact=True).click();expect(backup).to_have_count(0)
+                                row.get_by_role('button',name='Резервное копирование' if locale=='ru' else 'Backup Center',exact=True).click()
+                                backup=row.locator('.rf-remote-backup')
+                                storage=backup.get_by_role('button',name='Хранилища' if locale=='ru' else 'Storage',exact=True)
+                                expect(storage).to_be_enabled(timeout=20000);storage.click()
+                                add=backup.get_by_role('button',name='Подключить хранилище' if locale=='ru' else 'Connect storage',exact=True)
+                                if transport=='https':
+                                    expect(add).to_be_enabled(timeout=20000);add.click()
+                                    form=backup.locator('form.rb-form')
+                                    form.get_by_label('Имя хранилища' if locale=='ru' else 'Repository ID',exact=True).fill('nas-fixture')
+                                    form.get_by_label('Тип' if locale=='ru' else 'Backend',exact=True).select_option('smb')
+                                    form.get_by_label('Адрес репозитория' if locale=='ru' else 'Repository address',exact=True).fill('//nas.example/backups')
+                                    form.get_by_label('Каталог репозитория внутри NAS' if locale=='ru' else 'Repository directory within NAS',exact=True).fill('rfs-fixture')
+                                    form.get_by_label('Пользователь SMB' if locale=='ru' else 'SMB username',exact=True).fill('fixture-user')
+                                    form.get_by_label('Пароль SMB' if locale=='ru' else 'SMB password',exact=True).fill('fixture-smb')
+                                    form.get_by_label('Пароль Restic' if locale=='ru' else 'Restic password',exact=True).fill('fixture-restic')
+                                    form.get_by_label('Повтор пароля' if locale=='ru' else 'Repeat password',exact=True).fill('fixture-restic')
+                                    form.locator('input[type=checkbox]').check()
+                                    form.get_by_role('button',name='Подключить' if locale=='ru' else 'Connect',exact=True).click()
+                                    try:
+                                        expect(backup.get_by_text('nas-fixture · SMB',exact=True)).to_be_visible(timeout=20000)
+                                        assert model['backup_calls'].count('profile-add')==1
+                                    except Exception:
+                                        # Only fixture action names and UI alert text; do not dump credential payloads or input values.
+                                        print('W411_NAS_DIAGNOSTIC:',json.dumps({'rpc_actions':model['backup_calls'],'alert':backup.get_by_role('alert').all_text_contents(),'form_open':form.count()},ensure_ascii=False),flush=True)
+                                        raise
+                                    assert 'fixture-smb' not in backup.inner_text() and 'fixture-restic' not in backup.inner_text()
+                                    backup.get_by_role('button',name='Обновить' if locale=='ru' else 'Refresh',exact=True).click()
+                                    expect(backup.get_by_text('nas-fixture · SMB',exact=True)).to_be_visible(timeout=20000)
+                                else:
+                                    expect(add).to_be_disabled()
+                                    assert 'profile-add' not in model['backup_calls']
+                                backup.get_by_role('button',name='Закрыть бэкапы' if locale=='ru' else 'Close backups',exact=True).click();expect(backup).to_have_count(0)
+                                print('W411_NAS_UI: PASS / '+locale+' / '+transport,flush=True)
                                 print('W49C_BACKUP_WORKSPACE: PASS / '+locale+' / '+transport,flush=True)
                                 print('W47S_SOFTWARE_INVENTORY: PASS / '+locale+' / '+transport,flush=True)
                                 print('W45F_REMOTE_SFTP_FIXTURE: PASS / '+locale+' / '+transport,flush=True)

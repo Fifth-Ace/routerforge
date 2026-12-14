@@ -167,7 +167,7 @@ def browser_test(build, chrome, work):
                 for offset in range(start,end,16384):ws.send(wire[offset:min(offset+16384,end)])
                 transfer['sent']=end;return
             a=json.loads(value);action=a['action'];model.setdefault('backup_calls',[]).append(action)
-            if action=='capabilities': data={'schema':1,'configuration':1,'restic_available':True,'sftp_management':1,'nas_management':1,'nas_tools':{'smb':True,'nfs':True},'bare_metal_restore':False,'portable_rff':2,'portable_storage':1,'portable_ready':True,**({'direct_rff':1} if model.get('backup_direct') else {})}
+            if action=='capabilities': data={'schema':1,'configuration':1,'restic_available':True,'sftp_management':1,'nas_management':1,'nas_tools':{'smb':True,'nfs':True},'bare_metal_restore':False,'portable_rff':2,'portable_storage':1,'portable_ready':True,**({'direct_rff':1,'full_server_capture':1} if model.get('backup_direct') else {})}
             elif action=='portable-list':
                 assert a['storage'] in ('server','nas:nas-fixture'),a
                 data=copy.deepcopy([x for x in model['portable_catalog'] if x['storage']==a['storage']])
@@ -196,7 +196,7 @@ def browser_test(build, chrome, work):
                     assert spec=={'id':'rff-fixture','backend':'local','repository':'/srv/rff','mount':None,'password':'','initialize':True,'credentials':None,'format':'rff'},spec
                     data={'id':spec['id'],'backend':'local','repository':spec['repository'],'mount':None,'format':'rff'};model['backup_rff']=copy.deepcopy(data)
                 elif spec['backend']=='sftp':
-                    assert spec=={'id':'sftp-fixture','backend':'sftp','repository':'/Backups/Restic','mount':None,'password':'fixture-restic','initialize':True,'credentials':{'host':'nas.example','port':22022,'username':'fixture-user','auth':'password','secret':'fixture-sftp','fingerprint':'SHA256:'+'A'*43}},'SFTP_SPEC_MISMATCH'
+                    assert spec=={'id':'DSNAS','backend':'sftp','repository':'/Backups/Restic','mount':None,'password':'fixture-restic','initialize':True,'credentials':{'host':'nas.example','port':22022,'username':'fixture-user','auth':'password','secret':'fixture-sftp','fingerprint':'SHA256:'+'A'*43}},'SFTP_SPEC_MISMATCH'
                     data={'id':spec['id'],'backend':'sftp','repository':'sftp:rfs-fixture:/Backups/Restic','mount':None,'sftp':{'host':'nas.example','port':22022,'username':'fixture-user','auth':'password','fingerprint':'SHA256:'+'A'*43}};model['backup_sftp']=copy.deepcopy(data)
                 else:
                     assert spec=={'id':'nas-fixture','backend':'smb','repository':'//nas.example/backups','mount':'rfs-fixture','password':'fixture-restic','initialize':True,'credentials':{'username':'fixture-user','password':'fixture-smb','domain':''}},'NAS_SPEC_MISMATCH'
@@ -204,7 +204,7 @@ def browser_test(build, chrome, work):
             elif action=='scheduler-status':data={'enabled':False,'active':False,'installed':False}
             elif action=='task-save':
                 if a['spec'].get('format')=='rff':
-                    assert a['spec']=={'id':'rff-task','profile':'rff-fixture','mode':'config','paths':[],'sqlite':[],'postgresql':[],'mysql':[],'schedule':'daily','retention':{'last':7},'format':'rff','compression':'maximum','encrypted':False,'key':None,'max_age_days':0},a
+                    assert a['spec']=={'id':'FULL','profile':'rff-fixture','mode':'full','paths':[],'sqlite':[],'postgresql':[],'mysql':[],'schedule':'daily','retention':{'last':7},'format':'rff','compression':'maximum','encrypted':False,'key':None,'max_age_days':0},a
                     assert '/backup/ws?' in ws.url
                 else:
                     assert a['spec']=={'id':'fixture-new','profile':'fixture-store','mode':'config','paths':[],'sqlite':[],'postgresql':[],'mysql':[],'schedule':'manual','retention':{'last':1,'hourly':0,'daily':0,'weekly':0,'monthly':0}},a
@@ -943,19 +943,20 @@ def browser_test(build, chrome, work):
                                 expect(backup.get_by_text('nas-fixture · SMB',exact=True)).to_be_visible(timeout=20000)
                                 # Managed SFTP: nonstandard port, confirmed host key, directory browse, no manual alias.
                                 add.click();form=backup.locator('form.rb-form');expect(backup.locator('dialog.rf-settings-dialog[open]')).to_have_count(1)
-                                form.get_by_label('Имя хранилища' if locale=='ru' else 'Repository ID',exact=True).fill('sftp-fixture')
+                                form.get_by_label('Имя хранилища' if locale=='ru' else 'Repository ID',exact=True).fill('DSNAS')
                                 form.get_by_label('Тип' if locale=='ru' else 'Backend',exact=True).select_option('sftp')
                                 form.locator('input[name=sftpHost]').fill('nas.example');form.locator('input[name=sftpPort]').fill('22022')
+                                assert form.locator('[name=id]').evaluate("el=>el.validity.valid&&!el.matches(':user-invalid')&&el.getAttribute('aria-invalid')!=='true'")
                                 form.locator('input[name=sftpUser]').fill('fixture-user');form.locator('input[name=sftpSecret]').fill('fixture-sftp')
                                 form.get_by_role('button',name='Проверить сервер' if locale=='ru' else 'Check server',exact=True).click()
                                 trust=form.locator('input[name=sftpTrust]');expect(trust).to_be_visible(timeout=20000);trust.check();expect(form.locator('select[name=sftpFingerprint]')).to_have_count(0)
                                 form.get_by_role('button',name='Проверить и открыть каталог' if locale=='ru' else 'Test connection and browse',exact=True).click()
                                 folder=form.get_by_role('button',name='Backups',exact=True);expect(folder).to_be_visible(timeout=20000);folder.click()
                                 expect(form.get_by_role('button',name='Server',exact=True)).to_be_visible(timeout=20000)
-                                form.locator('input[name=repository]').fill('/Backups/Restic')
+                                form.locator('input[name=repository]').fill('/Backups//Restic/')
                                 form.locator('input[name=password]').fill('fixture-restic');form.locator('input[name=repeat]').fill('fixture-restic')
                                 form.locator('input[name=initialize]').check();form.get_by_role('button',name='Подключить' if locale=='ru' else 'Connect',exact=True).click()
-                                expect(backup.get_by_text('sftp-fixture · SFTP',exact=True)).to_be_visible(timeout=20000)
+                                expect(backup.get_by_text('DSNAS · SFTP',exact=True)).to_be_visible(timeout=20000)
                                 assert 'fixture-sftp' not in backup.inner_text() and 'fixture-restic' not in backup.inner_text()
                                 assert model['backup_calls'].count('sftp-probe')==1 and model['backup_calls'].count('sftp-browse')==2
                                 # Portable workflow: NAS selection, background worker, native download and import.
@@ -991,12 +992,14 @@ def browser_test(build, chrome, work):
                                 expect(backup.get_by_text('rff-fixture · '+('Локальное' if locale=='ru' else 'Local'),exact=True)).to_be_visible(timeout=20000)
                                 backup.locator('nav.rb-tabs').get_by_role('button',name='Задания' if locale=='ru' else 'Tasks',exact=True).click()
                                 backup.get_by_role('button',name='Новое задание' if locale=='ru' else 'New task',exact=True).click();form=backup.locator('form.rb-form')
-                                form.locator('[name=id]').fill('rff-task');form.locator('[name=profile]').select_option('rff-fixture');form.locator('[name=mode]').select_option('config');form.locator('[name=schedule]').select_option('daily')
+                                form.locator('[name=id]').fill('FULL');form.locator('[name=profile]').select_option('rff-fixture');form.locator('[name=mode]').select_option('full');form.locator('[name=schedule]').select_option('daily')
+                                assert form.locator('[name=id]').evaluate("el=>el.validity.valid&&!el.matches(':user-invalid')&&el.getAttribute('aria-invalid')!=='true'")
+                                expect(form.locator('[name=paths]')).to_have_count(0)
                                 expect(form.locator('[name=format]')).to_have_value('rff');expect(form.locator('[name=keep]')).to_have_value('7');expect(form.locator('[name=rff-encrypted]')).not_to_be_checked()
                                 form.locator('[name=compression]').select_option('maximum')
                                 form.locator('[name=rff-encrypted]').check();expect(form.locator('[name=rff-key]')).to_be_visible();form.locator('[name=rff-encrypted]').uncheck();expect(form.locator('[name=rff-key]')).to_have_count(0)
                                 form.get_by_role('button',name='Сохранить задание' if locale=='ru' else 'Save task',exact=True).click()
-                                expect(backup.get_by_text('rff-task',exact=True)).to_be_visible(timeout=20000)
+                                expect(backup.get_by_text('FULL',exact=True)).to_be_visible(timeout=20000)
                                 print('W411_DIRECT_RFF_UI: PASS / '+locale+' / '+transport,flush=True)
 
                                 backup.get_by_role('button',name='Закрыть бэкапы' if locale=='ru' else 'Close backups',exact=True).click();expect(backup).to_have_count(0)

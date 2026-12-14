@@ -175,6 +175,20 @@ func TestW49CBackupRPCGuard(t *testing.T) {
 	if !validBackupRPC([]byte(`{"action":"profile-add","spec":{"id":"nas"}}`), true) || validBackupRPC([]byte(`{"action":"capabilities"}`), true) {
 		t.Fatal("credentials route boundary")
 	}
+	probe := []byte(`{"action":"sftp-probe","spec":{"host":"nas.example","port":22022}}`)
+	browse := []byte(`{"action":"sftp-browse","spec":{"credentials":{"host":"nas.example","secret":"fixture"},"path":"/"}}`)
+	if !validBackupRPC(probe, false) || validBackupRPC(probe, true) || !validBackupRPC(browse, true) || validBackupRPC(browse, false) {
+		t.Fatal("managed SFTP credential route boundary")
+	}
+	keyTask := []byte(`{"action":"task-save","spec":{"id":"app","format":"rff","encrypted":true,"key":"` + strings.Repeat("a", 64) + `"}}`)
+	if validBackupRPC(keyTask, false) || !validBackupRPC(keyTask, true) {
+		t.Fatal("RFF task key route")
+	}
+	pin := []byte(`{"action":"rff-pin","storage":"nas:dsnas","id":"` + strings.Repeat("a", 32) + `"}`)
+	if !validBackupRPC(pin, false) || validBackupRPC(pin, true) || validBackupRPC([]byte(`{"action":"rff-delete","storage":"nas:../x","id":"bad"}`), false) {
+		t.Fatal("RFF rotation RPC boundary")
+	}
+
 	if validBackupRPC(bytes.Repeat([]byte("x"), proxyRPCRequestLimit+1), false) {
 		t.Fatal("oversized request accepted")
 	}

@@ -1052,13 +1052,39 @@ func validBackupRPC(raw []byte, credentialRoute bool) bool {
 		storage, ok := m["storage"].(string)
 		return !credentialRoute && ok && portableStorage(storage)
 	}
-	if (a == "profile-add") != credentialRoute {
+	if a == "rff-pin" || a == "rff-unpin" || a == "rff-delete" {
+		storage, sok := m["storage"].(string)
+		id, iok := m["id"].(string)
+		if credentialRoute || len(m) != 3 || !sok || !portableStorage(storage) || !iok || len(id) != 32 || strings.ToLower(id) != id {
+			return false
+		}
+		_, err := hex.DecodeString(id)
+		return err == nil
+	}
+	secretRoute := a == "profile-add" || a == "sftp-browse"
+	if a == "task-save" {
+		spec, ok := m["spec"].(map[string]any)
+		if !ok {
+			return false
+		}
+		if key := spec["key"]; key != nil {
+			v, ok := key.(string)
+			if !ok || len(v) != 64 || spec["format"] != "rff" || spec["encrypted"] != true {
+				return false
+			}
+			if _, err := hex.DecodeString(v); err != nil {
+				return false
+			}
+			secretRoute = true
+		}
+	}
+	if secretRoute != credentialRoute {
 		return false
 	}
 	keys := map[string][]string{
 		"capabilities": {}, "profiles": {}, "tasks": {}, "inventory": {}, "runs": {}, "history": {}, "scheduler-status": {}, "portable-list": {},
 		"snapshots": {"profile"}, "run": {"id"}, "start": {"task"}, "check": {"profile"}, "restore": {"profile", "snapshot"}, "cancel": {"id"},
-		"task-save": {"spec"}, "profile-add": {"spec"}, "scheduler-set": {"enabled"}, "retention-preview": {"task"},
+		"task-save": {"spec"}, "profile-add": {"spec"}, "sftp-probe": {"spec"}, "sftp-browse": {"spec"}, "scheduler-set": {"enabled"}, "retention-preview": {"task"},
 	}
 	fields, ok := keys[a]
 	if !ok || len(m) != len(fields)+1 {

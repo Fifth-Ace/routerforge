@@ -265,10 +265,6 @@ func securedModuleProxy(auth *authManager) http.HandlerFunc {
 		}
 		if serverManagerTerminalRequest(r) || serverManagerPortableDownload(r) {
 			longTransfer := r.URL.EscapedPath() == "/api/modules/server-manager/backup-credentials/ws" || serverManagerPortableDownload(r)
-			if longTransfer && !serverManagerProtectedOrigin(r, func(*http.Request) bool { return false }) {
-				writeModuleJSON(w, http.StatusForbidden, map[string]any{"error": "BACKUP_CREDENTIALS_HTTPS_REQUIRED"})
-				return
-			}
 			if !serverManagerAccessAllowed(auth, r) || !serverManagerProtectedOrigin(r, serverManagerLocalHTTP) {
 				writeModuleJSON(w, http.StatusForbidden, map[string]any{"error": "SSH_HTTPS_ROOT_SESSION_REQUIRED"})
 				return

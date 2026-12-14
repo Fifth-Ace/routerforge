@@ -136,6 +136,7 @@ def browser_test(build, chrome, work):
         query=urllib.parse.parse_qs(urllib.parse.urlsplit(ws.url).query)
         assert model.get('secure') and query['connectionId']==[model['ssh_fixture_id']] and query['etag']==['fixture-etag'],query
         assert model.get('profile_revision')
+        assert urllib.parse.urlsplit(ws.url).scheme==('ws' if model.get('local_http') else 'wss'),ws.url
         transfer={}
         def message(value):
             if value=='ping':return
@@ -862,58 +863,50 @@ def browser_test(build, chrome, work):
                                 backup.get_by_role('button',name='Закрыть бэкапы' if locale=='ru' else 'Close backups',exact=True).click();expect(backup).to_have_count(0)
                                 row.get_by_role('button',name='Резервное копирование' if locale=='ru' else 'Backup Center',exact=True).click()
                                 backup=row.locator('.rf-remote-backup')
-                                storage=backup.get_by_role('button',name='Хранилища' if locale=='ru' else 'Storage',exact=True)
+                                storage=backup.locator('nav.rb-tabs').get_by_role('button',name='Хранилища' if locale=='ru' else 'Storage',exact=True)
                                 expect(storage).to_be_enabled(timeout=20000);storage.click()
                                 add=backup.get_by_role('button',name='Подключить хранилище' if locale=='ru' else 'Connect storage',exact=True)
-                                if transport=='https':
-                                    expect(add).to_be_enabled(timeout=20000);add.click()
-                                    form=backup.locator('form.rb-form')
-                                    form.get_by_label('Имя хранилища' if locale=='ru' else 'Repository ID',exact=True).fill('nas-fixture')
-                                    form.get_by_label('Тип' if locale=='ru' else 'Backend',exact=True).select_option('smb')
-                                    form.get_by_label('Адрес репозитория' if locale=='ru' else 'Repository address',exact=True).fill('//nas.example/backups')
-                                    form.get_by_label('Каталог репозитория внутри NAS' if locale=='ru' else 'Repository directory within NAS',exact=True).fill('rfs-fixture')
-                                    form.get_by_label('Пользователь SMB' if locale=='ru' else 'SMB username',exact=True).fill('fixture-user')
-                                    form.get_by_label('Пароль SMB' if locale=='ru' else 'SMB password',exact=True).fill('fixture-smb')
-                                    form.get_by_label('Пароль Restic' if locale=='ru' else 'Restic password',exact=True).fill('fixture-restic')
-                                    form.get_by_label('Повтор пароля' if locale=='ru' else 'Repeat password',exact=True).fill('fixture-restic')
-                                    form.locator('input[type=checkbox]').check()
-                                    form.get_by_role('button',name='Подключить' if locale=='ru' else 'Connect',exact=True).click()
-                                    try:
-                                        expect(backup.get_by_text('nas-fixture · SMB',exact=True)).to_be_visible(timeout=20000)
-                                        assert model['backup_calls'].count('profile-add')==1
-                                    except Exception:
-                                        # Only fixture action names and UI alert text; do not dump credential payloads or input values.
-                                        print('W411_NAS_DIAGNOSTIC:',json.dumps({'rpc_actions':model['backup_calls'],'alert':backup.get_by_role('alert').all_text_contents(),'form_open':form.count()},ensure_ascii=False),flush=True)
-                                        raise
-                                    assert 'fixture-smb' not in backup.inner_text() and 'fixture-restic' not in backup.inner_text()
-                                    backup.get_by_role('button',name='Обновить' if locale=='ru' else 'Refresh',exact=True).click()
+                                expect(add).to_be_enabled(timeout=20000);add.click()
+                                form=backup.locator('form.rb-form')
+                                form.get_by_label('Имя хранилища' if locale=='ru' else 'Repository ID',exact=True).fill('nas-fixture')
+                                form.get_by_label('Тип' if locale=='ru' else 'Backend',exact=True).select_option('smb')
+                                form.get_by_label('Адрес репозитория' if locale=='ru' else 'Repository address',exact=True).fill('//nas.example/backups')
+                                form.get_by_label('Каталог репозитория внутри NAS' if locale=='ru' else 'Repository directory within NAS',exact=True).fill('rfs-fixture')
+                                form.get_by_label('Пользователь SMB' if locale=='ru' else 'SMB username',exact=True).fill('fixture-user')
+                                form.get_by_label('Пароль SMB' if locale=='ru' else 'SMB password',exact=True).fill('fixture-smb')
+                                form.get_by_label('Пароль Restic' if locale=='ru' else 'Restic password',exact=True).fill('fixture-restic')
+                                form.get_by_label('Повтор пароля' if locale=='ru' else 'Repeat password',exact=True).fill('fixture-restic')
+                                form.locator('input[type=checkbox]').check()
+                                form.get_by_role('button',name='Подключить' if locale=='ru' else 'Connect',exact=True).click()
+                                try:
                                     expect(backup.get_by_text('nas-fixture · SMB',exact=True)).to_be_visible(timeout=20000)
-                                else:
-                                    expect(add).to_be_disabled()
-                                    assert 'profile-add' not in model['backup_calls']
+                                    assert model['backup_calls'].count('profile-add')==1
+                                except Exception:
+                                    # Only fixture action names and UI alert text; do not dump credential payloads or input values.
+                                    print('W411_NAS_DIAGNOSTIC:',json.dumps({'rpc_actions':model['backup_calls'],'alert':backup.get_by_role('alert').all_text_contents(),'form_open':form.count()},ensure_ascii=False),flush=True)
+                                    raise
+                                assert 'fixture-smb' not in backup.inner_text() and 'fixture-restic' not in backup.inner_text()
+                                backup.get_by_role('button',name='Обновить' if locale=='ru' else 'Refresh',exact=True).click()
+                                expect(backup.get_by_text('nas-fixture · SMB',exact=True)).to_be_visible(timeout=20000)
                                 # Portable workflow: NAS selection, background worker, native download and import.
                                 backup.get_by_role('button',name='Снимки' if locale=='ru' else 'Snapshots',exact=True).click()
                                 portable=backup.get_by_role('button',name='Создать RFF' if locale=='ru' else 'Create RFF',exact=True)
-                                if transport=='https':
-                                    expect(portable).to_be_enabled(timeout=20000);portable.click()
-                                    form=backup.locator('form.rb-form');form.get_by_role('checkbox').uncheck();form.locator('select[name=storage]').select_option('nas:nas-fixture')
-                                    form.get_by_role('button',name='Продолжить' if locale=='ru' else 'Continue',exact=True).click()
-                                    expect(backup.get_by_text('e'*32,exact=True)).to_be_visible(timeout=20000)
-                                    # Explicitly disable the Chromium-only picker; native download must still work.
-                                    page.evaluate("()=>{window.showSaveFilePicker=undefined;}")
-                                    with page.expect_download(timeout=30000) as event:
-                                        backup.get_by_role('button',name='Скачать на компьютер' if locale=='ru' else 'Download to computer',exact=True).click()
-                                    download=event.value;assert download.suggested_filename=='server-'+'e'*32+'.rff'
-                                    import hashlib
-                                    assert hashlib.sha256(Path(download.path()).read_bytes()).hexdigest()==hashlib.sha256(model['portable_wire']).hexdigest()
-                                    backup.get_by_role('button',name='Импортировать RFF' if locale=='ru' else 'Import RFF',exact=True).click()
-                                    form=backup.locator('form.rb-form');form.locator('input[type=file]').set_input_files({'name':'portable.rff','mimeType':'application/octet-stream','buffer':model['portable_wire']})
-                                    form.get_by_role('button',name='Продолжить' if locale=='ru' else 'Continue',exact=True).click()
-                                    expect(backup.get_by_text('f'*32,exact=True)).to_be_visible(timeout=30000)
-                                    assert model['backup_calls'].count('portable-export-start')==1 and model['backup_calls'].count('portable-import')==1 and model['backup_calls'].count('portable-download')==1
-                                else:
-                                    expect(portable).to_be_disabled(timeout=20000)
-                                    assert 'portable-export-start' not in model['backup_calls']
+                                expect(portable).to_be_enabled(timeout=20000);portable.click()
+                                form=backup.locator('form.rb-form');form.get_by_role('checkbox').uncheck();form.locator('select[name=storage]').select_option('nas:nas-fixture')
+                                form.get_by_role('button',name='Продолжить' if locale=='ru' else 'Continue',exact=True).click()
+                                expect(backup.get_by_text('e'*32,exact=True)).to_be_visible(timeout=20000)
+                                # Explicitly disable the Chromium-only picker; native download must still work.
+                                page.evaluate("()=>{window.showSaveFilePicker=undefined;}")
+                                with page.expect_download(timeout=30000) as event:
+                                    backup.get_by_role('button',name='Скачать на компьютер' if locale=='ru' else 'Download to computer',exact=True).click()
+                                download=event.value;assert download.suggested_filename=='server-'+'e'*32+'.rff'
+                                import hashlib
+                                assert hashlib.sha256(Path(download.path()).read_bytes()).hexdigest()==hashlib.sha256(model['portable_wire']).hexdigest()
+                                backup.get_by_role('button',name='Импортировать RFF' if locale=='ru' else 'Import RFF',exact=True).click()
+                                form=backup.locator('form.rb-form');form.locator('input[type=file]').set_input_files({'name':'portable.rff','mimeType':'application/octet-stream','buffer':model['portable_wire']})
+                                form.get_by_role('button',name='Продолжить' if locale=='ru' else 'Continue',exact=True).click()
+                                expect(backup.get_by_text('f'*32,exact=True)).to_be_visible(timeout=30000)
+                                assert model['backup_calls'].count('portable-export-start')==1 and model['backup_calls'].count('portable-import')==1 and model['backup_calls'].count('portable-download')==1
                                 print('W411_PORTABLE_BROWSER: PASS / '+locale+' / '+transport,flush=True)
                                 backup.get_by_role('button',name='Закрыть бэкапы' if locale=='ru' else 'Close backups',exact=True).click();expect(backup).to_have_count(0)
                                 print('W411_NAS_UI: PASS / '+locale+' / '+transport,flush=True)

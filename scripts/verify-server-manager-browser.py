@@ -541,7 +541,7 @@ def browser_test(build, chrome, work):
                         click('Проверки','Checks');expect(nas.locator('.rf-network-row')).to_have_count(4)
                         click('Подключения','Connections');expect(nas.get_by_role('button',name='Настроить токен' if locale=='ru' else 'Configure token',exact=True)).to_be_visible()
                         print('W44D2_LAYOUT: PASS / '+locale,flush=True)
-                        click('Настроить токен','Configure token');expect(pane.get_by_role('heading',name='Токен RFS' if locale=='ru' else 'RFS token',exact=True)).to_be_visible();expect(pane.locator('input[type=password]')).to_have_count(0);expect(pane.get_by_text('/opt/bin/routerforge-server-manager --rfs-bind fixture-http',exact=True)).to_be_visible();click('Закрыть','Close')
+                        click('Настроить токен','Configure token');expect(pane.get_by_role('heading',name='Токен RFS' if locale=='ru' else 'RFS token',exact=True)).to_be_visible();dlg=pane.locator('dialog.rf-settings-dialog[open]');expect(dlg).to_have_count(1);assert dlg.evaluate('(x)=>x.matches(\":modal\")');assert dlg.evaluate('(x)=>{const r=x.getBoundingClientRect();return r.top>=0&&r.left>=0&&r.bottom<=innerHeight+1&&r.right<=innerWidth+1;}');expect(pane.locator('input[type=password]')).to_have_count(0);expect(pane.get_by_text('/opt/bin/routerforge-server-manager --rfs-bind fixture-http',exact=True)).to_be_visible();page.keyboard.press('Escape');expect(dlg).to_have_count(0);page.set_viewport_size({'width':390,'height':844});click('Настроить токен','Configure token');expect(dlg).to_have_count(1);assert dlg.evaluate('(x)=>{const r=x.getBoundingClientRect();return r.top>=0&&r.left>=0&&r.bottom<=innerHeight+1&&r.right<=innerWidth+1;}');click('Закрыть','Close');expect(dlg).to_have_count(0);page.set_viewport_size({'width':1280,'height':900})
                         assert len(model['mutations'])==start_mutations+11,model['mutations']
                         click('← Все серверы','← All servers');expect(pane.locator('.rf-overview')).to_be_visible()
                         model['foundation']['connections'][0]['adapterId']='http';model['polling']=False;model['generation']+=1;refresh.click();expect(pane.get_by_text('HTTP(S)',exact=True)).to_be_visible(timeout=15000)
@@ -942,7 +942,7 @@ def browser_test(build, chrome, work):
                                 backup.locator(':scope > header.rb-head').get_by_role('button',name='Обновить' if locale=='ru' else 'Refresh',exact=True).click()
                                 expect(backup.get_by_text('nas-fixture · SMB',exact=True)).to_be_visible(timeout=20000)
                                 # Managed SFTP: nonstandard port, confirmed host key, directory browse, no manual alias.
-                                add.click();form=backup.locator('form.rb-form')
+                                add.click();form=backup.locator('form.rb-form');expect(backup.locator('dialog.rf-settings-dialog[open]')).to_have_count(1)
                                 form.get_by_label('Имя хранилища' if locale=='ru' else 'Repository ID',exact=True).fill('sftp-fixture')
                                 form.get_by_label('Тип' if locale=='ru' else 'Backend',exact=True).select_option('sftp')
                                 form.locator('input[name=sftpHost]').fill('nas.example');form.locator('input[name=sftpPort]').fill('22022')

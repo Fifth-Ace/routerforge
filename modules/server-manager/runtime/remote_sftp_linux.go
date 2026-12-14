@@ -856,9 +856,25 @@ func validProxyRPC(raw []byte) bool {
 	switch a.Op {
 	case "inventory", "list", "software-inventory", "software-check-updates", "software-update-plan", "software-update-status", "software-package-status":
 		return a.Action == "" && a.Name == "" && len(a.Profile) == 0 && a.Token == "" && !a.Confirm && !a.AckFullReload && !a.AckPublicListener
-	case "software-package-start":
-		return false // W4.8-S: no package mutations, including older RFS peers
-	case "software-package-plan", "software-package-reconcile":
+	case "software-apt-catalog":
+		if len(a.Profile) != 0 || a.Token != "" || a.Confirm || a.AckFullReload || a.AckPublicListener || len(a.Name) > 64 || len(a.Action) == 0 || len(a.Action) > 4 {
+			return false
+		}
+		for _, c := range a.Name {
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || strings.ContainsRune("+.-:", c)) {
+				return false
+			}
+		}
+		if len(a.Action) > 1 && a.Action[0] == '0' {
+			return false
+		}
+		for _, c := range a.Action {
+			if c < '0' || c > '9' {
+				return false
+			}
+		}
+		return true
+	case "software-package-start", "software-package-plan", "software-package-reconcile":
 		if a.Action != "" || len(a.Profile) != 0 || a.AckFullReload || a.AckPublicListener {
 			return false
 		}
@@ -866,7 +882,7 @@ func validProxyRPC(raw []byte) bool {
 			return a.Name == "" && a.Token == "" && a.Confirm
 		}
 		switch a.Name {
-		case "nginx", "nginx-common", "nginx-core", "nginx-full", "caddy", "haproxy":
+		case "nginx", "nginx-common", "nginx-core", "nginx-full", "caddy", "haproxy", "restic":
 		default:
 			return false
 		}
@@ -879,11 +895,22 @@ func validProxyRPC(raw []byte) bool {
 		_, e := hex.DecodeString(a.Token)
 		return a.Action == "" && a.Name == "" && len(a.Profile) == 0 && len(a.Token) == 64 && e == nil && a.Token == strings.ToLower(a.Token) && a.Confirm && !a.AckFullReload && !a.AckPublicListener
 	case "software-journal", "software-apt-plan":
-		if len(a.Name) < 1 || len(a.Name) > 120 || a.Name[0] < 'a' || a.Name[0] > 'z' || a.Action != "" || len(a.Profile) != 0 || a.Token != "" || a.Confirm || a.AckFullReload || a.AckPublicListener {
+		if len(a.Name) < 1 || len(a.Name) > 120 || (!(a.Name[0] >= 'a' && a.Name[0] <= 'z') && !(a.Op == "software-apt-plan" && a.Name[0] >= '0' && a.Name[0] <= '9')) || a.Action != "" || len(a.Profile) != 0 || a.Token != "" || a.Confirm || a.AckFullReload || a.AckPublicListener {
 			return false
 		}
+		if a.Op == "software-apt-plan" && strings.Contains(a.Name, ":") {
+			parts := strings.Split(a.Name, ":")
+			if len(parts) != 2 || parts[0] == "" || len(parts[1]) == 0 || len(parts[1]) > 32 {
+				return false
+			}
+			for i, c := range parts[1] {
+				if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || i > 0 && c == '-') {
+					return false
+				}
+			}
+		}
 		for _, c := range a.Name {
-			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '.' || c == '+') {
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '.' || c == '+' || c == ':' && a.Op == "software-apt-plan") {
 				return false
 			}
 		}

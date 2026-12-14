@@ -63,7 +63,8 @@ def browser_test(build, chrome, work):
                 if package_job and package_job['phase']=='queued':model['software_package_reopened']=True
                 data['inventory']['packageEngineVersion']=1
                 data['inventory']['packageAvailable']=True
-                data['inventory']['packageInstallEnabled']=False
+                data['inventory']['packageInstallEnabled']=bool(model.get('software_package_enabled'))
+                data['inventory']['aptCatalogVersion']=1
                 data['inventory']['packageJob']=copy.deepcopy(package_job)
                 if job:
                     data['inventory']['rows']=[r for r in data['inventory']['rows'] if r['name']!='RouterForge Server']
@@ -74,7 +75,7 @@ def browser_test(build, chrome, work):
                     if item['name']=='3x-ui':item['services'][0]['journal']=True
                     if item['name']=='Nginx':
                         item['packages'][0]['preview']=True
-                        item['packages'][0]['installSupported']=False
+                        item['packages'][0]['installSupported']=bool(model.get('software_package_enabled'))
                         item['adapter']={'method':'apt','versionSource':'dpkg','components':[]}
                         if package_job and package_job['phase']=='applied':item['packages'][0].update(installed='1.3',candidate='1.3',update='current_cache',preview=False,installSupported=False)
                         item['services']=[{'name':'nginx.service','state':'active','substate':'running','enablement':'enabled','journal':True,'actions':['stop','restart']}]
@@ -91,6 +92,9 @@ def browser_test(build, chrome, work):
                 assert model['software_update_job']['phase']=='queued'
                 if model.get('software_update_reopened'):model['software_update_job']['phase']='applied';model['software_update_job']['updatedAt']=2
                 data={'update':copy.deepcopy(model['software_update_job'])}
+            elif op=='software-apt-catalog':
+                assert a=={'op':op,'action':'0'},a
+                data={'aptCatalog':{'schemaVersion':1,'page':0,'pageSize':40,'total':2,'rows':[{'name':'bash','installed':'5.1','candidate':'5.2','architecture':'amd64','update':'available_cache','preview':True,'installSupported':False},{'name':'nginx','installed':'1.2','candidate':'1.3','architecture':'amd64','update':'available_cache','preview':True,'installSupported':bool(model.get('software_package_enabled'))}],'skipped':0,'cacheAvailable':True,'updateSource':'local_apt_cache'}}
             elif op=='software-package-plan':
                 assert a=={'op':op,'name':'nginx'},a
                 data={'packagePlan':{'name':'nginx','installed':'1.2','candidate':'1.3','architecture':'amd64','changes':[{'operation':'Inst','package':'nginx'}],'service':'nginx.service','serviceState':'active','expiresAt':int(__import__('time').time())+600,'token':'f'*64,'disruptive':True,'rollbackAutomatic':False}}
@@ -108,8 +112,8 @@ def browser_test(build, chrome, work):
                 assert a=={'op':op,'name':'x-ui.service'},a
                 data={'journal':{'name':'x-ui.service','text':'fixture journal entry','limited':True,'sensitive':True}}
             elif op=='software-apt-plan':
-                assert a=={'op':op,'name':'nginx'},a
-                data={'aptPlan':{'name':'nginx','installed':'1.2','candidate':'1.3','changes':[{'operation':'Inst','package':'nginx'}],'simulationOnly':True}}
+                assert a in ({'op':op,'name':'nginx'},{'op':op,'name':'bash'}),a
+                name=a['name'];data={'aptPlan':{'name':name,'installed':'1.2' if name=='nginx' else '5.1','candidate':'1.3' if name=='nginx' else '5.2','changes':[{'operation':'Inst','package':name}],'simulationOnly':True}}
             elif op=='software-service-plan':
                 assert a=={'op':op,'name':'nginx.service','action':'restart'},a
                 data={'servicePlan':{'name':'nginx.service','action':'restart','state':'active','substate':'running','expiresAt':int(__import__('time').time())+120,'token':'c'*64,'disruptive':True,'configCheck':True,'applied':False}}
@@ -748,6 +752,33 @@ def browser_test(build, chrome, work):
                                 print('W47SA_PACKAGE_UPDATE_AND_HISTORY: PASS / PREBETA READ-ONLY + LEGACY JOB / '+locale+' / '+transport,flush=True)
                                 software.get_by_role('button',name='Закрыть приложения' if locale=='ru' else 'Close software',exact=True).click();expect(software).to_have_count(0)
                                 assert [a['op'] for a in model['proxy_requests'][before:] if a['op'] not in ('software-update-status','software-package-status')]==['software-inventory','software-journal','software-apt-plan','software-service-plan','software-service-apply','software-inventory','software-check-updates','software-update-plan','software-update-start','software-inventory','software-inventory','software-inventory','software-inventory'],model['proxy_requests'][before:]
+                                # W4.10: enumerate all packages and explicitly run a supported update.
+                                model['software_package_enabled']=True;model['software_package_job']=None;model['software_package_reopened']=False
+                                before_apt=len(model['proxy_requests'])
+                                row.get_by_role('button',name='Software Manager',exact=True).click()
+                                software=row.locator('.rf-remote-software')
+                                catalog=software.locator('[data-apt-catalog]');expect(catalog).to_be_visible(timeout=20000);catalog.locator('summary').click()
+                                catalog.get_by_role('button',name='Показать пакеты' if locale=='ru' else 'Show packages',exact=True).click()
+                                expect(catalog.get_by_text('bash',exact=True)).to_be_visible(timeout=20000)
+                                expect(catalog.get_by_role('button',name='Установить обновление bash' if locale=='ru' else 'Install update bash',exact=True)).to_have_count(0)
+                                catalog.get_by_role('button',name='План APT bash' if locale=='ru' else 'APT plan bash',exact=True).click()
+                                details=software.get_by_role('region',name='Операция приложения' if locale=='ru' else 'Software operation',exact=True)
+                                expect(details.get_by_text('5.1 → 5.2',exact=True)).to_be_visible(timeout=20000)
+                                details.get_by_role('button',name='Закрыть сведения' if locale=='ru' else 'Close details',exact=True).click()
+                                catalog.get_by_role('button',name='Установить обновление nginx' if locale=='ru' else 'Install update nginx',exact=True).click()
+                                pkg=software.get_by_role('region',name='Обновление пакета' if locale=='ru' else 'Package update',exact=True)
+                                expect(pkg.get_by_text('nginx · 1.2 → 1.3',exact=True)).to_be_visible(timeout=20000)
+                                assert not any(a['op']=='software-package-start' for a in model['proxy_requests'][before_apt:])
+                                pkg.get_by_role('checkbox').check()
+                                pkg.get_by_role('button',name='Начать обновление пакета' if locale=='ru' else 'Start package update',exact=True).click()
+                                expect(pkg.get_by_role('status')).to_have_text('В очереди' if locale=='ru' else 'Queued',timeout=20000)
+                                software.get_by_role('button',name='Закрыть приложения' if locale=='ru' else 'Close software',exact=True).click();expect(software).to_have_count(0)
+                                row.get_by_role('button',name='Software Manager',exact=True).click();software=row.locator('.rf-remote-software');pkg=software.get_by_role('region',name='Обновление пакета' if locale=='ru' else 'Package update',exact=True)
+                                expect(pkg.get_by_role('status')).to_have_text('Обновлено' if locale=='ru' else 'Updated',timeout=20000)
+                                assert [a['op'] for a in model['proxy_requests'][before_apt:]].count('software-package-start')==1
+                                software.get_by_role('button',name='Закрыть приложения' if locale=='ru' else 'Close software',exact=True).click();expect(software).to_have_count(0)
+                                model['software_package_enabled']=False
+                                print('W410_APT_CATALOG_AND_UPDATE: PASS / '+locale+' / '+transport,flush=True)
                                 # W4.9C: independent backup workspace, task configuration, durable job and isolated restore.
                                 model['backup_calls']=[];model['backup_runs']=[];model['backup_finish']=False
                                 model['backup_tasks']=[{'id':'fixture-task','profile':'fixture-store','mode':'config','schedule':'manual','paths':[],'retention':{'last':1}}]

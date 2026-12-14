@@ -218,9 +218,14 @@ def browser_test(build, chrome, work):
                 elif model.get('backup_finish') and data['state']=='running':data.update(state='success',result_snapshot='a'*64,progress={'percent_done':1,'bytes_done':1024,'total_bytes':1024})
                 data=copy.deepcopy(data)
             elif action=='start':
-                assert a=={'action':'start','task':'fixture-task'} and not model['backup_runs'],a
-                data={'id':'b'*32,'state':'running','operation':'backup','profile':'fixture-store','task':{'id':'fixture-task'},'created':ago(),'progress':{'percent_done':.5,'bytes_done':512,'total_bytes':1024}}
-                model['backup_runs']=[copy.deepcopy(data)]
+                if a['task']=='FULL':
+                    assert model.get('backup_direct'),a
+                    data={'id':'f'*32,'state':'running','operation':'backup','profile':'rff-fixture','task':{'id':'FULL','format':'rff'},'created':ago(),'progress':{'message_type':'rff_progress','phase':'pack','phases':['prepare','scan','pack','verify','upload','readback','hash','publish','rotate'],'phase_seconds':12,'run_seconds':18,'entries':320,'archive_bytes':1024}}
+                    model['backup_runs'].insert(0,copy.deepcopy(data))
+                else:
+                    assert a=={'action':'start','task':'fixture-task'} and not model['backup_runs'],a
+                    data={'id':'b'*32,'state':'running','operation':'backup','profile':'fixture-store','task':{'id':'fixture-task'},'created':ago(),'progress':{'percent_done':.5,'bytes_done':512,'total_bytes':1024}}
+                    model['backup_runs']=[copy.deepcopy(data)]
             elif action=='snapshots':
                 assert a=={'action':'snapshots','profile':'fixture-store'},a
                 data=[{'id':'a'*64,'time':ago(),'hostname':'fixture-vps','paths':['/etc']}]
@@ -1000,6 +1005,25 @@ def browser_test(build, chrome, work):
                                 form.locator('[name=rff-encrypted]').check();expect(form.locator('[name=rff-key]')).to_be_visible();form.locator('[name=rff-encrypted]').uncheck();expect(form.locator('[name=rff-key]')).to_have_count(0)
                                 form.get_by_role('button',name='Сохранить задание' if locale=='ru' else 'Save task',exact=True).click()
                                 expect(backup.get_by_text('FULL',exact=True)).to_be_visible(timeout=20000)
+                                model['backup_finish']=False
+                                backup.locator('.rb-panel').filter(has=page.get_by_text('FULL',exact=True)).get_by_role('button',name='Создать копию' if locale=='ru' else 'Create backup',exact=True).click()
+                                backup.get_by_role('button',name='Подтвердить' if locale=='ru' else 'Confirm',exact=True).click()
+                                progress=backup.get_by_test_id('rff-phase-progress')
+                                expect(progress.locator('[aria-current=step]')).to_contain_text('Создание и сжатие RFF' if locale=='ru' else 'Creating and compressing RFF',timeout=20000)
+                                expect(progress).to_contain_text('1.0 KiB')
+                                expect(progress.locator('progress')).not_to_have_attribute('value',re.compile('.+'))
+                                model['backup_runs'][0]['progress'].update(phase='upload',bytes_done=512,total_bytes=1024,phase_seconds=3,archive_size=1024)
+                                expect(progress.locator('[aria-current=step]')).to_contain_text('Передача на NAS' if locale=='ru' else 'Uploading to NAS',timeout=20000)
+                                expect(progress).to_contain_text('50.0%')
+                                backup.get_by_role('button',name='Закрыть бэкапы' if locale=='ru' else 'Close backups',exact=True).click();expect(backup).to_have_count(0)
+                                nas.get_by_role('button',name='Резервное копирование' if locale=='ru' else 'Backup Center',exact=True).click()
+                                backup=nas.locator('.rf-remote-backup');progress=backup.get_by_test_id('rff-phase-progress')
+                                expect(progress).to_contain_text('50.0%',timeout=20000)
+                                model['backup_runs'][0].update(state='success',result_archive='f'*32,storage='nas:rff-fixture')
+                                model['backup_runs'][0]['progress'].update(phase='rotate')
+                                backup.locator('nav.rb-tabs').get_by_role('button',name='Операции' if locale=='ru' else 'Operations',exact=True).click()
+                                expect(progress).to_contain_text('Архив сохранён и проверен' if locale=='ru' else 'Archive saved and verified',timeout=20000)
+                                print('W413_RFF_PHASE_PROGRESS: PASS / '+locale+' / '+transport,flush=True)
                                 print('W411_DIRECT_RFF_UI: PASS / '+locale+' / '+transport,flush=True)
 
                                 backup.get_by_role('button',name='Закрыть бэкапы' if locale=='ru' else 'Close backups',exact=True).click();expect(backup).to_have_count(0)

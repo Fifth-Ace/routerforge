@@ -1216,6 +1216,21 @@ def browser_test(build, chrome, work):
                             print('W413_BACKGROUND_POLL_AND_STOP: PASS / '+locale,flush=True)
                             # Unified navigation: overview and tools are mutually exclusive. F5 retains the selected server and backup subtab.
                             nav=nas.locator('nav.rf-workspace-tabs');expect(nav).to_have_count(1)
+                            # Compact desktop shell and icon tabs; same navigation/ARIA contract.
+                            page.set_viewport_size({'width':1920,'height':1080})
+                            expect(nav.locator('button:not(.rf-workspace-expand) svg.rf-tab-icon')).to_have_count(9)
+                            expect(pane.locator('.rf-catalog-ready')).to_be_hidden()
+                            expect(pane.locator('.rf-service>.rf-server-top')).to_be_hidden()
+                            assert nas.evaluate("e=>{const p=e.closest('.rf-server-hub-page');return e.getBoundingClientRect().width>=p.clientWidth-48;}"), 'detail does not use available width'
+                            assert nas.evaluate("e=>e.getBoundingClientRect().top-e.closest('.rf-server-hub-page').getBoundingClientRect().top<85"), 'excessive detail header'
+                            expect(nas.locator('.rf-device-head .rf-head-actions')).to_be_visible()
+                            expect(pane.locator('.rf-dashboard-head .rf-head-actions')).to_have_count(0)
+                            assert nav.evaluate("e=>e.getBoundingClientRect().bottom-e.closest('.rf-server-hub-page').getBoundingClientRect().top<185"), 'tabs too far below module start'
+                            settings_button=nas.locator('.rf-device-head .rf-head-actions').get_by_role('button',name='Настройки' if locale=='ru' else 'Settings',exact=True)
+                            settings_button.click();expect(pane.locator('.rf-service>.rf-server-top')).to_be_visible();settings_button.click();expect(pane.locator('.rf-service>.rf-server-top')).to_be_hidden()
+                            page.screenshot(path=str(work/f'workspace-compact-{locale}.png'),full_page=True)
+                            page.set_viewport_size({'width':390,'height':844});assert nav.evaluate('(e)=>e.scrollWidth<=e.clientWidth+2'), 'icon tab overflow'
+                            page.set_viewport_size({'width':1280,'height':900})
                             nav.get_by_role('button',name='Обзор' if locale=='ru' else 'Overview',exact=True).click();expect(backup).to_be_hidden();expect(nas.locator('.rf-tool-pane:visible')).to_have_count(0)
                             nav.get_by_role('button',name='Резервное копирование' if locale=='ru' else 'Backup Center',exact=True).click();expect(backup).to_be_visible();expect(nas.locator('.rf-metrics')).to_have_count(0)
                             query=urllib.parse.parse_qs(urllib.parse.urlsplit(page.url).query);assert query.get('section')==['backup'] and query.get('backupSection')==['runs'] and query.get('server'),query

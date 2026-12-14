@@ -271,10 +271,27 @@
     return ()=>{clearInterval(timer);clearTimeout(noticeTimer);controller?.abort();manualController?.abort();stopScrollRestore();window.removeEventListener('pagehide',saveScroll);window.removeEventListener('wheel',stopScrollRestore);window.removeEventListener('touchstart',stopScrollRestore);window.removeEventListener('keydown',stopScrollRestore);};
   });
 </script>
+
+{#snippet serverTabIcon(id)}
+  <svg class="rf-tab-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+    {#if id==='overview'}<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>
+    {:else if id==='network'}<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/>
+    {:else if id==='connections'}<path d="M9 3v5m6-5v5M7 8h10v3a5 5 0 0 1-10 0V8Zm5 8v5"/>
+    {:else if id==='journal'}<path d="M3 12h4l3-7 4 14 3-7h4"/>
+    {:else if id==='terminal'}<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/>
+    {:else if id==='files'}<path d="M3 7a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>
+    {:else if id==='proxy'}<rect x="3" y="9" width="5" height="6" rx="1"/><rect x="16" y="3" width="5" height="6" rx="1"/><rect x="16" y="15" width="5" height="6" rx="1"/><path d="M8 12h4V6h4m-4 6v6h4"/>
+    {:else if id==='software'}<path d="m12 3 9 5v8l-9 5-9-5V8l9-5Zm0 10 9-5M12 13 3 8m9 5v8"/>
+    {:else if id==='backup'}<rect x="3" y="3" width="18" height="5" rx="1"/><path d="M5 8v12h14V8m-9 4h4"/>{/if}
+  </svg>
+{/snippet}
+{#snippet serverHeaderActions()}
+  <div class="rf-actions rf-head-actions"><button class="button" type="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy||transferOpen} onclick={refresh}>{tr('Обновить','Refresh')}</button><button type="button" class="button" aria-expanded={settingsOpen} disabled={transferOpen} onclick={()=>settingsOpen=!settingsOpen}>{tr('Настройки','Settings')}</button>{#if state==='ready'&&!selectedDevice&&secureCredentialUI&&!transferOpen}<button type="button" class="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={openTransfer}>{tr('Перенос каталогов','Catalogue transfer')}</button>{/if}{#if state==='ready'&&!selectedDevice&&!transferOpen}<button type="button" class="button primary" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>openEditor('wizard')}>{tr('Добавить сервер','Add server')}</button>{/if}</div>
+{/snippet}
 <svelte:head><title>RouterForge Server</title></svelte:head>
-<div class="page rf-server-hub-page">
-  <div class="rf-dashboard-head"><div><a class="rf-back" href="/integrations">← {tr('Интеграции','Integrations')}</a><h1>{tr('Серверы','Servers')}</h1></div><div class="rf-actions rf-head-actions"><button class="button" type="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy||transferOpen} onclick={refresh}>{tr('Обновить','Refresh')}</button><button type="button" class="button" aria-expanded={settingsOpen} disabled={transferOpen} onclick={()=>settingsOpen=!settingsOpen}>{tr('Настройки','Settings')}</button>{#if state==='ready'&&!selectedDevice&&secureCredentialUI&&!transferOpen}<button type="button" class="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={openTransfer}>{tr('Перенос каталогов','Catalogue transfer')}</button>{/if}{#if state==='ready'&&!selectedDevice&&!transferOpen}<button type="button" class="button primary" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>openEditor('wizard')}>{tr('Добавить сервер','Add server')}</button>{/if}</div></div>
-  <section class="rf-service" class:rf-service-open={settingsOpen||!health}>
+<div class="page rf-server-hub-page" class:rf-server-selected={!!selectedDevice}>
+  <div class="rf-dashboard-head"><div class="rf-header-identity">{#if selectedDevice}<button class="button rf-back-to-servers" type="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={closeDevice}>← {tr('Все серверы','All servers')}</button>{:else}<a class="rf-back" href="/integrations">← {tr('Интеграции','Integrations')}</a>{/if}<h1>{tr('Серверы','Servers')}</h1></div>{#if !selectedDevice}{@render serverHeaderActions()}{/if}</div>
+  <section class="rf-service" class:rf-service-open={settingsOpen||!health} class:rf-service-quiet={!!selectedDevice&&!!health&&!settingsOpen&&(!issue||!!editor||!!credentialEditor)}>
     <div class="rf-server-top"><div class="rf-service-status"><span class="rf-dot" class:live={!!health}></span><span aria-live="polite">{health?tr('Модуль отвечает','Module responding'):service?.installed?(service.disabled?tr('Модуль отключён','Module disabled'):service.service_running?tr('Процесс запущен, API недоступен','Process running, API unavailable'):tr('Модуль остановлен','Module stopped')):service?tr('Модуль не установлен','Module not installed'):tr('Состояние службы неизвестно','Service state unknown')}</span></div>{#if service?.installed}<small>{tr('Автозапуск','Autostart')}: {service.autostart===true?tr('Включён','On'):service.autostart===false?tr('Выключен','Off'):tr('Обновите модуль для независимого управления','Update module for independent control')}</small>{/if}</div>
     {#if settingsOpen || !health}
     {#if service?.installed && service.lifecycle_managed}<div class="rf-actions">
@@ -293,7 +310,7 @@
     {#if state==='ready'}
       {#if transferOpen}<ServerTransfer {locale} allowed={secureCredentialUI} {req} close={closeTransfer} changed={transferChanged}/>{:else}
       {#if !selectedDevice}{#if secureCredentialUI}<details class="rf-server-block" data-software-overview><summary>{tr('Центр обновлений ПО','Software Update Center')} · {softwareOverview.length} {tr('снимков','snapshots')}</summary><p><small>{tr('Последние снимки открытых Software Manager. Неотсканированные серверы не считаются актуальными.','Last snapshots from opened Software Managers. Unscanned servers are not considered up to date.')}</small></p>{#each softwareOverview as snap (snap.id)}<div class="rf-connection"><strong>{snap.deviceName} · {snap.applications} {tr('приложений','apps')}</strong><small>{snap.scannedAt}{snap.truncated?' · '+tr('Неполный список','Truncated'):''}</small>{#each snap.updates as item}<div class="rf-network-row"><span>{item.name}</span><small>{item.packages.map(p=>p.name+' '+p.installed+' → '+p.candidate).join(' · ')}{item.rfs?' · RFS '+item.rfs.slice(0,12):''}</small></div>{:else}<small>{tr('Нет обнаруженных кандидатов в снимке','No candidates detected in snapshot')}</small>{/each}<button class="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>openDevice(snap.deviceId)}>{tr('Открыть сервер','Open server')}</button></div>{:else}<small>{tr('Откройте Software Manager нужных серверов для сбора снимков.','Open Software Manager on the desired servers to collect snapshots.')}</small>{/each}</details>{/if}<div class="rf-overview"><div><small>{tr('Всего','Total')}</small><strong>{data.devices.length}</strong></div><div><small>{tr('Доступно','Online')}</small><strong class="rf-online">{counts.online||0}</strong></div><div><small>{tr('Требуют внимания','Need attention')}</small><strong>{(counts.mixed||0)+(counts.offline||0)+(counts.attention||0)}</strong></div><div><small>{tr('Нет данных / выключено','No data / off')}</small><strong>{(counts.unknown||0)+(counts.paused||0)}</strong></div></div>
-      <div class="rf-toolbar"><label class="rf-server-search"><span>{tr('Поиск','Search')}</span><input class="rfu-control" bind:value={query} placeholder={tr('Имя, тип, тег','Name, kind, tag')}/></label></div>{:else}<div class="rf-detail-nav"><button class="button" type="button" disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={closeDevice}>← {tr('Все серверы','All servers')}</button></div>{/if}
+      <div class="rf-toolbar"><label class="rf-server-search"><span>{tr('Поиск','Search')}</span><input class="rfu-control" bind:value={query} placeholder={tr('Имя, тип, тег','Name, kind, tag')}/></label></div>{/if}
       {#if editor}<SettingsDialog title={editor.kind==='wizard'?tr('Добавить сервер','Add server'):editor.kind==='device'?tr('Настройки сервера','Server settings'):editor.kind==='connection'?tr('Настройка подключения','Connection settings'):tr('Удаление','Remove')} {locale} {busy} close={cancelEdit} error={issue} returnFocus={dialogOpener}><div class="rf-editor rfu-form-grid">
         {#if editor.kind==='device'||editor.kind==='wizard'}<h3>{tr('Устройство','Device')}</h3><label class="rfu-half">{tr('Название','Name')} <input class="rfu-control" disabled={busy} bind:value={editor.device.name} required maxlength="160"/></label><label class="rfu-half">{tr('Тип','Kind')} <select class="rfu-control" disabled={busy} bind:value={editor.device.kind}>{#each Object.keys(names) as k}<option value={k}>{names[k][locale==='ru'?0:1]}</option>{/each}</select></label><label>{tr('Теги через запятую','Comma-separated tags')} <input class="rfu-control" disabled={busy} bind:value={editor.tags}/></label><label class="rf-check"><input class="rfu-switch" type="checkbox" disabled={busy} bind:checked={editor.device.enabled}/> {tr('Включено','Enabled')}</label>{#if editor.kind==='wizard'}<label class="rf-check"><input class="rfu-switch" type="checkbox" disabled={busy} bind:checked={editor.withConnection}/> {tr('Добавить подключение сразу','Add connection now')}</label>{/if}{/if}
         {#if editor.kind==='connection'||(editor.kind==='wizard'&&editor.withConnection)}<h3>{tr('Подключение и проверка','Connection and check')}</h3><label class="rfu-half" for="rf-server-protocol"><span id="rf-server-protocol-label">{tr('Протокол','Protocol')}</span> <select class="rfu-control" id="rf-server-protocol" aria-labelledby="rf-server-protocol-label" disabled={busy} bind:value={editor.connection.protocol} onchange={changeProtocol}>{#each protocols.filter(p=>p!=='ssh'||health?.ssh_host_trust||editor.connection.protocol==='ssh') as p}<option value={p}>{p.toUpperCase()}</option>{/each}</select></label>
@@ -326,7 +343,7 @@
           {@const history=primary?byConnection[primary.id]||[]:[]}
           {@const last=history.at(-1)}{@const lastFresh=!!health?.polling_enabled&&!checksError&&evidenceFresh(last,clockNow,freshness[primary?.id])}{@const reading=latestMetrics(history,clockNow,freshness[primary?.id])}{@const m=reading?.sample.metrics}{@const values=metricValues(m)}{@const net=preferredInterface(m,primary?interfaces[primary.id]:undefined)}{@const series=historySeries(history,net?.interface||'')}{@const windowSeries=chartWindow(series,historyMinutes)}
           <article class="rf-device" class:rf-device-detail={active}>
-            <div class="rf-card-head rf-device-head"><div class="rf-device-identity"><span class="rf-server-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M6 6.5h.01M6 17.5h.01M10 6.5h7M10 17.5h7" stroke-linecap="round"/></svg></span><div><h3>{d.name}</h3><small>{m?.system?.os||names[d.kind]?.[locale==='ru'?0:1]||d.kind}{#if d.tags.length} · {d.tags.join(' · ')}{/if}</small></div></div><span class="rf-status" class:good={deviceStates[d.id]==='online'} class:bad={['offline','attention','mixed'].includes(deviceStates[d.id])}><span class="rf-dot"></span>{statusLabel(deviceStates[d.id])}</span></div>
+            <div class="rf-card-head rf-device-head"><div class="rf-device-identity"><span class="rf-server-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M6 6.5h.01M6 17.5h.01M10 6.5h7M10 17.5h7" stroke-linecap="round"/></svg></span><div><h3>{d.name}</h3><small>{m?.system?.os||names[d.kind]?.[locale==='ru'?0:1]||d.kind}{#if d.tags.length} · {d.tags.join(' · ')}{/if}</small></div></div><span class="rf-status" class:good={deviceStates[d.id]==='online'} class:bad={['offline','attention','mixed'].includes(deviceStates[d.id])}><span class="rf-dot"></span>{statusLabel(deviceStates[d.id])}</span>{#if active}{@render serverHeaderActions()}{/if}</div>
 {#if active}
   {@const api=d.connections.find(c=>c.adapterId==='rfs-api'&&c.enabled&&c.managementConfigured)||d.connections.find(c=>c.adapterId==='rfs-api'&&c.enabled)}
   {@const usableSSH=d.connections.find(c=>terminalAllowed(d,c,secureCredentialUI,manualResults[c.id]))}
@@ -345,10 +362,10 @@
     <div class="rf-workspace-bar">
       <nav class="rf-workspace-tabs" aria-label={tr('Разделы сервера','Server sections')}>
         {#each [{id:'overview',title:tr('Обзор','Overview')},{id:'network',title:tr('Сеть','Network')},{id:'connections',title:tr('Подключения','Connections')},{id:'journal',title:tr('Проверки','Checks')}] as section}
-          <button type="button" class:active={detailTab===section.id} aria-pressed={detailTab===section.id} disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>selectSection(section.id)}>{section.title}</button>
+          <button type="button" class:active={detailTab===section.id} aria-pressed={detailTab===section.id} disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>selectSection(section.id)}>{@render serverTabIcon(section.id)}<span class="rf-tab-label">{section.title}</span></button>
         {/each}
         {#each tools as tool (tool.id)}
-          <button type="button" class:active={detailTab===tool.id} aria-label={tool.label} title={tool.desc+(targets[tool.id]?' · '+(targets[tool.id].adapterId==='rfs-api'?'RFS API':'SSH'):'')} aria-pressed={detailTab===tool.id} data-tool={tool.id} disabled={busy||!!editor||!!credentialEditor||credentialBusy||!targets[tool.id]} onclick={()=>openWorkspaceTool(tool.id,d,targets[tool.id])}>{tool.title}{#if tool.opened}<span class="rf-dot live" aria-hidden="true"></span>{/if}</button>
+          <button type="button" class:active={detailTab===tool.id} aria-label={tool.label} title={tool.desc+(targets[tool.id]?' · '+(targets[tool.id].adapterId==='rfs-api'?'RFS API':'SSH'):'')} aria-pressed={detailTab===tool.id} data-tool={tool.id} disabled={busy||!!editor||!!credentialEditor||credentialBusy||!targets[tool.id]} onclick={()=>openWorkspaceTool(tool.id,d,targets[tool.id])}>{@render serverTabIcon(tool.id)}<span class="rf-tab-label">{tool.title}</span>{#if tool.opened}<span class="rf-dot live" aria-hidden="true"></span>{/if}</button>
         {/each}
         {#if activeTool}<button type="button" class="rf-workspace-expand button" aria-pressed={workspaceExpanded===d.id} aria-label={workspaceExpanded===d.id?tr('Свернуть рабочую область','Restore workspace'):tr('Развернуть рабочую область','Expand workspace')} title={workspaceExpanded===d.id?tr('Свернуть рабочую область','Restore workspace'):tr('Развернуть рабочую область','Expand workspace')} onclick={()=>workspaceExpanded=workspaceExpanded===d.id?'':d.id}><svg viewBox="0 0 24 24" aria-hidden="true">{#if workspaceExpanded===d.id}<path d="M4 10h6V4m4 0v6h6M4 14h6v6m4 0v-6h6"/>{:else}<path d="M4 10V4h6m4 0h6v6M4 14v6h6m4 0h6v-6"/>{/if}</svg></button>{/if}
       </nav>
@@ -418,11 +435,38 @@
   .rf-api-credential-grid .rf-card-head{padding:8px;border:1px solid var(--rf-d2-border);border-radius:8px;gap:6px}
   .rf-api-credential-grid .button{font-size:.78rem}
   .rf-workspace.rf-tool-shell:not(.workspace-expanded){border:0;padding:0;background:transparent;gap:12px;}
-  .rf-workspace-tabs{gap:4px;padding-bottom:0;align-items:stretch;}
-  .rf-workspace-tabs button{font-size:.88rem;border-radius:6px 6px 0 0;border:0;border-bottom:2px solid transparent;padding:10px 12px;white-space:nowrap;}
-  .rf-workspace-tabs button.active{border-bottom-color:#42bc88;color:#42bc88;background:#42bc8810;}
+  .rf-server-hub-page.rf-server-selected{width:100%;max-width:none;margin-inline:0;box-sizing:border-box;}
+  .rf-detail-grid{width:100%;max-width:none;}
+  .rf-server-selected{gap:6px;row-gap:6px;}
+  .rf-server-selected .rf-dashboard-head{margin:0 0 4px;gap:6px;min-height:0;padding:0;}
+  .rf-server-selected .rf-back-to-servers{padding:5px 9px;min-height:30px;font-size:.81rem;line-height:1.2;}
+  .rf-server-selected .rf-service.rf-service-quiet{display:contents;}
+  .rf-server-selected .rf-server-block{margin:0;}
+  .rf-server-selected .rf-header-identity{display:flex;align-items:center;gap:12px;flex-wrap:wrap;min-width:0;}
+  .rf-server-selected .rf-dashboard-head h1{font-size:1rem;margin:0;line-height:1.2;font-weight:600;}
+  .rf-server-selected .rf-head-actions{width:auto;gap:6px;margin:0;flex:none;}
+  .rf-server-selected .rf-head-actions .button{padding:6px 10px;min-height:32px;font-size:.8rem;line-height:1.2;}
+  .rf-server-selected .rf-service:not(.rf-service-open){margin:0;padding:0;gap:0;}
+  .rf-server-selected .rf-service:not(.rf-service-open)>.rf-server-top,.rf-server-selected .rf-service:not(.rf-service-open)>small{display:none;}
+  .rf-server-selected .rf-service:not(.rf-service-open)>.rf-error{padding:6px 0;}
+  .rf-server-selected .rf-catalog-ready{display:none;}
+  .rf-device-detail{padding:10px;gap:7px;}
+  .rf-device-detail>.rf-device-head{align-items:center;padding-bottom:7px;gap:8px;margin:0;}
+  .rf-device-detail .rf-server-icon{width:36px;height:36px;}
+  .rf-device-detail .rf-device-identity h3{font-size:1.2rem;line-height:1.2;}
+  .rf-device-detail .rf-device-identity small{font-size:.76rem;line-height:1.2;}
+  .rf-workspace.rf-tool-shell:not(.workspace-expanded){gap:7px;}
+  .rf-server-selected .rf-workspace-bar{gap:0;}
+  .rf-workspace-tabs{gap:5px;padding:0 0 5px;align-items:stretch;}
+  .rf-workspace-tabs button:not(.rf-workspace-expand){flex:1 1 110px;justify-content:center;min-height:36px;padding:6px 8px;font-size:.84rem;line-height:1.2;white-space:normal;border:1px solid var(--rf-d2-border);border-radius:8px;background:var(--rf-panel,var(--panel,transparent));box-sizing:border-box;}
+  .rf-workspace-tabs button.active{border-color:var(--rf-success,#42bc88);color:var(--rf-success,#42bc88);background:#42bc8818;}
+  .rf-workspace-tabs button:not(.active):not(:disabled):hover{background:#42bc880d;border-color:#42bc884d;}
   .rf-workspace-tabs button:disabled{opacity:.5;cursor:default;}
-  .rf-workspace-tabs .rf-workspace-expand{margin-left:auto;}
+  .rf-workspace-tabs .rf-tab-icon{width:19px;height:19px;color:var(--rf-d2-muted);}
+  .rf-workspace-tabs button.active .rf-tab-icon{color:inherit;}
+  .rf-tab-label{min-width:0;overflow-wrap:anywhere;}
+  .rf-workspace-tabs .rf-workspace-expand{margin-left:auto;align-self:stretch;}
   .rf-workspace-tabs .rf-dot{width:5px;height:5px;}
-  @media(max-width:600px){.rf-workspace-tabs button{padding:9px 8px;font-size:.81rem;}.rf-workspace-tabs .rf-workspace-expand{margin-left:0;}}
+  @media(min-width:1100px){.rf-workspace-tabs button:not(.rf-workspace-expand){flex:1 1 0;min-width:0;padding-inline:5px;gap:4px;}.rf-workspace-tabs .rf-tab-icon{width:17px;height:17px;}.rf-tab-label{overflow-wrap:anywhere;word-break:normal;}.rf-workspace-tabs button[data-tool="proxy"]{flex-grow:1.2;}.rf-workspace-tabs button:nth-child(3){flex-grow:1.2;}}
+  @media(max-width:600px){.rf-device-detail>.rf-device-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;}.rf-server-selected .rf-head-actions{grid-column:1/-1;width:100%;flex-wrap:wrap;justify-content:flex-end;}.rf-device-detail{padding:8px;gap:6px;}.rf-workspace-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;}.rf-workspace-tabs button:not(.rf-workspace-expand){min-height:36px;padding:5px 4px;gap:4px;font-size:.76rem;}.rf-workspace-tabs .rf-tab-icon{width:16px;height:16px;}.rf-workspace-tabs .rf-workspace-expand{grid-column:3;justify-self:end;margin-left:0;}}
 </style>

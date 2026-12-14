@@ -295,3 +295,29 @@ func TestW45FRemoteSFTPOperations(t *testing.T) {
 		})
 	}
 }
+
+func TestBackupLifecycleRPCGuard(t *testing.T) {
+	cases := []struct {
+		body              string
+		credentials, want bool
+	}{
+		{`{"action":"profile-update","spec":{"id":"DSNAS"}}`, true, true},
+		{`{"action":"profile-update","spec":{"id":"DSNAS"}}`, false, false},
+		{`{"action":"profile-label","id":"DSNAS","label":"Мой NAS"}`, false, true},
+		{`{"action":"profile-enable","id":"DSNAS","enabled":false}`, false, true},
+		{`{"action":"profile-check","id":"DSNAS"}`, false, true},
+		{`{"action":"profile-remove","id":"DSNAS"}`, false, true},
+		{`{"action":"task-enable","id":"FULL","enabled":true}`, false, true},
+		{`{"action":"task-delete","id":"FULL"}`, false, true},
+		{`{"action":"task-delete","id":"../FULL"}`, false, false},
+		{`{"action":"task-enable","id":"FULL","enabled":"true"}`, false, false},
+		{`{"action":"profile-check","id":"DSNAS","extra":true}`, false, false},
+		{`{"action":"cancel","id":"FULL"}`, false, false},
+		{`{"action":"run","id":"1234567890abcdef1234567890abcdef"}`, false, true},
+	}
+	for _, c := range cases {
+		if got := validBackupRPC([]byte(c.body), c.credentials); got != c.want {
+			t.Errorf("validBackupRPC(%s, %v)=%v, want %v", c.body, c.credentials, got, c.want)
+		}
+	}
+}

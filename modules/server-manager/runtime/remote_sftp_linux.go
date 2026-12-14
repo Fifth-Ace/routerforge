@@ -1061,7 +1061,7 @@ func validBackupRPC(raw []byte, credentialRoute bool) bool {
 		_, err := hex.DecodeString(id)
 		return err == nil
 	}
-	secretRoute := a == "profile-add" || a == "sftp-browse"
+	secretRoute := a == "profile-add" || a == "profile-update" || a == "sftp-browse"
 	if a == "task-save" {
 		spec, ok := m["spec"].(map[string]any)
 		if !ok {
@@ -1084,6 +1084,7 @@ func validBackupRPC(raw []byte, credentialRoute bool) bool {
 	keys := map[string][]string{
 		"capabilities": {}, "profiles": {}, "tasks": {}, "inventory": {}, "runs": {}, "history": {}, "scheduler-status": {}, "portable-list": {},
 		"snapshots": {"profile"}, "run": {"id"}, "start": {"task"}, "check": {"profile"}, "restore": {"profile", "snapshot"}, "cancel": {"id"},
+		"profile-update": {"spec"}, "profile-label": {"id", "label"}, "profile-enable": {"id", "enabled"}, "profile-remove": {"id"}, "profile-check": {"id"}, "task-enable": {"id", "enabled"}, "task-delete": {"id"},
 		"task-save": {"spec"}, "profile-add": {"spec"}, "sftp-probe": {"spec"}, "sftp-browse": {"spec"}, "scheduler-set": {"enabled"}, "retention-preview": {"task"},
 	}
 	fields, ok := keys[a]
@@ -1111,7 +1112,11 @@ func validBackupRPC(raw []byte, credentialRoute bool) bool {
 			if !ok || value == "" {
 				return false
 			}
-			if key == "id" || key == "snapshot" {
+			if key == "label" {
+				if utf8.RuneCountInString(value) > 80 || strings.ContainsAny(value, "\r\n\x00") {
+					return false
+				}
+			} else if (key == "id" && (a == "run" || a == "cancel")) || key == "snapshot" {
 				n := 32
 				if key == "snapshot" {
 					n = 64

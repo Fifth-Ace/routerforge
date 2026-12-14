@@ -292,6 +292,27 @@ def browser_test(build, chrome, work):
             return
         model['calls'].append(path)
         status=200;v={}
+        if path.startswith('/api/modules/server-manager/management-'):
+            assert model.get('native_management') and model.get('secure') and method=='POST',path
+            if path.endswith('management-backup'):
+                request=json.loads(r.request.post_data);assert request['connectionId']=='fixture-http' and request['etag']=='fixture-etag',request
+                a=request['request'];action=a['action'];model['native_calls'].append(action)
+                if action=='capabilities': data={'schema':1,'configuration':1,'restic_available':False,'direct_rff':1,'portable_rff':2,'portable_storage':1,'portable_ready':True}
+                elif action=='profiles':data=[{'id':'native-rff','backend':'local','repository':'/srv/rff','format':'rff'}]
+                elif action=='tasks':data=[]
+                elif action=='scheduler-status':data={'installed':True,'enabled':False,'active':False}
+                elif action=='runs':data=[]
+                elif action=='portable-list':data=[{'id':'e'*32,'bytes':len(model['portable_wire']),'snapshot':{'time':ago()},'format':{'profile':'balanced','encrypted':False},'storage':'server'}]
+                else:raise AssertionError(a)
+                r.fulfill(status=200,content_type='application/json',body=json.dumps({'ok':True,'result':data}));return
+            q=urllib.parse.parse_qs(urllib.parse.urlsplit(url).query);assert q=={'connectionId':['fixture-http'],'etag':['fixture-etag']},q
+            if path.endswith('management-download'):
+                assert urllib.parse.parse_qs(r.request.post_data)=={'id':['e'*32],'storage':['server']}
+                model['native_calls'].append('download');r.fulfill(status=200,headers={'Content-Type':'application/octet-stream','Content-Disposition':'attachment; filename="server-'+'e'*32+'.rff"','Content-Length':str(len(model['portable_wire']))},body=model['portable_wire']);return
+            if path.endswith('management-import'):
+                assert r.request.headers['x-rfs-rff-storage']=='server' and r.request.post_data_buffer==model['portable_wire']
+                model['native_calls'].append('import');r.fulfill(status=200,content_type='application/json',body=json.dumps({'ok':True,'result':{'id':'f'*32}}));return
+            raise AssertionError(path)
         if path=='/api/modules/server-manager/backup/download':
             assert method=='POST' and model.get('secure')
             q=urllib.parse.parse_qs(urllib.parse.urlsplit(url).query);assert q['connectionId']==[model['ssh_fixture_id']] and q['etag']==['fixture-etag'],q
@@ -364,7 +385,7 @@ def browser_test(build, chrome, work):
         elif model.get('home') and path=='/api/modules/thermal/sensors':v={'sensors':[{'role':'soc','name':'SoC','temp_c':59}]}
         elif path=='/api/platform/foundation/catalog':v={'current':{'etag':'fixture-etag','catalog':model['foundation'],'generation':model['generation']}}
         elif path=='/api/modules/server-manager/health':
-            v={'id':'server-manager','api_version':1,'mode':'catalog-read-only','version':'0.0.0~w4.2.local','monitoring':True,'rfs_api':True,'ssh_host_trust':True,'ssh_credentials':True,'ssh_terminal':bool(model.get('secure')),'sftp':bool(model.get('secure')),'reverse_proxy':bool(model.get('secure')),'backup_engine':bool(model.get('secure')),'manual_checks':bool(model.get('secure')),'polling_enabled':model['polling']}
+            v={'id':'server-manager','api_version':1,'mode':'catalog-read-only','version':'0.0.0~w4.2.local','monitoring':True,'rfs_api':True,'rfs_management':bool(model.get('native_management')),'ssh_host_trust':True,'ssh_credentials':True,'ssh_terminal':bool(model.get('secure')),'sftp':bool(model.get('secure')),'reverse_proxy':bool(model.get('secure')),'backup_engine':bool(model.get('secure')),'manual_checks':bool(model.get('secure')),'polling_enabled':model['polling']}
             if model['mode']=='unavailable' or not model['running']:status=503;v={'installed':model['installed'],'running':False}
         elif path=='/api/modules/server-manager/devices':
             if model['mode']=='error':status=503;v={'error':'CATALOG_UNAVAILABLE'}
@@ -618,8 +639,8 @@ def browser_test(build, chrome, work):
                                 expect(row.locator('.rf-check-summary').get_by_text('● Авторизация: Вход успешен' if locale=='ru' else '● Authentication: Login successful',exact=True)).to_be_visible(timeout=15000)
                                 all_button=pane.get_by_role('button',name='Проверить все подключения' if locale=='ru' else 'Check all connections',exact=True);before_checks=model['calls'].count('/api/modules/server-manager/manual-check');all_button.click();expect(nas.locator('.rf-check-summary').filter(has_text='Вручную' if locale=='ru' else 'Manual')).to_have_count(2,timeout=20000);expect(all_button).to_be_enabled(timeout=20000);assert model['calls'].count('/api/modules/server-manager/manual-check')==before_checks+2
                                 model['terminal_calls']=[];model['terminal_input']=bytearray()
-                                row.get_by_role('button',name='Открыть терминал' if locale=='ru' else 'Open terminal',exact=True).click()
-                                panel=row.locator('.rf-remote-terminal');expect(panel.locator('.terminal-head [role=status]')).to_have_text('● Подключено' if locale=='ru' else '● Connected',timeout=20000)
+                                nas.get_by_role('button',name='Открыть терминал' if locale=='ru' else 'Open terminal',exact=True).click()
+                                panel=nas.locator('.rf-remote-terminal');expect(panel.locator('.terminal-head [role=status]')).to_have_text('● Подключено' if locale=='ru' else '● Connected',timeout=20000)
                                 expect(row.locator('.rf-check-summary').get_by_text('● Сессия: подключено' if locale=='ru' else '● Session: connected',exact=True)).to_be_visible()
                                 panel.locator('.xterm-helper-textarea').focus();page.keyboard.type('pwd');page.keyboard.press('Enter')
                                 for _ in range(20):
@@ -633,8 +654,8 @@ def browser_test(build, chrome, work):
                                 print('W45E_REMOTE_TERMINAL_FIXTURE: PASS / '+locale+' / '+transport,flush=True)
                                 model['sftp_calls']=[];model['sftp_ops']=[];model['sftp_requests']=[];model['sftp_fs']={'/root':{'fixture.txt':b'fixture','folder':None},'/root/folder':{}};sftp_calls_start=len(model['calls'])
                                 page.evaluate("id=>localStorage.removeItem('rf.sftp.ui.v1.'+id)",sshc['id'])
-                                row.get_by_role('button',name='Открыть файлы' if locale=='ru' else 'Open files',exact=True).click()
-                                files=row.locator('.rf-remote-files');entry=files.get_by_role('button').filter(has_text='fixture.txt');expect(entry).to_have_count(1,timeout=20000);entry.click()
+                                nas.get_by_role('button',name='Открыть файлы' if locale=='ru' else 'Open files',exact=True).click()
+                                files=nas.locator('.rf-remote-files');entry=files.get_by_role('button').filter(has_text='fixture.txt');expect(entry).to_have_count(1,timeout=20000);entry.click()
                                 expect(row.locator('.rf-check-summary').get_by_text('● Авторизация: Вход успешен' if locale=='ru' else '● Authentication: Login successful',exact=True)).to_be_visible()
                                 files.get_by_role('button',name='Редактировать текст' if locale=='ru' else 'Edit text',exact=True).click()
                                 expect(files.get_by_label('Содержимое файла' if locale=='ru' else 'File contents',exact=True)).to_have_value('fixture',timeout=15000)
@@ -678,8 +699,8 @@ def browser_test(build, chrome, work):
                                 files.get_by_role('button',name='Закрыть файлы' if locale=='ru' else 'Close files',exact=True).click();expect(files).to_have_count(0)
                                 print('W45G_REMOTE_FILES_FIXTURE: PASS / '+locale+' / '+transport,flush=True)
                                 model['proxy_requests']=[];model['proxy_profiles']=[]
-                                row.get_by_role('button',name='Reverse Proxy Manager',exact=True).click()
-                                proxy_panel=row.locator('.rf-remote-proxy');new_profile=proxy_panel.get_by_role('button',name='Новый профиль' if locale=='ru' else 'New profile',exact=True);expect(new_profile).to_be_enabled(timeout=20000);new_profile.click()
+                                nas.get_by_role('button',name='Reverse Proxy Manager',exact=True).click()
+                                proxy_panel=nas.locator('.rf-remote-proxy');new_profile=proxy_panel.get_by_role('button',name='Новый профиль' if locale=='ru' else 'New profile',exact=True);expect(new_profile).to_be_enabled(timeout=20000);new_profile.click()
                                 proxy_panel.get_by_label('Имя профиля' if locale=='ru' else 'Profile name',exact=True).fill('rf-fixture')
                                 proxy_panel.get_by_label('Домен 1' if locale=='ru' else 'Domain 1',exact=True).fill('proxy.fixture.invalid')
                                 proxy_panel.get_by_role('button',name='Проверить и построить план' if locale=='ru' else 'Validate and plan',exact=True).click()
@@ -693,7 +714,7 @@ def browser_test(build, chrome, work):
                                 proxy_panel.get_by_role('button',name='Закрыть' if locale=='ru' else 'Close',exact=True).click();expect(proxy_panel).to_have_count(0)
                                 print('W46CD_PROXY_UI_FIXTURE: PASS / '+locale+' / '+transport,flush=True)
                                 # W4.7: transfer a real v2 profile through download and import.
-                                row.get_by_role('button',name='Reverse Proxy Manager',exact=True).click();proxy_panel=row.locator('.rf-remote-proxy')
+                                nas.get_by_role('button',name='Reverse Proxy Manager',exact=True).click();proxy_panel=nas.locator('.rf-remote-proxy')
                                 expect(proxy_panel.get_by_role('button',name='Экспорт JSON' if locale=='ru' else 'Export JSON',exact=True)).to_be_enabled(timeout=20000)
                                 with page.expect_download() as downloaded:
                                     proxy_panel.get_by_role('button',name='Экспорт JSON' if locale=='ru' else 'Export JSON',exact=True).click()
@@ -707,18 +728,18 @@ def browser_test(build, chrome, work):
                                 print('W47_PROXY_TRANSFER: PASS / '+locale+' / '+transport,flush=True)
                                 # W4.7UX: persistent terminal and SFTP, one short RPC, one visible workspace pane.
                                 model['terminal_calls']=[];model['terminal_input']=bytearray();model['sftp_calls']=[];model['sftp_ops']=[];model['sftp_requests']=[];model['proxy_requests']=[]
-                                expect(row.locator('.rf-tool-card')).to_have_count(5)
-                                cards=row.locator('.rf-tool-card')
+                                expect(nas.locator('.rf-tool-card')).to_have_count(5)
+                                cards=nas.locator('.rf-tool-card')
                                 assert cards.first.evaluate("e=>e.getBoundingClientRect().height>95 && e.querySelector('svg')!==null"),'tool card visual contract'
-                                row.get_by_role('button',name='Открыть терминал' if locale=='ru' else 'Open terminal',exact=True).click()
-                                terminal=row.locator('.rf-remote-terminal');expect(terminal.locator('.terminal-head [role=status]')).to_have_text('● Подключено' if locale=='ru' else '● Connected',timeout=20000)
+                                nas.get_by_role('button',name='Открыть терминал' if locale=='ru' else 'Open terminal',exact=True).click()
+                                terminal=nas.locator('.rf-remote-terminal');expect(terminal.locator('.terminal-head [role=status]')).to_have_text('● Подключено' if locale=='ru' else '● Connected',timeout=20000)
                                 terminal.locator('.xterm-helper-textarea').focus();page.keyboard.type('workspace');page.keyboard.press('Enter')
-                                row.get_by_role('button',name='Открыть файлы' if locale=='ru' else 'Open files',exact=True).click()
-                                workspace=row.locator('.rf-workspace');files=row.locator('.rf-remote-files');expect(files).to_be_visible(timeout=20000)
+                                nas.get_by_role('button',name='Открыть файлы' if locale=='ru' else 'Open files',exact=True).click()
+                                workspace=nas.locator('.rf-workspace');files=nas.locator('.rf-remote-files');expect(files).to_be_visible(timeout=20000)
                                 expect(files.get_by_role('button').filter(has_text='fixture.txt').first).to_be_visible(timeout=20000)
                                 expect(terminal).to_be_hidden();expect(terminal).to_have_count(1)
-                                row.get_by_role('button',name='Reverse Proxy Manager',exact=True).click()
-                                proxy_panel=row.locator('.rf-remote-proxy');expect(proxy_panel.get_by_role('button',name='Новый профиль' if locale=='ru' else 'New profile',exact=True)).to_be_enabled(timeout=20000)
+                                nas.get_by_role('button',name='Reverse Proxy Manager',exact=True).click()
+                                proxy_panel=nas.locator('.rf-remote-proxy');expect(proxy_panel.get_by_role('button',name='Новый профиль' if locale=='ru' else 'New profile',exact=True)).to_be_enabled(timeout=20000)
                                 expect(files).to_be_hidden();expect(files).to_have_count(1);expect(workspace.locator('.rf-tool-pane:visible')).to_have_count(1)
                                 expect(workspace.locator('.rf-workspace-tabs button')).to_have_count(3)
                                 proxy_panel.get_by_role('button',name='Инвентаризация' if locale=='ru' else 'Inventory',exact=True).click();expect(proxy_panel.get_by_text('fixture.invalid',exact=True)).to_be_visible(timeout=20000)
@@ -756,8 +777,8 @@ def browser_test(build, chrome, work):
                                 # W4.7S: one read-only inventory RPC, no mutations.
                                 model['software_update_job']=None;model['software_update_reopened']=False;model['software_package_job']=None;model['software_package_reopened']=False;model['rfs_fixture_channel']='main' if transport=='https' else 'dev'
                                 before=len(model['proxy_requests'])
-                                row.get_by_role('button',name='Software Manager',exact=True).click()
-                                software=row.locator('.rf-remote-software');expect(software.get_by_text('3x-ui',exact=True)).to_be_visible(timeout=20000)
+                                nas.get_by_role('button',name='Software Manager',exact=True).click()
+                                software=nas.locator('.rf-remote-software');expect(software.get_by_text('3x-ui',exact=True)).to_be_visible(timeout=20000)
                                 expect(software.get_by_text('1.2 → 1.3',exact=True)).to_be_visible()
                                 # W4.7SM: bounded journals, simulation, explicit service plan and apply fixture.
                                 software.get_by_role('button',name='Журнал x-ui.service' if locale=='ru' else 'Journal x-ui.service',exact=True).click()
@@ -797,8 +818,8 @@ def browser_test(build, chrome, work):
                                 expect(panel.get_by_role('status')).to_have_text('В очереди' if locale=='ru' else 'Queued',timeout=20000)
                                 software.get_by_role('button',name='Закрыть приложения' if locale=='ru' else 'Close software',exact=True).click();expect(software).to_have_count(0)
                                 assert model['software_update_job']['phase']=='queued'
-                                row.get_by_role('button',name='Software Manager',exact=True).click()
-                                software=row.locator('.rf-remote-software');panel=software.get_by_role('region',name='Обновление RFS' if locale=='ru' else 'RFS update',exact=True)
+                                nas.get_by_role('button',name='Software Manager',exact=True).click()
+                                software=nas.locator('.rf-remote-software');panel=software.get_by_role('region',name='Обновление RFS' if locale=='ru' else 'RFS update',exact=True)
                                 expect(panel.get_by_role('status')).to_have_text('Обновлено' if locale=='ru' else 'Updated',timeout=20000)
                                 expect(software.get_by_text('b'*12,exact=True)).to_be_visible(timeout=20000)
                                 assert [a['op'] for a in model['proxy_requests'][before:]].count('software-update-start')==1
@@ -809,8 +830,8 @@ def browser_test(build, chrome, work):
                                 software.get_by_role('button',name='Закрыть приложения' if locale=='ru' else 'Close software',exact=True).click();expect(software).to_have_count(0)
                                 # A pre-existing job from an older engine is still observable/recoverable.
                                 model['software_package_job']={'id':'f'*32,'name':'nginx','installed':'1.2','candidate':'1.3','phase':'queued','startedAt':1,'updatedAt':1,'error':None,'backupPrepared':False,'observedVersion':None}
-                                row.get_by_role('button',name='Software Manager',exact=True).click()
-                                software=row.locator('.rf-remote-software');pkg=software.get_by_role('region',name='Обновление пакета' if locale=='ru' else 'Package update',exact=True)
+                                nas.get_by_role('button',name='Software Manager',exact=True).click()
+                                software=nas.locator('.rf-remote-software');pkg=software.get_by_role('region',name='Обновление пакета' if locale=='ru' else 'Package update',exact=True)
                                 expect(pkg.get_by_role('status')).to_have_text('Обновлено' if locale=='ru' else 'Updated',timeout=20000)
                                 expect(software.get_by_text('nginx · 1.3',exact=True)).to_be_visible(timeout=20000)
                                 assert [a['op'] for a in model['proxy_requests'][before:]].count('software-package-start')==0
@@ -820,8 +841,8 @@ def browser_test(build, chrome, work):
                                 # W4.10: enumerate all packages and explicitly run a supported update.
                                 model['software_package_enabled']=True;model['software_package_job']=None;model['software_package_reopened']=False
                                 before_apt=len(model['proxy_requests'])
-                                row.get_by_role('button',name='Software Manager',exact=True).click()
-                                software=row.locator('.rf-remote-software')
+                                nas.get_by_role('button',name='Software Manager',exact=True).click()
+                                software=nas.locator('.rf-remote-software')
                                 catalog=software.locator('[data-apt-catalog]');expect(catalog).to_be_visible(timeout=20000);catalog.locator('summary').click()
                                 catalog.get_by_role('button',name='Показать пакеты' if locale=='ru' else 'Show packages',exact=True).click()
                                 expect(catalog.get_by_text('bash',exact=True)).to_be_visible(timeout=20000)
@@ -838,7 +859,7 @@ def browser_test(build, chrome, work):
                                 pkg.get_by_role('button',name='Начать обновление пакета' if locale=='ru' else 'Start package update',exact=True).click()
                                 expect(pkg.get_by_role('status')).to_have_text('В очереди' if locale=='ru' else 'Queued',timeout=20000)
                                 software.get_by_role('button',name='Закрыть приложения' if locale=='ru' else 'Close software',exact=True).click();expect(software).to_have_count(0)
-                                row.get_by_role('button',name='Software Manager',exact=True).click();software=row.locator('.rf-remote-software');pkg=software.get_by_role('region',name='Обновление пакета' if locale=='ru' else 'Package update',exact=True)
+                                nas.get_by_role('button',name='Software Manager',exact=True).click();software=nas.locator('.rf-remote-software');pkg=software.get_by_role('region',name='Обновление пакета' if locale=='ru' else 'Package update',exact=True)
                                 expect(pkg.get_by_role('status')).to_have_text('Обновлено' if locale=='ru' else 'Updated',timeout=20000)
                                 assert [a['op'] for a in model['proxy_requests'][before_apt:]].count('software-package-start')==1
                                 software.get_by_role('button',name='Закрыть приложения' if locale=='ru' else 'Close software',exact=True).click();expect(software).to_have_count(0)
@@ -847,8 +868,8 @@ def browser_test(build, chrome, work):
                                 # W4.9C: independent backup workspace, task configuration, durable job and isolated restore.
                                 model['backup_calls']=[];model['backup_runs']=[];model['backup_finish']=False;model['backup_nas']=None;model['backup_sftp']=None;model['backup_direct']=False;model['backup_rff']=None;model['portable_catalog']=[];model['portable_wire']=b'RFRFF\n'+bytes(range(256))*8193
                                 model['backup_tasks']=[{'id':'fixture-task','profile':'fixture-store','mode':'config','schedule':'manual','paths':[],'retention':{'last':1}}]
-                                row.get_by_role('button',name='Резервное копирование' if locale=='ru' else 'Backup Center',exact=True).click()
-                                backup=row.locator('.rf-remote-backup');create=backup.get_by_role('button',name='Создать копию' if locale=='ru' else 'Create backup',exact=True)
+                                nas.get_by_role('button',name='Резервное копирование' if locale=='ru' else 'Backup Center',exact=True).click()
+                                backup=nas.locator('.rf-remote-backup');create=backup.get_by_role('button',name='Создать копию' if locale=='ru' else 'Create backup',exact=True)
                                 expect(create).to_be_enabled(timeout=20000)
                                 backup.get_by_role('button',name='Новое задание' if locale=='ru' else 'New task',exact=True).click()
                                 backup.get_by_label('Имя задания' if locale=='ru' else 'Task ID',exact=True).fill('fixture-new')
@@ -873,16 +894,16 @@ def browser_test(build, chrome, work):
                                 page.set_viewport_size({'width':390,'height':844});assert backup.evaluate('(x)=>x.scrollWidth<=x.clientWidth+2'),'backup workspace overflow';page.set_viewport_size({'width':1280,'height':900})
                                 backup.get_by_role('button',name='Закрыть бэкапы' if locale=='ru' else 'Close backups',exact=True).click();expect(backup).to_have_count(0)
                                 model['backup_finish']=True
-                                row.get_by_role('button',name='Резервное копирование' if locale=='ru' else 'Backup Center',exact=True).click()
-                                backup=row.locator('.rf-remote-backup');expect(backup.get_by_role('button',name='Снимки' if locale=='ru' else 'Snapshots',exact=True)).to_be_enabled(timeout=20000)
+                                nas.get_by_role('button',name='Резервное копирование' if locale=='ru' else 'Backup Center',exact=True).click()
+                                backup=nas.locator('.rf-remote-backup');expect(backup.get_by_role('button',name='Снимки' if locale=='ru' else 'Snapshots',exact=True)).to_be_enabled(timeout=20000)
                                 backup.get_by_role('button',name='Снимки' if locale=='ru' else 'Snapshots',exact=True).click()
                                 restore=backup.get_by_role('button',name='Восстановить' if locale=='ru' else 'Restore',exact=True);expect(restore).to_be_enabled(timeout=20000);restore.click()
                                 assert 'restore' not in model['backup_calls'];backup.get_by_role('button',name='Подтвердить' if locale=='ru' else 'Confirm',exact=True).click()
                                 expect(backup.get_by_text('/var/lib/routerforge-server/backup-engine/restores/fixture',exact=False)).to_be_visible(timeout=20000)
                                 assert model['backup_calls'].count('start')==1 and model['backup_calls'].count('restore')==1
                                 backup.get_by_role('button',name='Закрыть бэкапы' if locale=='ru' else 'Close backups',exact=True).click();expect(backup).to_have_count(0)
-                                row.get_by_role('button',name='Резервное копирование' if locale=='ru' else 'Backup Center',exact=True).click()
-                                backup=row.locator('.rf-remote-backup')
+                                nas.get_by_role('button',name='Резервное копирование' if locale=='ru' else 'Backup Center',exact=True).click()
+                                backup=nas.locator('.rf-remote-backup')
                                 storage=backup.locator('nav.rb-tabs').get_by_role('button',name='Хранилища' if locale=='ru' else 'Storage',exact=True)
                                 expect(storage).to_be_enabled(timeout=20000);storage.click()
                                 add=backup.get_by_role('button',name='Подключить хранилище' if locale=='ru' else 'Connect storage',exact=True)
@@ -914,8 +935,8 @@ def browser_test(build, chrome, work):
                                 form.get_by_label('Тип' if locale=='ru' else 'Backend',exact=True).select_option('sftp')
                                 form.locator('input[name=sftpHost]').fill('nas.example');form.locator('input[name=sftpPort]').fill('22022')
                                 form.locator('input[name=sftpUser]').fill('fixture-user');form.locator('input[name=sftpSecret]').fill('fixture-sftp')
-                                form.get_by_role('button',name='Получить ключ сервера' if locale=='ru' else 'Get server host key',exact=True).click()
-                                fingerprint=form.locator('select[name=sftpFingerprint]');expect(fingerprint).to_be_visible(timeout=20000);fingerprint.select_option('SHA256:'+'A'*43)
+                                form.get_by_role('button',name='Проверить сервер' if locale=='ru' else 'Check server',exact=True).click()
+                                trust=form.locator('input[name=sftpTrust]');expect(trust).to_be_visible(timeout=20000);trust.check();expect(form.locator('select[name=sftpFingerprint]')).to_have_count(0)
                                 form.get_by_role('button',name='Проверить и открыть каталог' if locale=='ru' else 'Test connection and browse',exact=True).click()
                                 folder=form.get_by_role('button',name='Backups',exact=True);expect(folder).to_be_visible(timeout=20000);folder.click()
                                 expect(form.get_by_role('button',name='Server',exact=True)).to_be_visible(timeout=20000)
@@ -1050,6 +1071,28 @@ def browser_test(build, chrome, work):
                                 raise
                             finally:
                                 page.goto('about:blank');origin=BASE_URL;model['secure']=False;model['local_http']=False
+                        # W4.12B: native API only, no SSH profile and no connection tab.
+                        model.update(secure=True,local_http=False,mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7,native_management=True,native_calls=[],portable_wire=b'RFRFF-native-fixture')
+                        model['foundation']['connections'][0].update(adapterId='rfs-api',managementConfigured=True)
+                        origin=BASE_URL
+                        try:
+                            page.goto(origin+'/server-hub',wait_until='domcontentloaded');pane=page.locator('.rf-server-hub-page');expect(pane.get_by_role('heading',name='Fixture NAS')).to_be_visible(timeout=15000)
+                            nas=pane.locator('.rf-device').filter(has=page.get_by_role('heading',name='Fixture NAS',exact=True));nas.get_by_role('button',name='Подробнее' if locale=='ru' else 'Details',exact=True).click()
+                            shell=nas.locator('.rf-tool-shell');expect(shell).to_be_visible();expect(nas.locator('.rf-connection')).to_have_count(0)
+                            assert shell.evaluate("e=>e.getBoundingClientRect().top < e.parentElement.querySelector('.rf-detail-tabs').getBoundingClientRect().top")
+                            shell.get_by_role('button',name='Резервное копирование' if locale=='ru' else 'Backup Center',exact=True).click()
+                            backup=nas.locator('.rf-remote-backup');expect(backup).to_be_visible();expect(nas.get_by_text('Управление через RFS API' if locale=='ru' else 'Managed via RFS API',exact=True)).to_be_visible()
+                            backup.locator('nav.rb-tabs').get_by_role('button',name='Хранилища' if locale=='ru' else 'Storage',exact=True).click();expect(backup.get_by_text('native-rff · '+('Локальное' if locale=='ru' else 'Local'),exact=True)).to_be_visible(timeout=20000)
+                            backup.locator('nav.rb-tabs').get_by_role('button',name='Архивы RFF' if locale=='ru' else 'RFF archives',exact=True).click();expect(backup.get_by_text('e'*32,exact=True)).to_be_visible(timeout=20000)
+                            with page.expect_download(timeout=30000) as event:
+                                backup.get_by_role('button',name='Скачать на компьютер' if locale=='ru' else 'Download to computer',exact=True).click()
+                            assert Path(event.value.path()).read_bytes()==model['portable_wire']
+                            backup.get_by_role('button',name='Импортировать RFF' if locale=='ru' else 'Import RFF',exact=True).click();form=backup.locator('form.rb-form');form.locator('input[type=file]').set_input_files({'name':'portable.rff','mimeType':'application/octet-stream','buffer':model['portable_wire']});form.get_by_role('button',name='Продолжить' if locale=='ru' else 'Continue',exact=True).click()
+                            expect(backup.get_by_text('Архив импортирован' if locale=='ru' else 'Archive imported',exact=True)).to_be_visible(timeout=30000)
+                            assert {'capabilities','profiles','portable-list','download','import'}<=set(model['native_calls']),model['native_calls']
+                            print('W412B_NATIVE_API_UI: PASS / '+locale,flush=True)
+                        finally:
+                            page.goto('about:blank');model['native_management']=False
                         model.update(secure=True,local_http=False,mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7,credential_actions=[],profile_revision='',ssh_fixture_id=sshc['id'])
                         model['foundation']['connections'].append(copy.deepcopy(sshc))
                         origin='http://routerforge-denied.example'

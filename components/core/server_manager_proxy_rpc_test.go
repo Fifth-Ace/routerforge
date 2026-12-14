@@ -87,3 +87,25 @@ func TestPortableBackupDirectLAN(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeManagementRoutes(t *testing.T) {
+	for _, v := range []struct {
+		path  string
+		limit int64
+	}{
+		{"/api/modules/server-manager/management-credential", 4096},
+		{"/api/modules/server-manager/management-backup", 65536},
+		{"/api/modules/server-manager/management-download?connectionId=x&etag=y", 4096},
+		{"/api/modules/server-manager/management-import?connectionId=x&etag=y", 0},
+	} {
+		r := httptest.NewRequest(http.MethodPost, v.path, nil)
+		if !serverManagerProtectedWrite(r) || moduleMutationBodyLimitForRequest(r, "server-manager") != v.limit {
+			t.Fatal(v.path)
+		}
+		w := httptest.NewRecorder()
+		proxyModuleAPI(w, r)
+		if w.Code != http.StatusForbidden {
+			t.Fatal(v.path, w.Code)
+		}
+	}
+}

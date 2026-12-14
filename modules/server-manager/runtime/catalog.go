@@ -32,6 +32,7 @@ type connection struct {
 	Transport            string `json:"transport"`
 	Purpose              string `json:"purpose"`
 	Enabled              bool   `json:"enabled"`
+	ManagementConfigured bool   `json:"managementConfigured,omitempty"`
 	CredentialConfigured bool   `json:"credentialConfigured,omitempty"`
 	SSHTrust             string `json:"sshTrust,omitempty"`
 	SSHProfile           string `json:"sshProfile,omitempty"`
@@ -110,6 +111,20 @@ func handler(store catalogueReader, monitors ...*monitor) http.Handler {
 		}
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if m != nil && r.Method == http.MethodPost && (r.URL.EscapedPath() == "/v1/management-download" || r.URL.EscapedPath() == "/v1/management-import") {
+			m.managementArchive(store, w, r)
+			return
+		}
+		if m != nil && r.Method == http.MethodPost && r.URL.RawQuery == "" && !r.URL.ForceQuery {
+			switch r.URL.EscapedPath() {
+			case "/v1/management-credential":
+				m.managementCredential(store, w, r)
+				return
+			case "/v1/management-backup":
+				m.managementBackup(store, w, r)
+				return
+			}
+		}
 		if r.Method == http.MethodPost && r.URL.EscapedPath() == "/v1/network-doctor" && r.URL.RawQuery == "" && !r.URL.ForceQuery && m != nil && m.doctor != nil {
 			m.doctor.action(store, w, r)
 			return
@@ -145,7 +160,7 @@ func handler(store catalogueReader, monitors ...*monitor) http.Handler {
 		}
 		switch r.URL.Path {
 		case "/v1/health":
-			reply(w, r, 200, map[string]any{"schema_version": 1, "api_version": 1, "id": "server-manager", "version": version, "status": "ok", "mode": "catalog-read-only", "monitoring": m != nil, "polling_enabled": m != nil && pollingEnabled(), "ssh": trust != nil, "ssh_terminal": trust != nil, "sftp": trust != nil, "reverse_proxy": trust != nil, "backup_engine": trust != nil, "ssh_host_trust": trust != nil, "ssh_credentials": trust != nil, "rfs_api": m != nil, "manual_checks": m != nil, "distributed_doctor": m != nil && m.doctor != nil, "doctor_notifications": m != nil && m.doctor != nil})
+			reply(w, r, 200, map[string]any{"schema_version": 1, "api_version": 1, "id": "server-manager", "version": version, "status": "ok", "mode": "catalog-read-only", "monitoring": m != nil, "polling_enabled": m != nil && pollingEnabled(), "ssh": trust != nil, "ssh_terminal": trust != nil, "sftp": trust != nil, "reverse_proxy": trust != nil, "backup_engine": trust != nil, "ssh_host_trust": trust != nil, "ssh_credentials": trust != nil, "rfs_api": m != nil, "rfs_management": m != nil, "manual_checks": m != nil, "distributed_doctor": m != nil && m.doctor != nil, "doctor_notifications": m != nil && m.doctor != nil})
 		case "/v1/checks":
 			if m == nil {
 				reply(w, r, 503, map[string]string{"error": "MONITOR_UNAVAILABLE"})
@@ -182,6 +197,7 @@ func handler(store catalogueReader, monitors ...*monitor) http.Handler {
 						}
 						if c.AdapterID == "rfs-api" {
 							c.CredentialConfigured = m.configured(s, c.ID)
+							c.ManagementConfigured = m.managementConfigured(s, c.ID)
 						}
 					}
 				}

@@ -94,7 +94,10 @@ func moduleMutationBodyLimit(moduleID string) int64 {
 }
 
 func moduleMutationBodyLimitForRequest(r *http.Request, moduleID string) int64 {
-	if sshCredentialWrite(r) || serverManagerDoctorRequest(r) {
+	if serverManagerManagementImport(r) {
+		return 0
+	}
+	if sshCredentialWrite(r) || serverManagerDoctorRequest(r) || serverManagerManagementRPC(r) {
 		return 64 << 10
 	}
 	if serverManagerProtectedWrite(r) {
@@ -263,8 +266,8 @@ func securedModuleProxy(auth *authManager) http.HandlerFunc {
 			writeModuleJSON(w, http.StatusOK, map[string]any{"local_access": routerForgeTrustedLAN(r) && serverManagerAccessAllowed(auth, r), "local_http": serverManagerLocalHTTP(r) && serverManagerAccessAllowed(auth, r)})
 			return
 		}
-		if serverManagerTerminalRequest(r) || serverManagerPortableDownload(r) {
-			longTransfer := r.URL.EscapedPath() == "/api/modules/server-manager/backup-credentials/ws" || serverManagerPortableDownload(r)
+		if serverManagerTerminalRequest(r) || serverManagerPortableDownload(r) || serverManagerManagementArchive(r) {
+			longTransfer := r.URL.EscapedPath() == "/api/modules/server-manager/backup-credentials/ws" || serverManagerPortableDownload(r) || serverManagerManagementArchive(r)
 			if !serverManagerAccessAllowed(auth, r) || !serverManagerProtectedOrigin(r, serverManagerLocalHTTP) {
 				writeModuleJSON(w, http.StatusForbidden, map[string]any{"error": "SSH_HTTPS_ROOT_SESSION_REQUIRED"})
 				return
@@ -295,6 +298,20 @@ func securedModuleProxy(auth *authManager) http.HandlerFunc {
 						}
 					}
 				}()
+			}
+			if serverManagerManagementImport(r) {
+				if r.ContentLength <= 0 || r.ContentLength > 1<<53-1 || len(r.TransferEncoding) != 0 || r.Header.Get("Content-Type") != "application/octet-stream" || r.Header.Get("Content-Encoding") != "" {
+					writeModuleJSON(w, 400, map[string]string{"error": "RFF_STREAM_REQUEST_INVALID"})
+					return
+				}
+				if err := http.NewResponseController(w).SetReadDeadline(time.Time{}); err != nil {
+					writeModuleJSON(w, 503, map[string]string{"error": "RFF_STREAM_UNAVAILABLE"})
+					return
+				}
+				w.Header().Set("Connection", "close")
+				r.Close = true
+				stop := context.AfterFunc(ctx, func() { _ = http.NewResponseController(w).SetReadDeadline(time.Now()) })
+				defer stop()
 			}
 			proxyModuleAPI(w, markAdminMutationAuthorized(r.WithContext(ctx)))
 			return
@@ -818,5 +835,19 @@ func serverManagerPortableDownload(r *http.Request) bool {
 }
 
 func serverManagerProtectedWrite(r *http.Request) bool {
-	return serverManagerPortableDownload(r) || rfsCredentialWrite(r) || sshHostTrustWrite(r) || sshCredentialWrite(r) || serverManagerManualCheck(r) || serverManagerDoctorRequest(r)
+	return serverManagerManagementArchive(r) || serverManagerManagementRPC(r) || serverManagerManagementCredential(r) || serverManagerPortableDownload(r) || rfsCredentialWrite(r) || sshHostTrustWrite(r) || sshCredentialWrite(r) || serverManagerManualCheck(r) || serverManagerDoctorRequest(r)
+}
+
+func serverManagerManagementRPC(r *http.Request) bool {
+	return r.Method == http.MethodPost && r.URL.EscapedPath() == "/api/modules/server-manager/management-backup" && r.URL.RawQuery == "" && !r.URL.ForceQuery
+}
+func serverManagerManagementCredential(r *http.Request) bool {
+	return r.Method == http.MethodPost && r.URL.EscapedPath() == "/api/modules/server-manager/management-credential" && r.URL.RawQuery == "" && !r.URL.ForceQuery
+}
+
+func serverManagerManagementImport(r *http.Request) bool {
+	return r.Method == http.MethodPost && r.URL.EscapedPath() == "/api/modules/server-manager/management-import"
+}
+func serverManagerManagementArchive(r *http.Request) bool {
+	return serverManagerManagementImport(r) || r.Method == http.MethodPost && r.URL.EscapedPath() == "/api/modules/server-manager/management-download"
 }

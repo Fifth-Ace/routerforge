@@ -2,6 +2,7 @@
   import {onMount,onDestroy} from 'svelte';
   import {portableTransfer} from '$lib/files/portable-backup.js';
   export let connectionId;
+  export let native=false;
   export let locale='ru';
   export let allowed=false;
   export let generation;
@@ -25,7 +26,18 @@
   function reset(){clearPortable();clearTimer();controller?.abort();caps=null;profiles=[];tasks=[];runs=[];snapshots=[];inventory=[];scheduler=null;runDetail=null;taskForm=null;profileForm=null;pending=null;preview=null;selected='';problem='';notice='';uncertain=false;}
   onMount(()=>{mounted=true;if(allowed)void refresh();});
   onDestroy(()=>{destroyed=true;reset();});
+  async function nativeRPC(a,signal){
+    if(signal.aborted||destroyed||!allowed)throw Error('BACKUP_ACCESS_CHANGED');
+    const cat=await req('/api/platform/foundation/catalog',{signal});
+    if(signal.aborted||destroyed||!allowed||cat.current.generation!==undefined&&cat.current.generation!==generation)throw Error('CATALOG_CHANGED');
+    const body=JSON.stringify(a);if(new TextEncoder().encode(body).length>32768)throw Error('BACKUP_REQUEST_LIMIT');
+    const reply=await req('/api/modules/server-manager/management-backup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({connectionId,etag:cat.current.etag,request:a}),signal});
+    if(typeof reply.ok!=='boolean'||(reply.ok&&!Object.hasOwn(reply,'result'))||(!reply.ok&&typeof reply.error!=='string'))throw Error('BACKUP_RESPONSE_INVALID');
+    if(!reply.ok){const e=Error(reply.error);e.remote=!reply.uncertain;throw e;}
+    return reply.result;
+  }
   function rpc(a,signal){
+    if(native)return nativeRPC(a,signal);
     return new Promise((resolve,reject)=>{
       let socket=null,clock=null,settled=false,connected=false,chunks=[],size=0;
       function finish(err,value){if(settled)return;settled=true;clearTimeout(clock);signal.removeEventListener('abort',cancel);if(socket&&socket.readyState<WebSocket.CLOSING)socket.close();err?reject(err):resolve(value);}
@@ -72,6 +84,20 @@
   }
   async function transferPortable(request,file,sink,signal){
     const q=await portableQuery(signal);
+    if(native){
+      q.delete('cols');q.delete('rows');
+      return new Promise((resolve,reject)=>{
+        const xhr=new XMLHttpRequest();let done=false;
+        function finish(err){if(done)return;done=true;signal.removeEventListener('abort',cancel);err?reject(err):resolve();}
+        function cancel(){xhr.abort();finish(Error('BACKUP_ACCESS_CHANGED'));}
+        if(signal.aborted){cancel();return;}
+        xhr.open('POST',`/api/modules/server-manager/management-import?${q}`);xhr.responseType='json';xhr.setRequestHeader('Content-Type','application/octet-stream');xhr.setRequestHeader('X-RFS-RFF-Storage',request.storage);if(request.key)xhr.setRequestHeader('X-RFS-RFF-Key',request.key);
+        xhr.upload.onprogress=e=>{portableProgress={done:e.loaded,total:file.size,phase:'upload'};};
+        xhr.upload.onload=()=>{portableProgress={done:file.size,total:file.size,phase:'verify'};};
+        xhr.onload=()=>{const r=xhr.response;if(xhr.status===200&&r?.ok===true&&r.result?.id){finish();return;}const e=Error(r?.error||'RFF_TRANSFER_FAILED');e.remote=!!r?.error&&!r.uncertain&&xhr.status<500;finish(e);};
+        xhr.onerror=()=>finish(Error('RFF_TRANSFER_FAILED'));xhr.onabort=()=>finish(Error('BACKUP_ACCESS_CHANGED'));signal.addEventListener('abort',cancel,{once:true});xhr.send(file);
+      });
+    }
     await portableTransfer({url:`${location.protocol==='https:'?'wss:':'ws:'}//${location.host}/api/modules/server-manager/backup-credentials/ws?${q}`,request,signal,file,sink,progress:(done,total,phase)=>portableProgress={done,total,phase}});
   }
   async function submitPortable(form){
@@ -95,7 +121,8 @@
       const q=await portableQuery(signal);
       // A regular same-origin POST with Content-Disposition uses the native
       // download manager in every browser; no full-file Blob or browser API.
-      const form=document.createElement('form');form.method='POST';form.action=`/api/modules/server-manager/backup/download?${q}`;form.style.display='none';
+      if(native){q.delete('cols');q.delete('rows');}
+      const form=document.createElement('form');form.method='POST';form.action=`/api/modules/server-manager/${native?'management-download':'backup/download'}?${q}`;form.style.display='none';
       for(const [name,value] of Object.entries({id:item.id,storage:item.storage})){const input=document.createElement('input');input.type='hidden';input.name=name;input.value=value;form.appendChild(input);}
       document.body.appendChild(form);try{form.submit();}finally{form.remove();}
       notice=tr('Скачивание передано браузеру. Прогресс — в списке загрузок.','Download handed to the browser. See progress in Downloads.');
@@ -108,6 +135,10 @@
   function validSnapshot(s){return s&&typeof s.id==='string'&&snapshotPattern.test(s.id)&&Array.isArray(s.paths)&&typeof s.time==='string';}
   function backupError(message){
     const labels={
+      RFS_MANAGEMENT_TOKEN_REQUIRED:tr('Сохраните управляющий токен RFS.','Save the RFS management token.'),
+      RFS_MANAGEMENT_AUTH_FAILED:tr('RFS не принял управляющий токен.','RFS rejected the management token.'),
+      RFS_MANAGEMENT_UPDATE_REQUIRED:tr('Обновите RFS и включите управление API.','Update RFS and enable API management.'),
+      RFS_MANAGEMENT_OUTCOME_UNKNOWN:tr('Ответ сервера потерян. Обновите список операций перед повтором.','Server response lost. Refresh operations before retrying.'),
       SFTP_HOST_UNREACHABLE_OR_NO_HOST_KEY:tr('SFTP-сервер недоступен или не предоставил ключ. Проверьте адрес и порт.','SFTP server is unreachable or returned no host key. Check the host and port.'),
       SFTP_CONNECTION_TIMEOUT:tr('Истекло время подключения к SFTP.','SFTP connection timed out.'),
       SFTP_CONNECTION_REFUSED:tr('SFTP-сервер отклонил подключение.','SFTP server refused the connection.'),
@@ -202,7 +233,7 @@
     await transaction(async signal=>{
       const keys=list(await rpc({action:'sftp-probe',spec},signal),x=>x&&typeof x.algorithm==='string'&&/^SHA256:[A-Za-z0-9+/]{43}$/.test(x.fingerprint));
       if(!keys.length)throw Error('SFTP_HOST_UNREACHABLE_OR_NO_HOST_KEY');
-      if(profileForm===f&&!signal.aborted&&String(f.sftpHost).trim()===spec.host&&Number(f.sftpPort)===spec.port){profileForm.sftpKeys=keys;profileForm.sftpFingerprint='';}
+      if(profileForm===f&&!signal.aborted&&String(f.sftpHost).trim()===spec.host&&Number(f.sftpPort)===spec.port){profileForm.sftpKeys=[...keys].sort((a,b)=>Number(b.algorithm==='ssh-ed25519')-Number(a.algorithm==='ssh-ed25519'));profileForm.sftpFingerprint='';}
     });
   }
   async function browseSftp(path){
@@ -299,8 +330,8 @@
 <div class="rb-grid"><label>{tr('Пользователь SFTP','SFTP username')}<input class="rfu-control" name="sftpUser" autocomplete="off" bind:value={profileForm.sftpUser}/></label><label>{tr('Авторизация','Authentication')}<select class="rfu-control" name="sftpAuth" bind:value={profileForm.sftpAuth} onchange={()=>{profileForm.sftpSecret='';profileForm.sftpDirs=[];}}><option value="password">{tr('Пароль','Password')}</option><option value="key">{tr('Приватный SSH-ключ','Private SSH key')}</option></select></label></div>
 {#if profileForm.sftpAuth==='password'}<label>{tr('Пароль SFTP','SFTP password')}<input class="rfu-control" type="password" name="sftpSecret" autocomplete="new-password" bind:value={profileForm.sftpSecret}/></label>{:else}<label>{tr('Приватный SSH-ключ без парольной фразы','Private SSH key without passphrase')}<textarea class="rfu-control" name="sftpSecret" autocomplete="off" rows="4" bind:value={profileForm.sftpSecret}></textarea></label>{/if}
 <small>{tr('Учётные данные хранятся на VPS в закрытом профиле root для автоматических бэкапов. Используйте отдельного пользователя NAS с доступом только к резервным копиям.','Credentials are stored on the VPS in a private root-owned profile for scheduled backups. Use a dedicated NAS user with access only to backups.')}</small>
-<div class="rb-actions"><button class="button" type="button" disabled={!canAct||!!activeRun} onclick={probeSftp}>{tr('Получить ключ сервера','Get server host key')}</button></div>
-{#if profileForm.sftpKeys.length}<label>{tr('Подтвердите отпечаток сервера','Confirm server fingerprint')}<select class="rfu-control" name="sftpFingerprint" bind:value={profileForm.sftpFingerprint}><option value="">{tr('Сверьте отпечаток с NAS и выберите ключ','Compare against the NAS and select the key')}</option>{#each profileForm.sftpKeys as key}<option value={key.fingerprint}>{key.algorithm} · {key.fingerprint}</option>{/each}</select></label>{/if}
+<div class="rb-actions"><button class="button" type="button" disabled={!canAct||!!activeRun} onclick={probeSftp}>{tr('Проверить сервер','Check server')}</button></div>
+{#if profileForm.sftpKeys.length}<div class="rb-panel"><strong>{tr('Сервер доступен','Server reachable')}</strong><p>{tr('Подтвердите доверие к этому серверу. Сверьте ключ с NAS при первом подключении.','Confirm that you trust this server. Verify its key with the NAS on first connection.')}</p><details><summary>{tr('Отпечаток ключа сервера','Server key fingerprint')}</summary><small>{profileForm.sftpKeys[0].algorithm} · {profileForm.sftpKeys[0].fingerprint}</small></details><label class="rb-check"><input type="checkbox" name="sftpTrust" checked={!!profileForm.sftpFingerprint} onchange={e=>profileForm.sftpFingerprint=e.currentTarget.checked?profileForm.sftpKeys[0].fingerprint:''}/>{tr('Доверять этому серверу','Trust this server')}</label></div>{/if}
 <label>{tr('Каталог репозитория SFTP','SFTP repository directory')}<input class="rfu-control" required name="repository" bind:value={profileForm.repository} placeholder="/backups/server/Restic"/></label>
 <div class="rb-actions"><button class="button" type="button" disabled={!canAct||!!activeRun||!profileForm.sftpFingerprint} onclick={()=>browseSftp(profileForm.repository||'/')}>{tr('Проверить и открыть каталог','Test connection and browse')}</button></div>
 {#if profileForm.sftpBrowsed}<div class="rb-panel"><small>{profileForm.sftpBrowsed}</small><div class="rb-actions"><button class="button" type="button" disabled={!canAct||profileForm.sftpBrowsed==='/'} onclick={()=>browseSftp(sftpParent(profileForm.sftpBrowsed))}>↑ {tr('Выше','Up')}</button>{#each profileForm.sftpDirs as dir}<button class="button" type="button" disabled={!canAct} onclick={()=>browseSftp(sftpChild(profileForm.sftpBrowsed,dir))}>{dir}</button>{/each}</div></div>{/if}

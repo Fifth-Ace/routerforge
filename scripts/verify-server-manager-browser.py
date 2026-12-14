@@ -318,7 +318,16 @@ def browser_test(build, chrome, work):
                 elif action=='profiles':data=[{'id':'native-rff','backend':'local','repository':'/srv/rff','format':'rff'}]
                 elif action=='tasks':data=[]
                 elif action=='scheduler-status':data={'installed':True,'enabled':False,'active':False}
-                elif action=='runs':data=[]
+                elif action=='runs':data=[copy.deepcopy(model['native_run'])] if model.get('native_run') else []
+                elif action=='run':
+                    assert model.get('native_run') and a['id']==model['native_run']['id'],a
+                    data=copy.deepcopy(model['native_run'])
+                    if model.get('native_hold_poll'):
+                        model['native_hold_poll']=False;model['native_held_route']=(r,copy.deepcopy(data));return
+                elif action=='cancel':
+                    assert model.get('native_run') and a=={'action':'cancel','id':model['native_run']['id']},a
+                    assert model['native_run']['state']=='running'
+                    model['native_run'].update(state='cancelled',finished=ago());data=copy.deepcopy(model['native_run'])
                 elif action=='portable-list':data=[{'id':'e'*32,'bytes':len(model['portable_wire']),'snapshot':{'time':ago()},'format':{'profile':'balanced','encrypted':False},'storage':'server'}]
                 else:raise AssertionError(a)
                 r.fulfill(status=200,content_type='application/json',body=json.dumps({'ok':True,'result':data}));return
@@ -1112,6 +1121,7 @@ def browser_test(build, chrome, work):
                                 page.goto('about:blank');origin=BASE_URL;model['secure']=False;model['local_http']=False
                         # W4.12B: native API only, no SSH profile and no connection tab.
                         model.update(secure=True,local_http=False,mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7,native_management=True,native_calls=[],portable_wire=b'RFRFF-native-fixture')
+                        model.update(native_run=None,native_hold_poll=False,native_held_route=None)
                         model['foundation']['connections'][0].update(adapterId='rfs-api',managementConfigured=True)
                         model.update(native_tools=True,native_connection=model['foundation']['connections'][0]['id'],native_tool_calls=[],terminal_calls=[],terminal_input=bytearray(),sftp_calls=[],sftp_ops=[],sftp_requests=[],sftp_fs={'/root':{'native.txt':b'native fixture'}},proxy_requests=[],proxy_profiles=[],proxy_reject=False,software_update_job=None,software_package_job=None)
                         origin=BASE_URL
@@ -1131,6 +1141,22 @@ def browser_test(build, chrome, work):
                             expect(backup.get_by_text('Архив импортирован' if locale=='ru' else 'Archive imported',exact=True)).to_be_visible(timeout=30000)
                             assert {'capabilities','profiles','portable-list','download','import'}<=set(model['native_calls']),model['native_calls']
                             print('W412B_NATIVE_API_UI: PASS / '+locale,flush=True)
+                            # A real pending status request must not lock navigation or other native tools.
+                            model['native_run']={'id':'8'*32,'state':'running','operation':'backup','profile':'native-rff','task':{'id':'FULL','format':'rff'},'created':ago(),'progress':{'message_type':'rff_progress','phase':'pack','phases':['prepare','scan','pack','verify','publish','rotate'],'phase_seconds':12,'run_seconds':18,'entries':320,'archive_bytes':1024}}
+                            backup.locator(':scope > header.rb-head').get_by_role('button',name='Обновить' if locale=='ru' else 'Refresh',exact=True).click()
+                            active=backup.get_by_test_id('backup-active-run');expect(active).to_be_visible(timeout=20000)
+                            expect(backup.locator(':scope > header.rb-head').get_by_role('button',name='Обновить' if locale=='ru' else 'Refresh',exact=True)).to_be_enabled(timeout=20000)
+                            model['native_hold_poll']=True
+                            for _ in range(100):
+                                if model['native_held_route']:break
+                                page.wait_for_timeout(100)
+                            assert model['native_held_route'],'BACKGROUND_POLL_NOT_HELD'
+                            tabs=backup.locator('nav.rb-tabs')
+                            tabs.get_by_role('button',name='Хранилища' if locale=='ru' else 'Storage',exact=True).click(timeout=1500)
+                            expect(backup.get_by_text('native-rff · '+('Локальное' if locale=='ru' else 'Local'),exact=True)).to_be_visible(timeout=1500)
+                            tabs.get_by_role('button',name='Задания' if locale=='ru' else 'Tasks',exact=True).click(timeout=1500)
+                            expect(active.get_by_role('button',name='Остановить операцию' if locale=='ru' else 'Stop operation',exact=True)).to_be_enabled(timeout=1500)
+                            assert model['native_run']['state']=='running'
                             # All tools use the same saved API connection, without SSH credentials.
                             shell.get_by_role('button',name='Открыть терминал' if locale=='ru' else 'Open terminal',exact=True).click()
                             terminal=nas.locator('.rf-remote-terminal');expect(terminal.locator('.terminal-head [role=status]')).to_have_text('● Подключено' if locale=='ru' else '● Connected',timeout=20000)
@@ -1144,6 +1170,24 @@ def browser_test(build, chrome, work):
                             assert len(model['terminal_calls'])==1 and len(model['sftp_calls'])==1
                             assert {'list','software-inventory'}<=set(x['op'] for x in model['proxy_requests'])
                             print('W412_NATIVE_ALL_TOOLS_NO_SSH: PASS / '+locale,flush=True)
+                            assert model['native_run']['state']=='running'
+                            shell.get_by_role('button',name='Резервное копирование' if locale=='ru' else 'Backup Center',exact=True).click()
+                            backup=nas.locator('.rf-remote-backup');active=backup.get_by_test_id('backup-active-run')
+                            stop=active.get_by_role('button',name='Остановить операцию' if locale=='ru' else 'Stop operation',exact=True)
+                            expect(stop).to_be_enabled(timeout=20000);stop.click()
+                            dialog=backup.get_by_role('dialog');expect(dialog).to_be_visible()
+                            dialog.get_by_role('button',name='Продолжить выполнение' if locale=='ru' else 'Keep running',exact=True).click()
+                            assert 'cancel' not in model['native_calls']
+                            stop.click();dialog.get_by_role('button',name='Остановить' if locale=='ru' else 'Stop',exact=True).click()
+                            expect(backup.get_by_text('Операция остановлена.' if locale=='ru' else 'Operation stopped.',exact=True)).to_be_visible(timeout=20000)
+                            expect(active).to_have_count(0);assert model['native_calls'].count('cancel')==1
+                            held,old=model['native_held_route']
+                            try:held.fulfill(status=200,content_type='application/json',body=json.dumps({'ok':True,'result':old}))
+                            except Exception:pass # AbortController may already have cancelled the obsolete request.
+                            page.wait_for_timeout(300);expect(active).to_have_count(0)
+                            tabs=backup.locator('nav.rb-tabs');tabs.get_by_role('button',name='Операции' if locale=='ru' else 'Operations',exact=True).click()
+                            expect(backup.get_by_text('Отменено' if locale=='ru' else 'Cancelled',exact=True).first).to_be_visible(timeout=20000)
+                            print('W413_BACKGROUND_POLL_AND_STOP: PASS / '+locale,flush=True)
                         finally:
                             page.goto('about:blank');model['native_management']=False;model['native_tools']=False
                         model.update(secure=True,local_http=False,mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7,credential_actions=[],profile_revision='',ssh_fixture_id=sshc['id'])

@@ -25,9 +25,13 @@ def browser_test(build, chrome, work):
         return {'modules':rows,'integrations':[],'read_only':True,'package_management_enabled':False,'phase':'fixture','release':{'channel':'dev','target':'aarch64-3.10'}}
     def terminal_route(ws):
         parsed=urllib.parse.urlsplit(ws.url);query=urllib.parse.parse_qs(parsed.query)
-        assert model.get('secure') and query['connectionId']==[model['ssh_fixture_id']] and query['etag']==['fixture-etag'],query
+        native='/management-' in ws.url
+        expected=model['native_connection'] if native else model['ssh_fixture_id']
+        assert model.get('secure') and query['connectionId']==[expected] and query['etag']==['fixture-etag'],query
+        if native:
+            assert model.get('native_tools');model.setdefault('native_tool_calls',[]).append('terminal')
         assert set(query)=={'connectionId','etag','cols','rows'} and 2<=int(query['cols'][0])<=300 and 2<=int(query['rows'][0])<=150,query
-        assert model.get('profile_revision'), 'terminal requires stored profile'
+        assert native or model.get('profile_revision'), 'terminal requires stored profile'
         model.setdefault('terminal_calls',[]).append(query)
         def message(value):
             if isinstance(value,bytes):model['terminal_input'].extend(value)
@@ -37,8 +41,12 @@ def browser_test(build, chrome, work):
         ws.send(json.dumps({'state':'connected','error':''}));ws.send(b'fixture-shell$ ')
     def proxy_route(ws):
         query=urllib.parse.parse_qs(urllib.parse.urlsplit(ws.url).query)
-        assert model.get('secure') and query['connectionId']==[model['ssh_fixture_id']] and query['etag']==['fixture-etag'],query
-        assert model.get('profile_revision')
+        native='/management-' in ws.url
+        expected=model['native_connection'] if native else model['ssh_fixture_id']
+        assert model.get('secure') and query['connectionId']==[expected] and query['etag']==['fixture-etag'],query
+        if native:
+            assert model.get('native_tools');model.setdefault('native_tool_calls',[]).append('proxy')
+        assert native or model.get('profile_revision')
         def message(value):
             assert isinstance(value,str)
             a=json.loads(value)
@@ -225,7 +233,11 @@ def browser_test(build, chrome, work):
         ws.on_message(message);ws.send(json.dumps({'state':'connected','error':''}))
     def sftp_route(ws):
         query=urllib.parse.parse_qs(urllib.parse.urlsplit(ws.url).query)
-        assert model.get('secure') and query['connectionId']==[model['ssh_fixture_id']] and query['etag']==['fixture-etag'],query
+        native='/management-' in ws.url
+        expected=model['native_connection'] if native else model['ssh_fixture_id']
+        assert model.get('secure') and query['connectionId']==[expected] and query['etag']==['fixture-etag'],query
+        if native:
+            assert model.get('native_tools');model.setdefault('native_tool_calls',[]).append('sftp')
         model.setdefault('sftp_calls',[]).append(query)
         upload=None
         def finish_upload(u,send):
@@ -385,7 +397,7 @@ def browser_test(build, chrome, work):
         elif model.get('home') and path=='/api/modules/thermal/sensors':v={'sensors':[{'role':'soc','name':'SoC','temp_c':59}]}
         elif path=='/api/platform/foundation/catalog':v={'current':{'etag':'fixture-etag','catalog':model['foundation'],'generation':model['generation']}}
         elif path=='/api/modules/server-manager/health':
-            v={'id':'server-manager','api_version':1,'mode':'catalog-read-only','version':'0.0.0~w4.2.local','monitoring':True,'rfs_api':True,'rfs_management':bool(model.get('native_management')),'ssh_host_trust':True,'ssh_credentials':True,'ssh_terminal':bool(model.get('secure')),'sftp':bool(model.get('secure')),'reverse_proxy':bool(model.get('secure')),'backup_engine':bool(model.get('secure')),'manual_checks':bool(model.get('secure')),'polling_enabled':model['polling']}
+            v={'id':'server-manager','api_version':1,'mode':'catalog-read-only','version':'0.0.0~w4.2.local','monitoring':True,'rfs_api':True,'rfs_management':bool(model.get('native_management')),'rfs_native_tools':bool(model.get('native_tools')),'ssh_host_trust':True,'ssh_credentials':True,'ssh_terminal':bool(model.get('secure')),'sftp':bool(model.get('secure')),'reverse_proxy':bool(model.get('secure')),'backup_engine':bool(model.get('secure')),'manual_checks':bool(model.get('secure')),'polling_enabled':model['polling']}
             if model['mode']=='unavailable' or not model['running']:status=503;v={'installed':model['installed'],'running':False}
         elif path=='/api/modules/server-manager/devices':
             if model['mode']=='error':status=503;v={'error':'CATALOG_UNAVAILABLE'}
@@ -412,7 +424,7 @@ def browser_test(build, chrome, work):
                     model['live_items']=[                        {'id':'LS-NOTICE','type':'NOTICE','title':{'ru':'Тест уведомления','en':'Notice fixture'},'message':{'ru':'Сообщение','en':'Message'},'dismissed':False,'applied':False},
                         {'id':'LS-HOTFIX','type':'HOTFIX','title':{'ru':'Тест исправления','en':'Hotfix fixture'},'message':{'ru':'Исправление','en':'Fix'},'target':{'module':'core'},'files':1,'bytes':1024,'dismissed':False,'applied':False}]
                     model.update(mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7);start_mutations=len(model['mutations']);start_calls=len(model['calls']);ctx=b.new_context(viewport={'width':1280,'height':900},service_workers='block');ctx.route('**/*',route);ctx.add_init_script("if (window.top === window && ['http:', 'https:'].includes(window.location.protocol) && " + json.dumps([BASE_URL, 'http://192.168.10.1:2233', 'http://routerforge-denied.example']) + ".includes(window.location.origin)) { localStorage.setItem('routerforge.settings', JSON.stringify({locale:"+json.dumps(locale)+"})); localStorage.setItem('routerforge:announcement:server-intro:v1','dismissed'); }")
-                    page=ctx.new_page();page.route_web_socket(re.compile(r'/api/modules/server-manager/terminal/ws\?'),terminal_route);page.route_web_socket(re.compile(r'/api/modules/server-manager/sftp/ws\?'),sftp_route);page.route_web_socket(re.compile(r'/api/modules/server-manager/proxy/ws\?'),proxy_route);page.route_web_socket(re.compile(r'/api/modules/server-manager/backup(?:-credentials)?/ws\?'),backup_route);errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept())
+                    page=ctx.new_page();page.route_web_socket(re.compile(r'/api/modules/server-manager/(?:management-)?terminal/ws\?'),terminal_route);page.route_web_socket(re.compile(r'/api/modules/server-manager/(?:sftp|management-files)/ws\?'),sftp_route);page.route_web_socket(re.compile(r'/api/modules/server-manager/(?:management-)?proxy/ws\?'),proxy_route);page.route_web_socket(re.compile(r'/api/modules/server-manager/backup(?:-credentials)?/ws\?'),backup_route);errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept())
                     try:
                         page.goto(origin+'/integrations',wait_until='domcontentloaded');server_card=page.locator('.integration-card').filter(has=page.get_by_role('heading',name='Серверы' if locale=='ru' else 'Servers',exact=True));expect(server_card).to_be_visible(timeout=15000);server_card.locator('a[href="/server-hub"]').click();pane=page.locator('.rf-server-hub-page');expect(pane.get_by_role('heading',name='Fixture NAS')).to_be_visible(timeout=15000)
                         expect(pane.get_by_text('Доступность не проверялась' if locale=='ru' else 'Availability not checked',exact=True)).to_be_visible();expect(page.locator('.global-tree-row a[href="/server-hub"]')).to_be_visible()
@@ -1074,6 +1086,7 @@ def browser_test(build, chrome, work):
                         # W4.12B: native API only, no SSH profile and no connection tab.
                         model.update(secure=True,local_http=False,mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7,native_management=True,native_calls=[],portable_wire=b'RFRFF-native-fixture')
                         model['foundation']['connections'][0].update(adapterId='rfs-api',managementConfigured=True)
+                        model.update(native_tools=True,native_connection=model['foundation']['connections'][0]['id'],native_tool_calls=[],terminal_calls=[],terminal_input=bytearray(),sftp_calls=[],sftp_ops=[],sftp_requests=[],sftp_fs={'/root':{'native.txt':b'native fixture'}},proxy_requests=[],proxy_profiles=[],proxy_reject=False,software_update_job=None,software_package_job=None)
                         origin=BASE_URL
                         try:
                             page.goto(origin+'/server-hub',wait_until='domcontentloaded');pane=page.locator('.rf-server-hub-page');expect(pane.get_by_role('heading',name='Fixture NAS')).to_be_visible(timeout=15000)
@@ -1091,8 +1104,21 @@ def browser_test(build, chrome, work):
                             expect(backup.get_by_text('Архив импортирован' if locale=='ru' else 'Archive imported',exact=True)).to_be_visible(timeout=30000)
                             assert {'capabilities','profiles','portable-list','download','import'}<=set(model['native_calls']),model['native_calls']
                             print('W412B_NATIVE_API_UI: PASS / '+locale,flush=True)
+                            # All tools use the same saved API connection, without SSH credentials.
+                            shell.get_by_role('button',name='Открыть терминал' if locale=='ru' else 'Open terminal',exact=True).click()
+                            terminal=nas.locator('.rf-remote-terminal');expect(terminal.locator('.terminal-head [role=status]')).to_have_text('● Подключено' if locale=='ru' else '● Connected',timeout=20000)
+                            expect(terminal.locator('.terminal-head strong')).to_contain_text('RFS API');terminal.locator('.terminal-canvas').click();page.keyboard.type('pwd');page.keyboard.press('Enter')
+                            shell.get_by_role('button',name='Открыть файлы' if locale=='ru' else 'Open files',exact=True).click()
+                            files=nas.locator('.rf-remote-files');expect(files.locator('.files-head [role=status]')).to_have_text('● Подключено' if locale=='ru' else '● Connected',timeout=20000)
+                            expect(files.locator('button.files-row .entry-name').filter(has_text=re.compile(r'(?:^|\s)native\.txt$'))).to_be_visible(timeout=20000)
+                            shell.get_by_role('button',name='Reverse Proxy Manager',exact=True).click();proxy_panel=nas.locator('.rf-remote-proxy');expect(proxy_panel).to_be_visible();expect(proxy_panel.get_by_role('button',name='Новый профиль' if locale=='ru' else 'New profile',exact=True)).to_be_enabled(timeout=20000)
+                            shell.get_by_role('button',name='Software Manager',exact=True).click();software=nas.locator('.rf-tool-pane[data-pane=software]');expect(software.get_by_text('Nginx',exact=True).first).to_be_visible(timeout=20000)
+                            assert set(model['native_tool_calls'])=={'terminal','sftp','proxy'},model['native_tool_calls']
+                            assert len(model['terminal_calls'])==1 and len(model['sftp_calls'])==1
+                            assert {'list','software-inventory'}<=set(x['op'] for x in model['proxy_requests'])
+                            print('W412_NATIVE_ALL_TOOLS_NO_SSH: PASS / '+locale,flush=True)
                         finally:
-                            page.goto('about:blank');model['native_management']=False
+                            page.goto('about:blank');model['native_management']=False;model['native_tools']=False
                         model.update(secure=True,local_http=False,mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7,credential_actions=[],profile_revision='',ssh_fixture_id=sshc['id'])
                         model['foundation']['connections'].append(copy.deepcopy(sshc))
                         origin='http://routerforge-denied.example'

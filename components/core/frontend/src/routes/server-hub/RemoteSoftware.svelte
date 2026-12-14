@@ -2,6 +2,7 @@
   import {onMount,onDestroy} from 'svelte';
   import {MAX_REQUEST,MAX_RESPONSE,parseReply} from '$lib/proxy-profile.js';
   export let connectionId;
+  export let native=false;
   export let locale='ru';
   export let allowed=false;
   export let generation;
@@ -137,7 +138,7 @@
           const cat=await req('/api/platform/foundation/catalog',{signal});if(settled||signal.aborted||destroyed||!allowed)throw Error('PROXY_ACCESS_CHANGED');
           if(cat.current.generation!==undefined&&cat.current.generation!==generation)throw Error('CATALOG_CHANGED');
           const q=new URLSearchParams({connectionId,etag:cat.current.etag,cols:'80',rows:'24'});
-          socket=new WebSocket(`${location.protocol==='https:'?'wss:':'ws:'}//${location.host}/api/modules/server-manager/proxy/ws?${q}`);socket.binaryType='arraybuffer';
+          socket=new WebSocket(`${location.protocol==='https:'?'wss:':'ws:'}//${location.host}/api/modules/server-manager/${native?'management-proxy':'proxy'}/ws?${q}`);socket.binaryType='arraybuffer';
           socket.onmessage=({data})=>{try{
             if(typeof data==='string'){
               const m=JSON.parse(data);

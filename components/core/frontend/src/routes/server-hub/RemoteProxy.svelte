@@ -3,6 +3,7 @@
   import {exportProxyProfile,importProxyProfile,downloadTransfer,readTransferFile,certificateDays,listenerRows} from '$lib/server-transfer.js';
   import {MAX_REQUEST,MAX_RESPONSE,clone,freshProfile,freshHost,freshRoute,profileFromDraft,planRequest,applyRequest,parseReply,validatePlan} from '$lib/proxy-profile.js';
   export let connectionId;
+  export let native=false;
   export let locale='ru';
   export let allowed=false;
   export let generation;
@@ -28,7 +29,7 @@
           const cat=await req('/api/platform/foundation/catalog',{signal});if(settled||signal.aborted||destroyed||!allowed)throw Error('PROXY_ACCESS_CHANGED');
           if(cat.current.generation!==undefined&&cat.current.generation!==generation)throw Error('CATALOG_CHANGED');
           const q=new URLSearchParams({connectionId,etag:cat.current.etag,cols:'80',rows:'24'});
-          socket=new WebSocket(`${location.protocol==='https:'?'wss:':'ws:'}//${location.host}/api/modules/server-manager/proxy/ws?${q}`);socket.binaryType='arraybuffer';
+          socket=new WebSocket(`${location.protocol==='https:'?'wss:':'ws:'}//${location.host}/api/modules/server-manager/${native?'management-proxy':'proxy'}/ws?${q}`);socket.binaryType='arraybuffer';
           socket.onmessage=({data})=>{try{
             if(typeof data==='string'){
               const m=JSON.parse(data);
@@ -99,7 +100,7 @@
   onDestroy(()=>{destroyed=true;controller?.abort();});
 </script>
 <section class="rf-remote-proxy" class:expanded aria-label="Reverse Proxy Manager">
-  <header><div><strong>Reverse Proxy Manager</strong><small>{tr('Управление Nginx через доверенный SSH','Nginx management over trusted SSH')}</small></div><div class="toolbar"><button class="button" onclick={()=>expanded=!expanded}>{expanded?tr('Свернуть','Restore'):tr('Развернуть','Expand')}</button><button class="button" onclick={closePanel}>{tr('Закрыть','Close')}</button></div></header>
+  <header><div><strong>Reverse Proxy Manager</strong><small>{native?tr('Управление Nginx через RFS API','Nginx management over RFS API'):tr('Управление Nginx через доверенный SSH','Nginx management over trusted SSH')}</small></div><div class="toolbar"><button class="button" onclick={()=>expanded=!expanded}>{expanded?tr('Свернуть','Restore'):tr('Развернуть','Expand')}</button><button class="button" onclick={closePanel}>{tr('Закрыть','Close')}</button></div></header>
   <div class="toolbar"><button class="button tab-button" class:chosen={tab==='profiles'} disabled={busy} onclick={()=>showTab('profiles')}>{tr('Профили','Profiles')}</button><button class="button tab-button" class:chosen={tab==='inventory'} disabled={busy} onclick={()=>showTab('inventory')}>{tr('Инвентаризация','Inventory')}</button><span class="spacer"></span><button class="button" disabled={busy||!allowed} onclick={()=>tab==='profiles'?refreshProfiles():refreshInventory()}>{tr('Обновить','Refresh')}</button></div>
   {#if busy}<p role="status">{tr('Выполняется запрос SSH/RFS…','Running SSH/RFS request…')} <button class="button" onclick={()=>controller?.abort()}>{tr('Отмена соединения','Cancel connection')}</button></p>{/if}
   {#if problem}<div class="proxy-error" role="alert"><strong>{problemText(problem)}</strong>{#if problemText(problem)!==problem}<small>{problem}</small>{/if}</div>{/if}

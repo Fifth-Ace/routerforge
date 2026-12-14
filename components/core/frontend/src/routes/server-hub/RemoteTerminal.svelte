@@ -2,6 +2,7 @@
   import { onMount, onDestroy } from 'svelte';
   import '@xterm/xterm/css/xterm.css';
   export let connectionId;
+  export let native=false;
   export let locale = 'ru';
   export let allowed = false;
   export let req;
@@ -14,11 +15,11 @@
   let state='loading', problem='', loaded=false, expanded=false, disposed=false;
   let dimensions='80×24', pendingBytes=0, serial=0;
   const encoder = new TextEncoder();
-  const allowedCodes = new Set(['SSH_CREDENTIAL_REQUIRED','SSH_TRUST_REQUIRED','SSH_PRIVATE_KEY_INVALID','SSH_HOST_KEY_CHANGED','SSH_AUTH_OR_HANDSHAKE_FAILED','SSH_SESSION_FAILED','SSH_PTY_OR_SHELL_FAILED','RESOLVE_OR_ADDRESS_BLOCKED','TCP_FAILED','CATALOG_CHANGED','TERMINAL_TIMEOUT','TERMINAL_TRANSPORT_FAILED','TERMINAL_BACKPRESSURE','TERMINAL_LOAD_FAILED']);
+  const allowedCodes = new Set(['SSH_CREDENTIAL_REQUIRED','SSH_TRUST_REQUIRED','SSH_PRIVATE_KEY_INVALID','SSH_HOST_KEY_CHANGED','SSH_AUTH_OR_HANDSHAKE_FAILED','SSH_SESSION_FAILED','SSH_PTY_OR_SHELL_FAILED','RESOLVE_OR_ADDRESS_BLOCKED','TCP_FAILED','CATALOG_CHANGED','TERMINAL_TIMEOUT','TERMINAL_TRANSPORT_FAILED','TERMINAL_BACKPRESSURE','TERMINAL_LOAD_FAILED','RFS_FULL_ACCESS_DISABLED','RFS_MANAGEMENT_AUTH_FAILED','RFS_MANAGEMENT_UPDATE_REQUIRED','RFS_NATIVE_UNAVAILABLE','RFS_NATIVE_TLS_FAILED','RFS_NATIVE_BUSY','RFS_NATIVE_SESSION_FAILED']);
   function token(name,fallback){return getComputedStyle(document.documentElement).getPropertyValue(name).trim()||fallback;}
   function setState(next,code=''){state=next;problem=code;change(next);if(term)term.options.disableStdin=next!=='connected';}
   $: status = ({loading:tr('Загрузка терминала…','Loading terminal…'),connecting:tr('Подключение…','Connecting…'),connected:tr('Подключено','Connected'),closed:tr('Не подключено','Disconnected'),error:tr('Ошибка подключения','Connection failed')})[state];
-  $: errorText = ({SSH_CREDENTIAL_REQUIRED:tr('Не сохранены учётные данные.','Credentials are missing.'),SSH_TRUST_REQUIRED:tr('Не подтверждён ключ сервера.','Host key is not trusted.'),SSH_PRIVATE_KEY_INVALID:tr('Не удалось прочитать приватный ключ.','Private key is invalid.'),SSH_HOST_KEY_CHANGED:tr('Ключ сервера изменился. Вход заблокирован.','Host key changed. Login blocked.'),SSH_AUTH_OR_HANDSHAKE_FAILED:tr('Сервер отклонил вход или прервал SSH-обмен.','Login rejected or SSH exchange interrupted.'),SSH_SESSION_FAILED:tr('Сервер не открыл SSH-сессию.','Server did not open an SSH session.'),SSH_PTY_OR_SHELL_FAILED:tr('Сервер не разрешил PTY или оболочку.','Server refused PTY or shell.'),RESOLVE_OR_ADDRESS_BLOCKED:tr('Адрес недоступен или запрещён.','Address unavailable or blocked.'),TCP_FAILED:tr('Не удалось подключиться к порту.','TCP connection failed.'),CATALOG_CHANGED:tr('Каталог изменился. Обновите страницу.','Catalogue changed. Refresh the page.'),TERMINAL_TIMEOUT:tr('Истекло время подключения.','Connection timed out.'),TERMINAL_TRANSPORT_FAILED:tr('Сессия не открылась. Проверьте доступ, профиль и WebSocket.','Session did not open. Check access, profile and WebSocket.'),TERMINAL_BACKPRESSURE:tr('Слишком большой поток данных. Сессия закрыта.','Data flow exceeded the limit. Session closed.'),TERMINAL_LOAD_FAILED:tr('Не удалось загрузить терминал.','Terminal failed to load.')})[problem]||'';
+  $: errorText = ({RFS_FULL_ACCESS_DISABLED:tr('На сервере не включён полный доступ RFS. В меню RFS включите полный доступ.','RFS full access is disabled. Enable full access in the RFS menu.'),RFS_MANAGEMENT_AUTH_FAILED:tr('Управляющий токен отклонён.','Management token rejected.'),RFS_MANAGEMENT_UPDATE_REQUIRED:tr('Обновите RouterForge Server.','Update RouterForge Server.'),RFS_NATIVE_UNAVAILABLE:tr('API терминала недоступен. Проверьте RFS и WebSocket в HTTPS-прокси.','Terminal API unavailable. Check RFS and HTTPS proxy WebSocket support.'),RFS_NATIVE_TLS_FAILED:tr('Не удалось проверить TLS сервера.','Server TLS verification failed.'),RFS_NATIVE_BUSY:tr('Сервер занят. Закройте неиспользуемый инструмент.','Server busy. Close an unused tool.'),RFS_NATIVE_SESSION_FAILED:tr('Сервер завершил сеанс.','Server ended the session.'),SSH_CREDENTIAL_REQUIRED:tr('Не сохранены учётные данные.','Credentials are missing.'),SSH_TRUST_REQUIRED:tr('Не подтверждён ключ сервера.','Host key is not trusted.'),SSH_PRIVATE_KEY_INVALID:tr('Не удалось прочитать приватный ключ.','Private key is invalid.'),SSH_HOST_KEY_CHANGED:tr('Ключ сервера изменился. Вход заблокирован.','Host key changed. Login blocked.'),SSH_AUTH_OR_HANDSHAKE_FAILED:tr('Сервер отклонил вход или прервал SSH-обмен.','Login rejected or SSH exchange interrupted.'),SSH_SESSION_FAILED:tr('Сервер не открыл SSH-сессию.','Server did not open an SSH session.'),SSH_PTY_OR_SHELL_FAILED:tr('Сервер не разрешил PTY или оболочку.','Server refused PTY or shell.'),RESOLVE_OR_ADDRESS_BLOCKED:tr('Адрес недоступен или запрещён.','Address unavailable or blocked.'),TCP_FAILED:tr('Не удалось подключиться к порту.','TCP connection failed.'),CATALOG_CHANGED:tr('Каталог изменился. Обновите страницу.','Catalogue changed. Refresh the page.'),TERMINAL_TIMEOUT:tr('Истекло время подключения.','Connection timed out.'),TERMINAL_TRANSPORT_FAILED:tr('Сессия не открылась. Проверьте доступ, профиль и WebSocket.','Session did not open. Check access, profile and WebSocket.'),TERMINAL_BACKPRESSURE:tr('Слишком большой поток данных. Сессия закрыта.','Data flow exceeded the limit. Session closed.'),TERMINAL_LOAD_FAILED:tr('Не удалось загрузить терминал.','Terminal failed to load.')})[problem]||'';
   function stop(next='closed',code=''){
     ++serial;clearTimeout(connectTimer);clearTimeout(resizeTimer);ctl?.abort();ctl=null;
     const old=ws;ws=null;pendingBytes=0;
@@ -48,7 +49,7 @@
       if(cat.current.generation!==undefined&&cat.current.generation!==generation)throw Error('CATALOG_CHANGED');
       const params=new URLSearchParams({connectionId,etag:cat.current.etag,cols:String(term.cols),rows:String(term.rows)});
       const scheme=window.location.protocol==='https:'?'wss:':'ws:';
-      const current=new WebSocket(`${scheme}//${window.location.host}/api/modules/server-manager/terminal/ws?${params}`);ws=current;current.binaryType='arraybuffer';
+      const current=new WebSocket(`${scheme}//${window.location.host}/api/modules/server-manager/${native?'management-terminal':'terminal'}/ws?${params}`);ws=current;current.binaryType='arraybuffer';
       current.onmessage=({data})=>{
         if(ws!==current||ticket!==serial)return;
         if(typeof data==='string'){
@@ -84,14 +85,14 @@
   onMount(()=>{window.addEventListener('pagehide',pageHide);void init();});
   onDestroy(()=>{disposed=true;if(typeof window!=='undefined')window.removeEventListener('pagehide',pageHide);stop();observer?.disconnect();term?.dispose();});
 </script>
-<section class="rf-remote-terminal" class:expanded aria-label={tr('Удалённый SSH-терминал','Remote SSH terminal')}>
-  <header><div class="terminal-head"><strong>SSH · {tr('Терминал','Terminal')}</strong><span role="status" class:online={state==='connected'} class:failed={state==='error'}>● {status}</span><small>{dimensions} · UTF-8</small></div><div class="terminal-actions">
+<section class="rf-remote-terminal" class:expanded aria-label={native?tr('Нативный терминал RFS','Native RFS terminal'):tr('Удалённый SSH-терминал','Remote SSH terminal')}>
+  <header><div class="terminal-head"><strong>{native?'RFS API':'SSH'} · {tr('Терминал','Terminal')}</strong><span role="status" class:online={state==='connected'} class:failed={state==='error'}>● {status}</span><small>{dimensions} · UTF-8</small></div><div class="terminal-actions">
     {#if state==='connected'||state==='connecting'}<button type="button" class="button" onclick={()=>stop()}>{tr('Отключиться','Disconnect')}</button>{:else}<button type="button" class="button primary" disabled={!loaded||!allowed} onclick={connect}>{tr('Подключиться','Connect')}</button>{/if}
     <button type="button" class="button" disabled={!loaded} onclick={()=>term?.clear()}>{tr('Очистить','Clear')}</button><button type="button" class="button" onclick={()=>expanded=!expanded}>{expanded?tr('Свернуть','Restore'):tr('Развернуть','Expand')}</button><button type="button" class="button" onclick={close}>{tr('Закрыть терминал','Close terminal')}</button>
   </div></header>
   {#if problem}<p class="terminal-error" role="alert">{errorText}</p>{/if}
   <div class="terminal-canvas" bind:this={host}></div>
-  <footer><small>{tr('Сеанс до 30 минут. Закрытие терминала завершает SSH-сессию.','Session up to 30 minutes. Closing the terminal ends the SSH session.')}</small></footer>
+  <footer><small>{native?tr('Сеанс до 30 минут. Закрытие терминала завершает сеанс RFS.','Session up to 30 minutes. Closing the terminal ends the RFS session.'):tr('Сеанс до 30 минут. Закрытие терминала завершает SSH-сессию.','Session up to 30 minutes. Closing the terminal ends the SSH session.')}</small></footer>
 </section>
 <style>
   .rf-remote-terminal{display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:8px;width:100%;min-width:0;padding:10px;box-sizing:border-box;border:1px solid var(--rf-d2-border);border-radius:8px;background:var(--rf-bg,#0b0d10)}

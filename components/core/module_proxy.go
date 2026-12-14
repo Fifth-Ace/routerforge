@@ -823,7 +823,7 @@ func serverManagerManualCheck(r *http.Request) bool {
 
 // Exact GET upgrade endpoint; all other Server Manager reads remain unchanged.
 func serverManagerTerminalRequest(r *http.Request) bool {
-	return r.Method == http.MethodGet && (r.URL.EscapedPath() == "/api/modules/server-manager/terminal/ws" || r.URL.EscapedPath() == "/api/modules/server-manager/sftp/ws" || r.URL.EscapedPath() == "/api/modules/server-manager/proxy/ws" || r.URL.EscapedPath() == "/api/modules/server-manager/backup/ws" || r.URL.EscapedPath() == "/api/modules/server-manager/backup-credentials/ws")
+	return r.Method == http.MethodGet && (r.URL.EscapedPath() == "/api/modules/server-manager/management-terminal/ws" || r.URL.EscapedPath() == "/api/modules/server-manager/management-files/ws" || r.URL.EscapedPath() == "/api/modules/server-manager/management-proxy/ws" || r.URL.EscapedPath() == "/api/modules/server-manager/terminal/ws" || r.URL.EscapedPath() == "/api/modules/server-manager/sftp/ws" || r.URL.EscapedPath() == "/api/modules/server-manager/proxy/ws" || r.URL.EscapedPath() == "/api/modules/server-manager/backup/ws" || r.URL.EscapedPath() == "/api/modules/server-manager/backup-credentials/ws")
 }
 
 func serverManagerDoctorRequest(r *http.Request) bool {

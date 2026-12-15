@@ -309,7 +309,16 @@ def browser_test(build, chrome, work):
             return
         model['calls'].append(path)
         status=200;v={}
-        if path.startswith('/api/modules/server-manager/management-'):
+        if path=='/api/modules/server-manager/rfs-credential' and model.get('unified_fixture'):
+            assert model.get('secure') and method=='POST'
+            request=json.loads(r.request.post_data);assert request['connectionId']=='fixture-http' and request['confirm']=='fixture-http' and request['etag']=='fixture-etag',request
+            assert request['action']=='save-unified' and request['token'] in ('U'*43,'R'*43)
+            row=model['foundation']['connections'][0];universal=request['token']=='U'*43
+            row.update(credentialConfigured=True,managementConfigured=universal,unifiedToken=universal)
+            model.setdefault('unified_actions',[]).append('universal' if universal else 'monitor')
+            # This route is complete: do not fall through to the generic POST rejection.
+            r.fulfill(status=200,content_type='application/json',body=json.dumps({'ok':True}));return
+        elif path.startswith('/api/modules/server-manager/management-'):
             assert model.get('native_management') and model.get('secure') and method=='POST',path
             if path.endswith('management-backup'):
                 request=json.loads(r.request.post_data);assert request['connectionId']=='fixture-http' and request['etag']=='fixture-etag',request
@@ -572,7 +581,7 @@ def browser_test(build, chrome, work):
                         click('Проверки','Checks');expect(nas.locator('.rf-network-row')).to_have_count(4)
                         click('Подключения','Connections');expect(nas.get_by_role('button',name='Настроить токен' if locale=='ru' else 'Configure token',exact=True)).to_be_visible()
                         print('W44D2_LAYOUT: PASS / '+locale,flush=True)
-                        click('Настроить токен','Configure token');expect(pane.get_by_role('heading',name='Токен RFS' if locale=='ru' else 'RFS token',exact=True)).to_be_visible();dlg=pane.locator('dialog.rf-settings-dialog[open]');expect(dlg).to_have_count(1);assert dlg.evaluate('(x)=>x.matches(\":modal\")');assert dlg.evaluate('(x)=>{const r=x.getBoundingClientRect();return r.top>=0&&r.left>=0&&r.bottom<=innerHeight+1&&r.right<=innerWidth+1;}');expect(pane.locator('input[type=password]')).to_have_count(0);expect(pane.get_by_text('/opt/bin/routerforge-server-manager --rfs-bind fixture-http',exact=True)).to_be_visible();page.keyboard.press('Escape');expect(dlg).to_have_count(0);page.set_viewport_size({'width':390,'height':844});click('Настроить токен','Configure token');expect(dlg).to_have_count(1);assert dlg.evaluate('(x)=>{const r=x.getBoundingClientRect();return r.top>=0&&r.left>=0&&r.bottom<=innerHeight+1&&r.right<=innerWidth+1;}');click('Закрыть','Close');expect(dlg).to_have_count(0);page.set_viewport_size({'width':1280,'height':900})
+                        click('Настроить токен','Configure token');expect(pane.get_by_role('heading',name='Токен доступа RFS' if locale=='ru' else 'RFS access token',exact=True)).to_be_visible();dlg=pane.locator('dialog.rf-settings-dialog[open]');expect(dlg).to_have_count(1);assert dlg.evaluate('(x)=>x.matches(\":modal\")');assert dlg.evaluate('(x)=>{const r=x.getBoundingClientRect();return r.top>=0&&r.left>=0&&r.bottom<=innerHeight+1&&r.right<=innerWidth+1;}');expect(pane.locator('input[type=password]')).to_have_count(0);expect(pane.get_by_text('/opt/bin/routerforge-server-manager --rfs-bind fixture-http',exact=True)).to_be_visible();page.keyboard.press('Escape');expect(dlg).to_have_count(0);page.set_viewport_size({'width':390,'height':844});click('Настроить токен','Configure token');expect(dlg).to_have_count(1);assert dlg.evaluate('(x)=>{const r=x.getBoundingClientRect();return r.top>=0&&r.left>=0&&r.bottom<=innerHeight+1&&r.right<=innerWidth+1;}');click('Закрыть','Close');expect(dlg).to_have_count(0);page.set_viewport_size({'width':1280,'height':900})
                         assert len(model['mutations'])==start_mutations+11,model['mutations']
                         click('← Все серверы','← All servers');expect(pane.locator('.rf-overview')).to_be_visible()
                         model['foundation']['connections'][0]['adapterId']='http';model['polling']=False;model['generation']+=1;refresh.click();expect(pane.get_by_text('HTTP(S)',exact=True)).to_be_visible(timeout=15000)
@@ -587,7 +596,7 @@ def browser_test(build, chrome, work):
                         page.screenshot(path=str(work/f'forms-{locale}.png'),full_page=True)
                         page.set_viewport_size({'width':390,'height':844});assert pane.evaluate('(x)=>x.scrollWidth<=x.clientWidth+2'), 'horizontal overflow in wizard';page.set_viewport_size({'width':1280,'height':900})
                         print('W44D3_FORMS: PASS / '+locale,flush=True)
-                        pane.get_by_label('Название' if locale=='ru' else 'Name',exact=True).fill('Wizard RFS');pane.get_by_label('Адрес или домен' if locale=='ru' else 'Address or hostname',exact=True).fill('rfs.example.org');expect(pane.get_by_label('Порт' if locale=='ru' else 'Port',exact=True)).to_have_value('2233');expect(pane.get_by_label('Тип сервиса' if locale=='ru' else 'Service type',exact=True)).to_have_value('rfs-api');click('Проверить и сохранить','Preview and save');expect(pane.get_by_role('heading',name='Токен RFS' if locale=='ru' else 'RFS token',exact=True)).to_be_visible(timeout=15000);expect(pane.locator('input[type=password]')).to_have_count(0);assert model['foundation']['connections'][-1]['endpoints'][0]['port']==2233;assert model['foundation']['checkPolicies'][-1]['enabled'] is False
+                        pane.get_by_label('Название' if locale=='ru' else 'Name',exact=True).fill('Wizard RFS');pane.get_by_label('Адрес или домен' if locale=='ru' else 'Address or hostname',exact=True).fill('rfs.example.org');expect(pane.get_by_label('Порт' if locale=='ru' else 'Port',exact=True)).to_have_value('2233');expect(pane.get_by_label('Тип сервиса' if locale=='ru' else 'Service type',exact=True)).to_have_value('rfs-api');click('Проверить и сохранить','Preview and save');expect(pane.get_by_role('heading',name='Токен доступа RFS' if locale=='ru' else 'RFS access token',exact=True)).to_be_visible(timeout=15000);expect(pane.locator('input[type=password]')).to_have_count(0);assert model['foundation']['connections'][-1]['endpoints'][0]['port']==2233;assert model['foundation']['checkPolicies'][-1]['enabled'] is False
                         # Verify the exact persisted wizard contract, not just the visible defaults.
                         saved=model['foundation']; device=next(d for d in saved['devices'] if d['name']=='Wizard RFS'); conn=saved['connections'][-1]; policy=saved['checkPolicies'][-1]
                         assert conn['deviceId']==device['id'] and conn['adapterId']=='rfs-api' and conn['protocol']=='https' and conn['purpose']=='monitor' and conn['transport']=='direct' and conn['enabled'] is True,conn
@@ -1160,6 +1169,26 @@ def browser_test(build, chrome, work):
                             nas=pane.locator('.rf-device').filter(has=page.get_by_role('heading',name='Fixture NAS',exact=True));nas.get_by_role('button',name='Подробнее' if locale=='ru' else 'Details',exact=True).click()
                             shell=nas.locator('.rf-tool-shell');expect(shell).to_be_visible();expect(nas.locator('.rf-connection')).to_have_count(0)
                             expect(shell.locator('nav.rf-workspace-tabs')).to_have_count(1);expect(nas.locator('.rf-tool-card,.rf-detail-tabs')).to_have_count(0)
+                            model.update(unified_fixture=True,unified_actions=[])
+                            try:
+                                shell.get_by_role('button',name='Подключения' if locale=='ru' else 'Connections',exact=True).click()
+                                for token,scope in [('R'*43,'monitor'),('U'*43,'universal')]:
+                                    nas.get_by_role('button',name='Настроить токен' if locale=='ru' else 'Configure token',exact=True).click()
+                                    dialog=pane.get_by_role('dialog');expect(dialog).to_be_visible()
+                                    dialog.locator('input[type=password]').fill(token)
+                                    with page.expect_response(lambda response: response.url.endswith('/api/modules/server-manager/rfs-credential') and response.request.method=='POST',timeout=10000) as token_response:
+                                        dialog.get_by_role('button',name='Сохранить токен' if locale=='ru' else 'Save token',exact=True).click()
+                                    response=token_response.value
+                                    assert response.status==200,('unified credential HTTP',response.status,scope)
+                                    assert response.json()=={'ok':True},'unified credential response contract'
+                                    expect(dialog).to_have_count(0,timeout=10000)
+                                    if scope=='universal':
+                                        expect(nas.get_by_text('Универсальный токен · мониторинг и управление' if locale=='ru' else 'Universal token · monitoring and management',exact=True)).to_be_visible()
+                                        expect(nas.get_by_text('Дополнительные настройки старых RFS' if locale=='ru' else 'Legacy RFS settings',exact=True)).to_have_count(0)
+                                assert model['unified_actions']==['monitor','universal'],model['unified_actions']
+                                print('W49D_UNIFIED_TOKEN_UI: PASS / '+locale,flush=True)
+                            finally:model.pop('unified_fixture',None)
+                            shell.get_by_role('button',name='Обзор' if locale=='ru' else 'Overview',exact=True).click()
                             shell.get_by_role('button',name='Резервное копирование' if locale=='ru' else 'Backup Center',exact=True).click()
                             backup=nas.locator('.rf-remote-backup');expect(backup).to_be_visible();expect(nas.get_by_text('Управление через RFS API' if locale=='ru' else 'Managed via RFS API',exact=True)).to_be_visible()
                             backup.locator('nav.rb-tabs').get_by_role('button',name='Хранилища' if locale=='ru' else 'Storage',exact=True).click();expect(backup.get_by_text('native-rff · '+('Локальное' if locale=='ru' else 'Local'),exact=True)).to_be_visible(timeout=20000)

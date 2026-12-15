@@ -80,3 +80,53 @@ func TestNativeManagementCredentialAndGuard(t *testing.T) {
 		t.Fatal("monitor token removed")
 	}
 }
+
+func TestUnifiedTokenScopeAndLegacy(t *testing.T) {
+	state := monitorState(t, true)
+	m := newMonitor()
+	m.credentials.dir = filepath.Join(t.TempDir(), "credentials")
+	b, ok := connectionBinding(state, fixtureConnection)
+	if !ok {
+		t.Fatal("binding")
+	}
+	for _, tt := range []struct{ body, want string }{
+		{`{"schemaVersion":1,"readOnly":true,"capabilities":[],"tokenScope":"universal"}`, "universal"},
+		{`{"schemaVersion":1,"readOnly":true,"capabilities":[],"tokenScope":"monitor"}`, "monitor"},
+		{`{"schemaVersion":1,"readOnly":true,"capabilities":[]}`, "monitor"},
+		{`{"schemaVersion":1,"readOnly":true,"capabilities":[],"tokenScope":"root"}`, ""},
+		{`{"schemaVersion":1,"readOnly":false,"capabilities":[],"tokenScope":"universal"}`, ""},
+	} {
+		scope, e := decodeTokenScope(strings.NewReader(tt.body))
+		if scope != tt.want || (e == nil) != (tt.want != "") {
+			t.Fatal(scope, e)
+		}
+	}
+	if e := m.bindUnified(b, testToken, "monitor"); e != nil {
+		t.Fatal(e)
+	}
+	if m.managementConfigured(state, fixtureConnection) {
+		t.Fatal("read only promoted")
+	}
+	legacy := strings.Repeat("m", 43)
+	if e := m.managementStore().save(b, legacy); e != nil {
+		t.Fatal(e)
+	}
+	if e := m.bindUnified(b, testToken, "monitor"); e != nil {
+		t.Fatal(e)
+	}
+	if got, e := m.managementStore().load(b); e != nil || got != legacy {
+		t.Fatal("legacy lost")
+	}
+	if e := m.bindUnified(b, testToken, "universal"); e != nil {
+		t.Fatal(e)
+	}
+	if !m.unifiedConfigured(b) {
+		t.Fatal("universal not bound")
+	}
+	if e := m.bindUnified(b, legacy, "monitor"); e != nil {
+		t.Fatal(e)
+	}
+	if m.managementConfigured(state, fixtureConnection) {
+		t.Fatal("old universal left bound")
+	}
+}

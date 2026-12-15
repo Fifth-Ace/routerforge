@@ -33,6 +33,7 @@ type connection struct {
 	Purpose              string `json:"purpose"`
 	Enabled              bool   `json:"enabled"`
 	ManagementConfigured bool   `json:"managementConfigured,omitempty"`
+	UnifiedToken         bool   `json:"unifiedToken,omitempty"`
 	CredentialConfigured bool   `json:"credentialConfigured,omitempty"`
 	SSHTrust             string `json:"sshTrust,omitempty"`
 	SSHProfile           string `json:"sshProfile,omitempty"`
@@ -202,6 +203,9 @@ func handler(store catalogueReader, monitors ...*monitor) http.Handler {
 						if c.AdapterID == "rfs-api" {
 							c.CredentialConfigured = m.configured(s, c.ID)
 							c.ManagementConfigured = m.managementConfigured(s, c.ID)
+							if b, ok := connectionBinding(s, c.ID); ok {
+								c.UnifiedToken = m.unifiedConfigured(b)
+							}
 						}
 					}
 				}

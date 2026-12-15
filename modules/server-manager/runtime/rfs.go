@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
@@ -123,6 +124,133 @@ func (m *monitor) configured(s contract.State, id string) bool {
 	_, e := m.credentials.load(b)
 	return e == nil
 }
+
+// New RFS reports the scope of the authenticated token. The monitor-only
+// credential is never promoted merely because it has the right syntax.
+func rfsTransportError(e error) string {
+	var unknown x509.UnknownAuthorityError
+	var hostname x509.HostnameError
+	var invalid x509.CertificateInvalidError
+	var record tls.RecordHeaderError
+	var op *net.OpError
+	var timeout net.Error
+	switch {
+	case errors.As(e, &unknown):
+		return "RFS_TLS_UNTRUSTED"
+	case errors.As(e, &hostname):
+		return "RFS_TLS_NAME_MISMATCH"
+	case errors.As(e, &invalid):
+		return "RFS_TLS_CERTIFICATE_INVALID"
+	case errors.As(e, &record):
+		return "RFS_TLS_NOT_HTTPS"
+	case errors.As(e, &timeout) && timeout.Timeout():
+		return "RFS_CONNECTION_TIMEOUT"
+	case errors.As(e, &op) && op.Op == "dial":
+		return "RFS_TCP_UNAVAILABLE"
+	default:
+		return "HTTP_OR_TLS_FAILED"
+	}
+}
+
+func tokenScope(ctx context.Context, b binding, token string) (string, error) {
+	if !rfsToken.MatchString(token) {
+		return "", errors.New("RFS_INVALID_TOKEN")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	cl, closeTransport, e := managementClient(ctx, b)
+	if e != nil {
+		return "", errors.New("RFS_ADDRESS_UNAVAILABLE")
+	}
+	defer closeTransport()
+	req, e := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+net.JoinHostPort(b.Host, strconv.Itoa(b.Port))+"/api/v1/capabilities", nil)
+	if e != nil {
+		return "", errors.New("RFS_INVALID_TARGET")
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/json")
+	res, e := cl.Do(req)
+	if e != nil {
+		return "", errors.New(rfsTransportError(e))
+	}
+	defer res.Body.Close()
+	if res.StatusCode == 401 || res.StatusCode == 403 {
+		return "", errors.New("RFS_TOKEN_NOT_ACCEPTED")
+	}
+	if res.StatusCode != 200 {
+		return "", errors.New("RFS_CAPABILITIES_UNAVAILABLE")
+	}
+	return decodeTokenScope(res.Body)
+}
+
+func decodeTokenScope(r io.Reader) (string, error) {
+	raw, e := io.ReadAll(io.LimitReader(r, 8193))
+	if e != nil || len(raw) > 8192 {
+		return "", errors.New("RFS_CAPABILITIES_INVALID")
+	}
+	var caps struct {
+		SchemaVersion int      `json:"schemaVersion"`
+		ReadOnly      bool     `json:"readOnly"`
+		Capabilities  []string `json:"capabilities"`
+		TokenScope    string   `json:"tokenScope"`
+	}
+	if strictJSON(bytes.NewReader(raw), &caps) != nil || caps.SchemaVersion != 1 || !caps.ReadOnly || caps.Capabilities == nil {
+		return "", errors.New("RFS_CAPABILITIES_INVALID")
+	}
+	switch caps.TokenScope {
+	case "universal":
+		return "universal", nil
+	case "monitor", "":
+		return "monitor", nil
+	default:
+		return "", errors.New("RFS_CAPABILITIES_INVALID")
+	}
+}
+
+func (m *monitor) unifiedConfigured(b binding) bool {
+	primary, e := m.credentials.load(b)
+	if e != nil {
+		return false
+	}
+	management, e := m.managementStore().load(b)
+	return e == nil && primary == management
+}
+
+// The legacy API keeps its original save/remove operations. The unified form
+// verifies the actual scope over pinned HTTPS before writing either vault.
+func (m *monitor) bindUnified(b binding, token, scope string) error {
+	if (scope != "universal" && scope != "monitor") || !rfsToken.MatchString(token) {
+		return errCredential
+	}
+	old, oldErr := m.credentials.load(b)
+	linked := m.unifiedConfigured(b)
+	if e := m.credentials.save(b, token); e != nil {
+		return e
+	}
+	rollback := func() {
+		if oldErr == nil {
+			_ = m.credentials.save(b, old)
+		} else {
+			_ = m.credentials.remove(b.ConnectionID)
+		}
+	}
+	if scope == "universal" {
+		if e := m.managementStore().save(b, token); e != nil {
+			rollback()
+			return e
+		}
+	} else if linked {
+		// Replacing a linked universal token with a read-only token must not leave
+		// the previous elevated credential silently bound. Independent legacy
+		// management credentials, if any, are preserved.
+		if e := m.managementStore().remove(b.ConnectionID); e != nil {
+			rollback()
+			return e
+		}
+	}
+	return nil
+}
+
 func (m *monitor) credentialAction(store catalogueReader, w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("X-RouterForge-Module-Authorized") != "core-authorized-v1" {
 		reply(w, r, 403, map[string]string{"error": "RFS_ROOT_SESSION_REQUIRED"})
@@ -135,7 +263,7 @@ func (m *monitor) credentialAction(store catalogueReader, w http.ResponseWriter,
 		Confirm      string `json:"confirm"`
 		Token        string `json:"token"`
 	}
-	if strictJSON(http.MaxBytesReader(w, r.Body, 4096), &a) != nil || !rfsID.MatchString(a.ConnectionID) || a.Confirm != a.ConnectionID || (a.Action != "save" && a.Action != "remove") || (a.Action == "remove" && a.Token != "") {
+	if strictJSON(http.MaxBytesReader(w, r.Body, 4096), &a) != nil || !rfsID.MatchString(a.ConnectionID) || a.Confirm != a.ConnectionID || (a.Action != "save" && a.Action != "remove" && a.Action != "save-unified" && a.Action != "verify") || ((a.Action == "remove" || a.Action == "verify") && a.Token != "") {
 		reply(w, r, 400, map[string]string{"error": "RFS_INVALID_REQUEST"})
 		return
 	}
@@ -147,14 +275,51 @@ func (m *monitor) credentialAction(store catalogueReader, w http.ResponseWriter,
 		return
 	}
 	b, ok := connectionBinding(s, a.ConnectionID)
-	if !ok && a.Action == "save" {
+	if !ok && a.Action != "remove" {
 		reply(w, r, 400, map[string]string{"error": "RFS_HTTPS_CONNECTION_REQUIRED"})
 		return
 	}
-	if a.Action == "save" {
+	if a.Action == "save-unified" || a.Action == "verify" {
+		token := a.Token
+		ctx, cancel := context.WithTimeout(r.Context(), 7*time.Second)
+		defer cancel()
+		scope := ""
+		var probeErr error
+		if a.Action == "verify" {
+			// Explicit migration: first test the already-bound legacy management
+			// token. It is promoted only when the server verifies universal scope.
+			if existing, err := m.managementStore().load(b); err == nil {
+				candidate, err := tokenScope(ctx, b, existing)
+				if err == nil && candidate == "universal" {
+					token = existing
+					scope = candidate
+				}
+			}
+			if scope == "" {
+				token, e = m.credentials.load(b)
+				if e != nil {
+					reply(w, r, 400, map[string]string{"error": "RFS_CREDENTIAL_REQUIRED"})
+					return
+				}
+			}
+		}
+		if scope == "" {
+			scope, probeErr = tokenScope(ctx, b, token)
+		}
+		if probeErr != nil {
+			reply(w, r, 400, map[string]string{"error": probeErr.Error()})
+			return
+		}
+		e = m.bindUnified(b, token, scope)
+	} else if a.Action == "save" {
 		e = m.credentials.save(b, a.Token)
 	} else {
-		e = m.credentials.remove(a.ConnectionID)
+		if ok && m.unifiedConfigured(b) {
+			e = m.managementStore().remove(a.ConnectionID)
+		}
+		if e == nil {
+			e = m.credentials.remove(a.ConnectionID)
+		}
 	}
 	if e != nil {
 		reply(w, r, 400, map[string]string{"error": "RFS_CREDENTIAL_UNAVAILABLE"})
@@ -223,7 +388,7 @@ func probeRFS(ctx context.Context, t target, token string, resolver func(context
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, e := client.Do(req)
 	if e != nil {
-		out.Error = "HTTP_OR_TLS_FAILED"
+		out.Error = rfsTransportError(e)
 		return
 	}
 	defer resp.Body.Close()

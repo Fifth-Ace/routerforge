@@ -29,11 +29,14 @@
   $: configurable=caps?.configuration===1;
   $: canAct=allowed&&!busy&&!uncertain&&(caps?.restic_available===true||caps?.direct_rff===1&&caps?.portable_ready===true);
   $: lifecycleAvailable=caps?.backup_lifecycle===1;
+  $: recoveryAvailable=caps?.recovery_jobs===1;
+  $: recoveryState=featureAvailability({...mutationState,supported:recoveryAvailable,dependency:caps?.portable_ready===true});
+  $: recoveryRun=runs.find(r=>r.operation==='recovery-stage'&&r.storage===portableStorage);
   $: mutationState={allowed,supported:true,dependency:caps?.restic_available===true||caps?.direct_rff===1&&caps?.portable_ready===true,busy,uncertain,conflict:!!activeRun};
   $: lifecycleState=featureAvailability({...mutationState,supported:lifecycleAvailable});
   $: configState=featureAvailability({...mutationState,supported:configurable});
   $: taskCreateState=featureAvailability({...mutationState,supported:configurable,blocked:!profiles.length,blockedReason:'no-storage'});
-  $: tabs=[['tasks',tr('Задания','Tasks')],['snapshots',tr('Снимки','Snapshots')],['profiles',tr('Хранилища','Storage')],['runs',tr('Операции','Operations')],['portable',tr('Архивы RFF','RFF archives')]];
+  $: tabs=[['tasks',tr('Задания','Tasks')],['snapshots',tr('Снимки','Snapshots')],['profiles',tr('Хранилища','Storage')],['runs',tr('Операции','Operations')],['portable',tr('Архивы RFF','RFF archives')],['recovery',tr('Восстановление','Recovery')]];
   function clearTimer(){if(timer!==null){clearTimeout(timer);timer=null;}}
   function pausePoll(){clearTimer();pollController?.abort();pollController=null;}
   function reset(){clearPortable();pausePoll();controller?.abort();stopController?.abort();stopController=null;runEpoch++;cancelTarget=null;stoppingId='';stopProblem='';stopUncertainId='';pollProblem='';deferredTab=null;caps=null;profiles=[];tasks=[];runs=[];snapshots=[];inventory=[];scheduler=null;runDetail=null;taskForm=null;profileForm=null;labelForm=null;pending=null;preview=null;selected='';problem='';notice='';uncertain=false;}
@@ -47,7 +50,7 @@
     const p=new URLSearchParams(location.search);
     if(p.get('section')==='backup'){
       const section=p.get('backupSection'),storage=p.get('backupStorage');
-      if(['tasks','snapshots','profiles','runs','portable'].includes(section))tab=section;
+      if(['tasks','snapshots','profiles','runs','portable','recovery'].includes(section))tab=section;
       if(storage==='server'||/^nas:[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/.test(storage||''))portableStorage=storage;
     }
     mounted=true;if(allowed)void refresh();
@@ -75,7 +78,7 @@
         const body=JSON.stringify(a);if(new TextEncoder().encode(body).length>32768)throw Error('BACKUP_REQUEST_LIMIT');
         const cat=await req('/api/platform/foundation/catalog',{signal});
         if(settled||signal.aborted||destroyed||!allowed||cat.current.generation!==undefined&&cat.current.generation!==generation)throw Error('CATALOG_CHANGED');
-        const credentials=['profile-add','profile-update','portable-export-start','sftp-browse'].includes(a.action)||a.action==='task-save'&&a.spec?.key!=null;
+        const credentials=['profile-add','profile-update','portable-export-start','sftp-browse'].includes(a.action)||a.action==='task-save'&&a.spec?.key!=null||a.action==='recovery-stage-start'&&a.key!=null;
         const q=new URLSearchParams({connectionId,etag:cat.current.etag,cols:'80',rows:'24'});
         socket=new WebSocket(`${location.protocol==='https:'?'wss:':'ws:'}//${location.host}/api/modules/server-manager/${credentials?'backup-credentials':'backup'}/ws?${q}`);socket.binaryType='arraybuffer';
         socket.onmessage=({data})=>{try{
@@ -93,13 +96,26 @@
     });
   }
   let portable=[],portableForm=null,portableKey='',portableEncrypted=true,portableCompression='balanced',portableProgress=null;
-  let portableStorage='server',portableDestination='server';
+  let portableStorage='server',portableDestination='server',recoveryItem=null,recoveryKey='';
   $: portableAvailable=caps?.portable_rff===2&&caps?.portable_storage===1;
   function directStore(p){return !!p&&((p.backend||'local')==='local'||p.backend==='sftp'&&!!p.sftp);}
   $: portableStores=[{id:'server',label:tr('На сервере','On server')},...profiles.filter(p=>caps?.direct_rff===1?directStore(p):p.mount&&(p.backend||'local')==='local').map(p=>({id:'nas:'+p.id,label:profileName(p)+' · '+backendLabel(p)}))];
-  function clearPortable(){portable=[];portableForm=null;portableKey='';portableProgress=null;portableStorage='server';portableDestination='server';}
+  function clearPortable(){portable=[];portableForm=null;portableKey='';portableProgress=null;portableStorage='server';portableDestination='server';recoveryItem=null;recoveryKey='';}
   async function loadPortable(signal){const storage=portableStorage;const rows=list(await rpc({action:'portable-list',storage},signal),x=>x&&runPattern.test(x.id)&&Number.isSafeInteger(x.bytes)&&x.bytes>0&&x.snapshot&&x.format&&x.storage===storage);if(!signal.aborted&&storage===portableStorage)portable=rows;}
-  function choosePortableStorage(value){portableStorage=value;portable=[];void transaction(loadPortable);}
+  function choosePortableStorage(value){portableStorage=value;portable=[];if(portableAvailable)void transaction(loadPortable);}
+  function fullRecoveryArchive(item){return item?.snapshot?.type==='server-direct-backup-v1'&&Array.isArray(item.snapshot.paths)&&item.snapshot.paths.includes('/');}
+  function openRecovery(item){if(!recoveryState.enabled||!fullRecoveryArchive(item)||item.storage!==portableStorage)return;problem='';recoveryItem=item;recoveryKey='';}
+  function closeRecovery(){recoveryItem=null;recoveryKey='';}
+  async function submitRecovery(){
+    if(!recoveryItem||!recoveryState.enabled||recoveryItem.storage!==portableStorage||!fullRecoveryArchive(recoveryItem))return;
+    if(recoveryItem.format.encrypted&&!/^[a-fA-F0-9]{64}$/.test(recoveryKey)){problem=tr('Введите ключ RFF из 64 шестнадцатеричных символов.','Enter the 64-character hexadecimal RFF key.');return;}
+    const request={action:'recovery-stage-start',id:recoveryItem.id,storage:recoveryItem.storage,key:recoveryItem.format.encrypted?recoveryKey:null};
+    closeRecovery();
+    try{await transaction(async signal=>{const run=await rpc(request,signal);if(!validRun(run)||run.operation!=='recovery-stage'||run.snapshot!==request.id||run.storage!==request.storage)throw Error('BACKUP_RUN_INVALID');mergeRun(run,true);notice=tr('Подготовка восстановления запущена в фоне','Recovery preparation started in background');await loadRuns(signal);},true);}
+    finally{request.key=null;}
+  }
+  function recoveryOS(value){return [value?.ID,value?.VERSION_ID].filter(Boolean).join(' ')||'—';}
+
   function openPortable(snapshot=null){problem='';portableForm=snapshot?{snapshot,profile:selected}:{};portableKey='';portableEncrypted=!!snapshot;portableCompression='balanced';portableDestination=snapshot&&portableStores.some(p=>p.id==='nas:'+selected)?'nas:'+selected:portableStorage;}
   function generatePortableKey(){portableKey=Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('');}
   function keyValue(form){if(!form.has('encrypted'))return null;const key=String(form.get('key')||'');if(!/^[a-fA-F0-9]{64}$/.test(key))throw Error('RFF_KEY_INVALID');return key.toLowerCase();}
@@ -252,24 +268,24 @@
       profiles=list(await rpc({action:'profiles'},signal),validProfile);tasks=list(await rpc({action:'tasks'},signal),validTask);
       if(!profiles.some(p=>p.id===selected&&p.format!=='rff')){selected=profiles.find(p=>p.format!=='rff')?.id||'';snapshots=[];}
       if(c.configuration===1)scheduler=await rpc({action:'scheduler-status'},signal);else scheduler=null;
-      await loadRuns(signal);if(tab==='portable'&&c.portable_rff===2&&c.portable_storage===1){if(portableStorage!=='server'&&!profiles.some(p=>(c.direct_rff===1?directStore(p):p.mount)&&'nas:'+p.id===portableStorage))portableStorage='server';await loadPortable(signal);}if(tab==='snapshots'&&selected&&!runs.some(r=>activeStates.includes(r.state)))await loadSnapshots(signal);uncertain=false;
+      await loadRuns(signal);if(['portable','recovery'].includes(tab)&&c.portable_rff===2&&c.portable_storage===1){if(portableStorage!=='server'&&!profiles.some(p=>(c.direct_rff===1?directStore(p):p.mount)&&'nas:'+p.id===portableStorage))portableStorage='server';await loadPortable(signal);}if(tab==='snapshots'&&selected&&!runs.some(r=>activeStates.includes(r.state)))await loadSnapshots(signal);uncertain=false;
     });
   }
   async function loadSnapshots(signal){const id=selected;const data=list(await rpc({action:'snapshots',profile:id},signal),validSnapshot);if(!signal.aborted&&id===selected)snapshots=data.slice().sort((a,b)=>b.time.localeCompare(a.time));}
   let deferredTab=null;
-  function loadTab(next){if(next!==tab)return;if(next==='snapshots'&&selected&&!runs.some(r=>activeStates.includes(r.state)))void transaction(loadSnapshots);if(next==='runs')void transaction(s=>loadRuns(s));if(next==='portable')void transaction(loadPortable);}
+  function loadTab(next){if(next!==tab)return;if(next==='snapshots'&&selected&&!runs.some(r=>activeStates.includes(r.state)))void transaction(loadSnapshots);if(next==='runs')void transaction(s=>loadRuns(s));if(['portable','recovery'].includes(next)&&portableAvailable)void transaction(loadPortable);}
   function chooseTab(next){if(next==='portable'&&!portableAvailable)return;tab=next;preview=null;if(busy){deferredTab=next;return;}loadTab(next);}
   function chooseProfile(id){selected=id;snapshots=[];if(id&&!activeRun)void transaction(loadSnapshots);}
   function lines(v){return [...new Set(v.split(/\r?\n/).map(x=>x.trim()).filter(Boolean))];}
   function modeLabel(v){return ({files:tr('Файлы и каталоги','Files and folders'),config:tr('Конфигурация ОС','OS configuration'),system:tr('Системный снимок (выбор дисков)','System snapshot (selected mounts)'),full:tr('Весь сервер (RFF)','Whole server (RFF)'),applications:tr('Приложения и базы данных','Applications and databases')})[v]||v;}
   function scheduleLabel(v){return ({manual:tr('Вручную','Manual'),hourly:tr('Каждый час','Hourly'),daily:tr('Ежедневно','Daily'),weekly:tr('Еженедельно','Weekly')})[v]||v;}
   function stateLabel(v){return ({queued:tr('В очереди','Queued'),running:tr('Выполняется','Running'),success:tr('Готово','Completed'),failed:tr('Ошибка','Failed'),cancelled:tr('Отменено','Cancelled'),interrupted:tr('Прервано','Interrupted')})[v]||v;}
-  function operationLabel(v){return ({backup:tr('Резервная копия','Backup'),check:tr('Проверка','Check'),restore:tr('Восстановление','Restore'),'portable-export':tr('Создание RFF','Create RFF')})[v]||v;}
+  function operationLabel(v){return ({backup:tr('Резервная копия','Backup'),check:tr('Проверка','Check'),restore:tr('Восстановление','Restore'),'portable-export':tr('Создание RFF','Create RFF'),'recovery-stage':tr('Подготовка восстановления','Prepare recovery')})[v]||v;}
   function backendLabel(p){return p.nas?.backend==='smb'?'SMB':p.nas?.backend==='nfs'?'NFS':p.mount?'NAS':({local:tr('Локальное','Local'),s3:'S3',sftp:'SFTP'})[p.backend||'local'];}
   function date(v){if(!v)return '—';const d=new Date(v);return Number.isFinite(d.getTime())?d.toLocaleString(locale):'—';}
   function bytes(v){if(!Number.isFinite(v)||v<0)return '—';let n=v,i=0;const units=['B','KiB','MiB','GiB','TiB'];while(n>=1024&&i<units.length-1){n/=1024;i++;}return `${n.toFixed(i?1:0)} ${units[i]}`;}
   function percent(p){return Number.isFinite(p?.percent_done)?Math.max(0,Math.min(100,p.percent_done*100)):null;}
-  const rffPhaseNames={prepare:['Подготовка системы','Preparing system'],scan:['Поиск файлов','Scanning files'],pack:['Создание и сжатие RFF','Creating and compressing RFF'],verify:['Проверка архива RFF','Verifying RFF archive'],upload:['Передача на NAS','Uploading to NAS'],readback:['Чтение архива с NAS','Reading archive back from NAS'],hash:['Сверка SHA-256','Checking SHA-256'],publish:['Сохранение архива','Publishing archive'],rotate:['Ротация копий','Rotating backups']};
+  const rffPhaseNames={prepare:['Подготовка системы','Preparing system'],scan:['Поиск файлов','Scanning files'],pack:['Создание и сжатие RFF','Creating and compressing RFF'],verify:['Проверка архива RFF','Verifying RFF archive'],upload:['Передача на NAS','Uploading to NAS'],readback:['Чтение архива с NAS','Reading archive back from NAS'],hash:['Сверка SHA-256','Checking SHA-256'],publish:['Сохранение архива','Publishing archive'],rotate:['Ротация копий','Rotating backups'],'recovery-download':['Получение архива','Downloading archive'],'recovery-hash':['Проверка SHA-256','Checking SHA-256'],'recovery-inspect':['Анализ содержимого','Inspecting archive'],'recovery-extract':['Извлечение файлов','Extracting files']};
   function rffPhaseLabel(phase){const label=rffPhaseNames[phase];return label?tr(...label):tr('Операция','Operation');}
   function rffRunProgress(run){
     const p=run?.progress;
@@ -426,7 +442,7 @@
         {/each}
       </ol>
     {/if}
-    {#if state==='success'}<strong class="rb-good">{tr('Архив сохранён и проверен','Archive saved and verified')}{#if Number.isFinite(p.archive_size)} · {bytes(p.archive_size)}{/if}</strong>{#if p.rotation_warnings>0}<small class="rb-warning">{tr('Архив готов, но часть старых копий не удалось удалить.','Archive ready, but some old copies could not be removed.')}</small>{/if}
+    {#if state==='success'}<strong class="rb-good">{p.phases.includes('recovery-extract')?tr('Архив проверен, файлы извлечены','Archive verified and files extracted'):tr('Архив сохранён и проверен','Archive saved and verified')}{#if Number.isFinite(p.archive_size)} · {bytes(p.archive_size)}{/if}</strong>{#if p.rotation_warnings>0}<small class="rb-warning">{tr('Архив готов, но часть старых копий не удалось удалить.','Archive ready, but some old copies could not be removed.')}</small>{/if}
     {:else if activeStates.includes(state)}
       {#if measuredPercent(p)!==null}<progress max="100" value={measuredPercent(p)} aria-label={tr('Прогресс текущего этапа','Current stage progress')}></progress><small>{#if p.phase==='upload'}{tr('Размер файла на NAS','File size on NAS')}: {/if}{measuredPercent(p).toFixed(1)}% · {bytes(p.bytes_done)} / {bytes(p.total_bytes)}{#if p.rate_bytes>0} · {tr('средняя скорость','average speed')}: {bytes(p.rate_bytes)}/s{/if}</small>
       {:else}<progress aria-label={tr('Текущий этап выполняется','Current stage running')}></progress>
@@ -442,7 +458,7 @@
   <header class="rb-head"><div><h3>{tr('Резервное копирование','Backup Center')}</h3><small>{tr('RFF V2 / Restic · данные остаются на сервере и в хранилище','RFF V2 / Restic · data stays on the server and in storage')}</small></div><div class="rb-actions"><button class="button" type="button" disabled={!allowed||busy} onclick={refresh}>{tr('Обновить','Refresh')}</button><button class="button" type="button" onclick={close}>{tr('Закрыть бэкапы','Close backups')}</button></div></header>
   {#if !allowed}<p class="rb-muted">{native?tr('Настройте доступ к RFS API и управляющий токен.','Configure RFS API access and the management token.'):tr('Требуется доверенное SSH-подключение.','A trusted SSH connection is required.')}</p>
   {:else}
-    {#if problem&&!profileForm&&!labelForm&&!pending&&!taskForm&&!portableForm}<div role="alert" class="rb-warning">{tr('Операция не подтверждена','Operation not confirmed')}: {problem}{#if uncertain}<p>{tr('Обновите состояние перед повторным запуском: задание могло быть принято сервером.','Refresh state before retrying: the server may have accepted the operation.')}</p>{/if}</div>{/if}
+    {#if problem&&!profileForm&&!labelForm&&!pending&&!taskForm&&!portableForm&&!recoveryItem}<div role="alert" class="rb-warning">{tr('Операция не подтверждена','Operation not confirmed')}: {problem}{#if uncertain}<p>{tr('Обновите состояние перед повторным запуском: задание могло быть принято сервером.','Refresh state before retrying: the server may have accepted the operation.')}</p>{/if}</div>{/if}
     {#if notice}<p role="status" class="rb-good">{notice}</p>{/if}
     {#if portableProgress}<div class="rb-panel"><strong>{tr('Переносимый архив RFF','Portable RFF archive')}</strong>{#if portableProgress.total>0}<progress max={portableProgress.total} value={portableProgress.done}></progress><small>{bytes(portableProgress.done)} / {bytes(portableProgress.total)}</small>{:else}<progress></progress>{/if}<button class="button" type="button" onclick={()=>{controller?.abort();notice=tr('Передача отменена. Обновите каталог архивов.','Transfer cancelled. Refresh the archive catalogue.');}}>{tr('Отменить','Cancel')}</button></div>{/if}
     {#if portableForm}<SettingsDialog title={portableForm.snapshot?tr('Создать переносимый архив','Create portable archive'):tr('Импортировать архив','Import archive')} {locale} {busy} close={()=>{portableForm=null;portableKey='';}} error={problem+(uncertain?' · '+tr('Обновите состояние перед повторным запуском.','Refresh state before retrying.'):'')}><form class="rb-panel rb-form" method="post" autocomplete="off" onsubmit={e=>{e.preventDefault();void submitPortable(e.currentTarget);}}>
@@ -451,6 +467,15 @@
       <label class="rb-check"><input type="checkbox" name="encrypted" bind:checked={portableEncrypted}/>{tr('Шифрование AES-256-GCM','AES-256-GCM encryption')}</label>
       {#if portableEncrypted}<label>{tr('Ключ (64 шестнадцатеричных символа)','Key (64 hexadecimal characters)')}<input class="rfu-control" type="text" name="key" autocomplete="off" spellcheck="false" bind:value={portableKey}/></label>{#if portableForm.snapshot}<button class="button" type="button" onclick={generatePortableKey}>{tr('Создать ключ','Generate key')}</button><small>{tr('Скопируйте ключ в безопасное место до создания архива.','Save the key securely before creating the archive.')}</small>{/if}{/if}
       <div class="rb-actions"><button class="button primary" type="submit" disabled={busy} onclick={e=>{e.preventDefault();void submitPortable(e.currentTarget.form);}}>{tr('Продолжить','Continue')}</button><button class="button" type="button" onclick={()=>{portableForm=null;portableKey='';}}>{tr('Отмена','Cancel')}</button></div></form></SettingsDialog>{/if}
+    {#if recoveryItem}<SettingsDialog title={tr('Подготовить восстановление','Prepare recovery')} {locale} {busy} close={closeRecovery} error={problem}>
+      <form class="rb-panel rb-form" autocomplete="off" onsubmit={e=>{e.preventDefault();void submitRecovery();}}>
+        <strong>{recoveryItem.task_id||'FULL'} · {date(recoveryItem.snapshot.time)} · {bytes(recoveryItem.bytes)}</strong>
+        <small>{recoveryItem.id} · {portableStores.find(p=>p.id===recoveryItem.storage)?.label||recoveryItem.storage}</small>
+        <p>{tr('Архив будет проверен и извлечён на выбранном VPS в отдельный каталог. Работающая ОС, сеть, загрузчик и архив на NAS не изменяются.','The archive will be verified and extracted into a separate directory on the selected VPS. The running OS, network, bootloader and NAS archive are not changed.')}</p>
+        {#if recoveryItem.format.encrypted}<label>{tr('Ключ RFF','RFF key')}<input class="rfu-control" type="password" autocomplete="off" spellcheck="false" bind:value={recoveryKey} required/></label>{/if}
+        <div class="rb-actions"><button class="button primary" type="submit" disabled={!recoveryState.enabled}>{tr('Начать подготовку','Start preparation')}</button><button class="button" type="button" onclick={closeRecovery}>{tr('Отмена','Cancel')}</button></div>
+      </form>
+    </SettingsDialog>{/if}
     {#if !caps}<p class="rb-muted">{busy?tr('Проверяем возможности сервера…','Checking server capabilities…'):tr('Backup Engine недоступен. Требуется совместимая версия RouterForge Server.','Backup Engine unavailable. A compatible RouterForge Server is required.')}</p>
     {:else}
       {#if !caps.restic_available}<p class="rb-warning">{tr('Restic не установлен. Для RFF он не требуется.','Restic is not installed. RFF does not require it.')}</p>{/if}
@@ -504,11 +529,33 @@
         <div class="rb-head"><strong>{tr('Переносимые архивы','Portable archives')}</strong><div class="rb-actions"><button class="button" type="button" disabled={busy} onclick={()=>transaction(loadPortable)}>{tr('Обновить','Refresh')}</button><button class="button primary" type="button" disabled={!allowed||busy||uncertain||!!activeRun||!caps.portable_ready} onclick={()=>openPortable()}>{tr('Импортировать RFF','Import RFF')}</button></div></div>
         <label>{tr('Хранилище архивов','Archive storage')} <select class="rfu-control" aria-label={tr('Хранилище архивов','Archive storage')} value={portableStorage} disabled={busy} onchange={e=>choosePortableStorage(e.currentTarget.value)}>{#each portableStores as store}<option value={store.id}>{store.label}</option>{/each}</select></label>
         {#if !caps.portable_ready}<p class="rb-warning">{tr('Установите зависимости в RFS → Резервное копирование → Restic.','Install dependencies in RFS → Backup Center → Restic.')}</p>{/if}
-        {#each portable as item (item.id)}<div class="rb-panel"><div class="rb-head"><div><strong>{date(item.snapshot.time)} · RFF V2</strong><small>{bytes(item.bytes)} · {item.format.profile} · {item.format.encrypted?'AES-256-GCM':'SHA256'}</small><small>{item.id}</small></div><button class="button" type="button" disabled={busy||!allowed} onclick={()=>savePortable(item)}>{tr('Скачать на компьютер','Download to computer')}</button>{#if item.owned}<button class="button" type="button" disabled={!canAct||!!activeRun} onclick={()=>confirmAction({action:item.pinned?'rff-unpin':'rff-pin',storage:item.storage,id:item.id},item.pinned?tr('Снять закрепление','Unpin archive'):tr('Закрепить архив','Pin archive'))}>{item.pinned?tr('Снять закрепление','Unpin'):tr('Закрепить','Pin')}</button><button class="button" type="button" disabled={!canAct||!!activeRun||item.pinned} onclick={()=>confirmAction({action:'rff-delete',storage:item.storage,id:item.id},tr('Удалить архив','Delete archive')+' '+item.id)}>{tr('Удалить','Delete')}</button>{/if}</div></div>{:else}<p class="rb-muted">{tr('Нет архивов. Создайте RFF из снимка или импортируйте файл.','No archives. Create an RFF from a snapshot or import a file.')}</p>{/each}
+        {#each portable as item (item.id)}<div class="rb-panel"><div class="rb-head"><div><strong>{date(item.snapshot.time)} · RFF V2</strong><small>{bytes(item.bytes)} · {item.format.profile} · {item.format.encrypted?'AES-256-GCM':'SHA256'}</small><small>{item.id}</small></div><button class="button" type="button" disabled={busy||!allowed} onclick={()=>savePortable(item)}>{tr('Скачать на компьютер','Download to computer')}</button>{#if fullRecoveryArchive(item)}<button class="button" type="button" disabled={!recoveryState.enabled} title={featureReason(recoveryState.reason,tr)} onclick={()=>{tab='recovery';openRecovery(item);}}>{tr('Подготовить восстановление','Prepare recovery')}</button>{/if}{#if item.owned}<button class="button" type="button" disabled={!canAct||!!activeRun} onclick={()=>confirmAction({action:item.pinned?'rff-unpin':'rff-pin',storage:item.storage,id:item.id},item.pinned?tr('Снять закрепление','Unpin archive'):tr('Закрепить архив','Pin archive'))}>{item.pinned?tr('Снять закрепление','Unpin'):tr('Закрепить','Pin')}</button><button class="button" type="button" disabled={!canAct||!!activeRun||item.pinned} onclick={()=>confirmAction({action:'rff-delete',storage:item.storage,id:item.id},tr('Удалить архив','Delete archive')+' '+item.id)}>{tr('Удалить','Delete')}</button>{/if}</div></div>{:else}<p class="rb-muted">{tr('Нет архивов. Создайте RFF из снимка или импортируйте файл.','No archives. Create an RFF from a snapshot or import a file.')}</p>{/each}
+      {:else if tab==='recovery'}
+        <div class="rb-head"><div><strong>{tr('Восстановление сервера','Server recovery')}</strong><small>{tr('Выберите полный архив RFF на подключённом хранилище.','Choose a whole-server RFF archive from connected storage.')}</small></div><div class="rb-actions"><button class="button" type="button" disabled={busy} onclick={()=>chooseTab('profiles')}>{tr('Хранилища','Storage')}</button><button class="button" type="button" disabled={busy||!portableAvailable} onclick={()=>transaction(loadPortable)}>{tr('Обновить архивы','Refresh archives')}</button></div></div>
+        {#if !recoveryAvailable}<div class="rb-availability" role="status" data-testid="recovery-update-required"><div><strong>{tr('Требуется обновление RouterForge Server','RouterForge Server update required')}</strong><small>{tr('Для фонового восстановления через интерфейс обновите RFS.','Update RFS for background recovery from the UI.')}</small><code>rfs self-update</code></div><button class="button" type="button" disabled={busy} onclick={refresh}>{tr('Проверить после обновления','Check after update')}</button></div>{/if}
+        {#if recoveryAvailable&&!caps.portable_ready}<p class="rb-warning">{tr('Для RFF необходимы zstd и python3-cryptography на сервере.','RFF requires zstd and python3-cryptography on the server.')}</p>{/if}
+        <label>{tr('Хранилище архивов','Archive storage')} <select class="rfu-control" aria-label={tr('Хранилище архивов','Archive storage')} value={portableStorage} disabled={busy||!portableAvailable} onchange={e=>choosePortableStorage(e.currentTarget.value)}>{#each portableStores as store}<option value={store.id}>{store.label}</option>{/each}</select></label>
+        {#if recoveryRun}
+          <div class="rb-panel" data-testid="recovery-result">
+            <div class="rb-head"><strong>{tr('Подготовка восстановления','Prepare recovery')}</strong><span class:rb-good={recoveryRun.state==='success'}>{stateLabel(recoveryRun.state)}</span></div>
+            <small>{recoveryRun.snapshot} · {date(recoveryRun.created)}</small>
+            {#if recoveryRun.state==='success'&&recoveryRun.recovery}
+              <div class="rb-grid"><div><small>{tr('Исходная ОС','Source OS')}</small><strong>{recoveryOS(recoveryRun.recovery.source_os)}</strong></div><div><small>{tr('Целевая ОС','Target OS')}</small><strong>{recoveryOS(recoveryRun.recovery.target_os)}</strong></div><div><small>{tr('Объектов','Entries')}</small><strong>{recoveryRun.recovery.entries}</strong></div><div><small>{tr('Данные','Data')}</small><strong>{bytes(recoveryRun.recovery.logical_bytes)}</strong></div><div><small>{tr('Копий баз данных','Database dumps')}</small><strong>{recoveryRun.recovery.database_dumps}</strong></div><div><small>{tr('Источник','Source')}</small><strong>{recoveryRun.recovery.source_host||'—'}</strong></div></div>
+              <p class:rb-warning={!recoveryRun.recovery.os_compatible} class:rb-good={recoveryRun.recovery.os_compatible}>{recoveryRun.recovery.os_compatible?tr('Версии ОС совпадают.','OS versions match.'):tr('Версии ОС различаются. Системные файлы нельзя применять напрямую.','OS versions differ. System files cannot be applied directly.')}</p>
+              <p class="rb-good">{tr('Архив проверен, файлы извлечены. Работающая ОС не изменена.','Archive verified and files extracted. The running OS has not been changed.')}</p>
+              <details><summary>{tr('Подробности','Details')}</summary><small>SHA-256: {recoveryRun.recovery.archive_sha256}</small><small>{tr('Каталог подготовки','Staging directory')}: {recoveryRun.recovery.stage}</small></details>
+            {:else if recoveryRun.error}<p class="rb-warning">{backupError(recoveryRun.error)}</p>{/if}
+            <button class="button" type="button" disabled={busy} onclick={()=>{tab='runs';void inspectRun(recoveryRun);}}>{tr('Журнал операции','Operation log')}</button>
+          </div>
+        {/if}
+        {#each portable.filter(fullRecoveryArchive) as item (item.id)}
+          <div class="rb-panel" data-testid="recovery-archive"><div class="rb-head"><div><strong>{item.task_id||'FULL'} · {date(item.snapshot.time)}</strong><small>{bytes(item.bytes)} · RFF V2 · {item.format.encrypted?'AES-256-GCM':'SHA256'}</small><small>{item.id}</small></div><button class="button primary" type="button" disabled={!recoveryState.enabled} title={featureReason(recoveryState.reason,tr)} onclick={()=>openRecovery(item)}>{tr('Подготовить восстановление','Prepare recovery')}</button></div></div>
+        {:else}<p class="rb-muted">{tr('Нет полных архивов. Подключите NAS в разделе «Хранилища» или выберите другое хранилище.','No whole-server archives. Connect NAS in Storage or select another storage.')}</p>{/each}
+        <div class="rb-panel"><div class="rb-head"><div><strong>{tr('Развёртывание системы','System deployment')}</strong><small>{tr('Развёртывание ОС пока не реализовано. Подготовка архива не заменяет восстановление работающего сервера.','OS deployment is not implemented yet. Archive preparation is not a running-server recovery.')}</small></div><button class="button" type="button" disabled>{tr('Восстановить сервер','Restore server')}</button></div></div>
       {:else}
         <div class="rb-head"><strong>{tr('История операций','Operation history')}</strong><button class="button" type="button" disabled={busy} onclick={()=>transaction(s=>loadRuns(s))}>{tr('Обновить операции','Refresh operations')}</button></div>
         {#each runs as r (r.id)}<div class="rb-panel"><div class="rb-head"><div><strong>{operationLabel(r.operation)} · {r.task?.id||r.profile}</strong><small>{date(r.created)} · {r.id.slice(0,8)}</small></div><span class:rb-good={r.state==='success'} class:rb-warning={['failed','interrupted'].includes(r.state)}>{stateLabel(r.state)}</span></div><div class="rb-actions"><button class="button" type="button" disabled={busy} onclick={()=>inspectRun(r)}>{tr('Сведения','Details')}</button>{#if activeStates.includes(r.state)}<button class="button" type="button" disabled={!allowed||!!stoppingId||stopUncertainId===r.id} onclick={()=>requestStop(r)}>{tr('Отменить','Cancel')}</button>{/if}</div></div>{:else}<p class="rb-muted">{tr('Нет операций.','No operations.')}</p>{/each}
-        {#if runDetail}<div class="rb-panel"><div class="rb-head"><strong>{tr('Сведения об операции','Operation details')} · {runDetail.id.slice(0,8)}</strong><span>{stateLabel(runDetail.state)}</span></div>{#if rffRunProgress(runDetail)}{#if runDetail.id!==activeRun?.id}{@render rffProgress(rffRunProgress(runDetail),runDetail.state)}{/if}{:else if runDetail.progress}<small>{bytes(runDetail.progress.bytes_done)} / {bytes(runDetail.progress.total_bytes)} · {runDetail.progress.files_done??'—'} / {runDetail.progress.total_files??'—'}</small>{/if}{#if runDetail.result_snapshot}<small>{tr('Снимок','Snapshot')}: {runDetail.result_snapshot}</small>{/if}{#if runDetail.result_archive}<small>RFF: {runDetail.result_archive} · {runDetail.storage}</small>{/if}{#if runDetail.result_target}<small>{tr('Восстановлено в','Restored to')}: {runDetail.result_target}</small>{/if}{#if runDetail.error}<p class="rb-warning">{runDetail.error}</p>{/if}<details><summary>{tr('Журнал','Log')}</summary><pre>{runDetail.log_tail||'—'}</pre></details></div>{/if}
+        {#if runDetail}<div class="rb-panel"><div class="rb-head"><strong>{tr('Сведения об операции','Operation details')} · {runDetail.id.slice(0,8)}</strong><span>{stateLabel(runDetail.state)}</span></div>{#if rffRunProgress(runDetail)}{#if runDetail.id!==activeRun?.id}{@render rffProgress(rffRunProgress(runDetail),runDetail.state)}{/if}{:else if runDetail.progress}<small>{bytes(runDetail.progress.bytes_done)} / {bytes(runDetail.progress.total_bytes)} · {runDetail.progress.files_done??'—'} / {runDetail.progress.total_files??'—'}</small>{/if}{#if runDetail.result_snapshot}<small>{tr('Снимок','Snapshot')}: {runDetail.result_snapshot}</small>{/if}{#if runDetail.result_archive}<small>RFF: {runDetail.result_archive} · {runDetail.storage}</small>{/if}{#if runDetail.result_target}<small>{runDetail.operation==='recovery-stage'?tr('Извлечено в','Extracted to'):tr('Восстановлено в','Restored to')}: {runDetail.result_target}</small>{/if}{#if runDetail.error}<p class="rb-warning">{runDetail.error}</p>{/if}<details><summary>{tr('Журнал','Log')}</summary><pre>{runDetail.log_tail||'—'}</pre></details></div>{/if}
       {/if}
     {/if}
   {/if}

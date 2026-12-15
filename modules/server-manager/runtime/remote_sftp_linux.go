@@ -1044,6 +1044,26 @@ func validBackupRPC(raw []byte, credentialRoute bool) bool {
 	if !ok {
 		return false
 	}
+	if a == "recovery-stage-start" {
+		storage, sok := m["storage"].(string)
+		id, iok := m["id"].(string)
+		key, present := m["key"]
+		if len(m) != 4 || !sok || !portableStorage(storage) || !iok || len(id) != 32 || strings.ToLower(id) != id || !present {
+			return false
+		}
+		if _, err := hex.DecodeString(id); err != nil {
+			return false
+		}
+		if key == nil {
+			return !credentialRoute
+		}
+		v, ok := key.(string)
+		if !credentialRoute || !ok || len(v) != 64 {
+			return false
+		}
+		_, err := hex.DecodeString(v)
+		return err == nil
+	}
 	if a == "portable-export-start" {
 		_, _, valid := portableRequest(raw)
 		return credentialRoute && valid

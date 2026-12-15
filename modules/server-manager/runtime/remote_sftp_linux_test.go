@@ -301,6 +301,12 @@ func TestBackupLifecycleRPCGuard(t *testing.T) {
 		body              string
 		credentials, want bool
 	}{
+		{`{"action":"recovery-stage-start","storage":"nas:DSNAS","id":"1234567890abcdef1234567890abcdef","key":null}`, false, true},
+		{`{"action":"recovery-stage-start","storage":"nas:DSNAS","id":"1234567890abcdef1234567890abcdef","key":null}`, true, false},
+		{`{"action":"recovery-stage-start","storage":"server","id":"1234567890abcdef1234567890abcdef","key":"` + strings.Repeat("a", 64) + `"}`, true, true},
+		{`{"action":"recovery-stage-start","storage":"server","id":"1234567890abcdef1234567890abcdef","key":"` + strings.Repeat("a", 64) + `"}`, false, false},
+		{`{"action":"recovery-stage-start","storage":"nas:../DSNAS","id":"1234567890abcdef1234567890abcdef","key":null}`, false, false},
+		{`{"action":"recovery-stage-start","storage":"server","id":"1234567890abcdef1234567890abcdef"}`, false, false},
 		{`{"action":"profile-update","spec":{"id":"DSNAS"}}`, true, true},
 		{`{"action":"profile-update","spec":{"id":"DSNAS"}}`, false, false},
 		{`{"action":"profile-label","id":"DSNAS","label":"Мой NAS"}`, false, true},

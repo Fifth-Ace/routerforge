@@ -314,7 +314,7 @@ def browser_test(build, chrome, work):
             if path.endswith('management-backup'):
                 request=json.loads(r.request.post_data);assert request['connectionId']=='fixture-http' and request['etag']=='fixture-etag',request
                 a=request['request'];action=a['action'];model['native_calls'].append(action)
-                if action=='capabilities': data={'schema':1,'configuration':1,'restic_available':False,'direct_rff':1,'portable_rff':2,'portable_storage':1,'portable_ready':True,'sftp_management':1,'backup_lifecycle':int(model.get('native_lifecycle',True)),'full_server_capture':1}
+                if action=='capabilities': data={'schema':1,'configuration':1,'restic_available':False,'direct_rff':1,'portable_rff':2,'portable_storage':1,'portable_ready':True,'sftp_management':1,'backup_lifecycle':int(model.get('native_lifecycle',True)),'full_server_capture':1,'recovery_jobs':int(model.get('native_recovery',False))}
                 elif action=='profiles':data=copy.deepcopy(model.get('native_profiles',[{'id':'native-rff','backend':'local','repository':'/srv/rff','format':'rff'}]))
                 elif action=='tasks':data=copy.deepcopy(model.get('native_tasks',[]))
                 elif action=='profile-update':
@@ -340,7 +340,11 @@ def browser_test(build, chrome, work):
                     assert model.get('native_run') and a=={'action':'cancel','id':model['native_run']['id']},a
                     assert model['native_run']['state']=='running'
                     model['native_run'].update(state='cancelled',finished=ago());data=copy.deepcopy(model['native_run'])
-                elif action=='portable-list':data=[{'id':'e'*32,'bytes':len(model['portable_wire']),'snapshot':{'time':ago()},'format':{'profile':'balanced','encrypted':False},'storage':'server'}]
+                elif action=='portable-list':data=[{'id':'e'*32,'bytes':len(model['portable_wire']),'task_id':'FULL','snapshot':{'time':ago(),'type':'server-direct-backup-v1','paths':['/']},'format':{'profile':'balanced','encrypted':False},'storage':a.get('storage','server')}]
+                elif action=='recovery-stage-start':
+                    assert model.get('native_recovery') and a=={'action':'recovery-stage-start','id':'e'*32,'storage':'server','key':None},a
+                    model['native_run']={'id':'7'*32,'state':'running','operation':'recovery-stage','profile':'server','storage':'server','snapshot':'e'*32,'created':ago(),'progress':{'message_type':'rff_progress','phase':'recovery-extract','phases':['recovery-download','recovery-hash','recovery-inspect','recovery-extract'],'phase_seconds':2,'run_seconds':10,'total_bytes':1024,'bytes_done':512}}
+                    data=copy.deepcopy(model['native_run'])
                 else:raise AssertionError(a)
                 r.fulfill(status=200,content_type='application/json',body=json.dumps({'ok':True,'result':data}));return
             q=urllib.parse.parse_qs(urllib.parse.urlsplit(url).query);assert q=={'connectionId':['fixture-http'],'etag':['fixture-etag']},q
@@ -1147,7 +1151,7 @@ def browser_test(build, chrome, work):
                         # W4.12B: native API only, no SSH profile and no connection tab.
                         model.update(secure=True,local_http=False,mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7,native_management=True,native_calls=[],portable_wire=b'RFRFF-native-fixture')
                         model.pop('native_profiles',None);model.pop('native_tasks',None)
-                        model.update(native_run=None,native_hold_poll=False,native_held_route=None)
+                        model.update(native_run=None,native_hold_poll=False,native_held_route=None,native_recovery=False)
                         model['foundation']['connections'][0].update(adapterId='rfs-api',managementConfigured=True)
                         model.update(native_tools=True,native_connection=model['foundation']['connections'][0]['id'],native_tool_calls=[],terminal_calls=[],terminal_input=bytearray(),sftp_calls=[],sftp_ops=[],sftp_requests=[],sftp_fs={'/root':{'native.txt':b'native fixture'}},proxy_requests=[],proxy_profiles=[],proxy_reject=False,software_update_job=None,software_package_job=None)
                         origin=BASE_URL
@@ -1167,6 +1171,37 @@ def browser_test(build, chrome, work):
                             expect(backup.get_by_text('Архив импортирован' if locale=='ru' else 'Archive imported',exact=True)).to_be_visible(timeout=30000)
                             assert {'capabilities','profiles','portable-list','download','import'}<=set(model['native_calls']),model['native_calls']
                             print('W412B_NATIVE_API_UI: PASS / '+locale,flush=True)
+                            # Recovery is visible even on an older RFS. Update detection, start,
+                            # real progress, reload and completion all use the same background RPC.
+                            assert model['native_recovery'] is False
+                            backup.locator('nav.rb-tabs').get_by_role('button',name='Восстановление' if locale=='ru' else 'Recovery',exact=True).click()
+                            unavailable=backup.get_by_test_id('recovery-update-required');expect(unavailable).to_be_visible(timeout=20000)
+                            card=backup.get_by_test_id('recovery-archive');expect(card).to_have_count(1,timeout=20000)
+                            prepare=card.get_by_role('button',name='Подготовить восстановление' if locale=='ru' else 'Prepare recovery',exact=True)
+                            expect(prepare).to_be_disabled();assert 'recovery-stage-start' not in model['native_calls']
+                            model['native_recovery']=True
+                            unavailable.get_by_role('button',name='Проверить после обновления' if locale=='ru' else 'Check after update',exact=True).click()
+                            expect(unavailable).to_have_count(0,timeout=20000);expect(prepare).to_be_enabled(timeout=20000)
+                            prepare.click();dialog=backup.get_by_role('dialog');expect(dialog).to_be_visible()
+                            dialog.get_by_role('button',name='Начать подготовку' if locale=='ru' else 'Start preparation',exact=True).click()
+                            active=backup.get_by_test_id('backup-active-run');expect(active).to_be_visible(timeout=20000)
+                            expect(active.get_by_text('Извлечение файлов' if locale=='ru' else 'Extracting files',exact=True).first).to_be_visible(timeout=20000)
+                            assert model['native_calls'].count('recovery-stage-start')==1
+                            page.reload(wait_until='domcontentloaded');expect(backup).to_be_visible(timeout=20000)
+                            expect(backup.locator('nav.rb-tabs').get_by_role('button',name='Восстановление' if locale=='ru' else 'Recovery',exact=True)).to_have_attribute('aria-pressed','true')
+                            expect(active).to_be_visible(timeout=20000)
+                            model['native_run'].update(state='success',finished=ago(),result_target='/var/lib/routerforge-server/backup-engine/restores/rff-recovery-fixture/root',recovery={'archive':'e'*32,'source_os':{'ID':'ubuntu','VERSION_ID':'24.04'},'target_os':{'ID':'ubuntu','VERSION_ID':'26.04'},'source_host':'fixture-source','entries':100,'logical_bytes':1024,'database_dumps':0,'archive_sha256':'a'*64,'os_compatible':False,'stage':'/var/lib/routerforge-server/backup-engine/restores/rff-recovery-fixture/root','live_apply':False})
+                            result=backup.get_by_test_id('recovery-result');expect(result.get_by_text('ubuntu 24.04',exact=True)).to_be_visible(timeout=20000)
+                            expect(result.get_by_text('ubuntu 26.04',exact=True)).to_be_visible()
+                            expect(result.get_by_text('Версии ОС различаются. Системные файлы нельзя применять напрямую.' if locale=='ru' else 'OS versions differ. System files cannot be applied directly.',exact=True)).to_be_visible()
+                            expect(backup.get_by_role('button',name='Восстановить сервер' if locale=='ru' else 'Restore server',exact=True)).to_be_disabled()
+                            expect(active).to_have_count(0,timeout=20000)
+                            assert model['native_calls'].count('recovery-stage-start')==1
+                            page.screenshot(path=str(work/f'recovery-stage-{locale}.png'),full_page=True)
+                            print('W49D_WEB_RECOVERY_STAGE: PASS / '+locale,flush=True)
+                            model['native_run']=None
+                            backup.locator('nav.rb-tabs').get_by_role('button',name='Архивы RFF' if locale=='ru' else 'RFF archives',exact=True).click()
+
                             # A real pending status request must not lock navigation or other native tools.
                             model['native_run']={'id':'8'*32,'state':'running','operation':'backup','profile':'native-rff','task':{'id':'FULL','format':'rff'},'created':ago(),'progress':{'message_type':'rff_progress','phase':'pack','phases':['prepare','scan','pack','verify','publish','rotate'],'phase_seconds':12,'run_seconds':18,'entries':320,'archive_bytes':1024}}
                             backup.locator(':scope > header.rb-head').get_by_role('button',name='Обновить' if locale=='ru' else 'Refresh',exact=True).click()
@@ -1274,7 +1309,7 @@ def browser_test(build, chrome, work):
                             assert {'profile-update','profile-check','profile-enable','task-enable','task-delete','profile-remove'}<=set(model['native_calls'])
                             print('W413_BACKUP_LIFECYCLE: PASS / '+locale,flush=True)
                         finally:
-                            page.goto('about:blank');model['native_management']=False;model['native_tools']=False;model.pop('native_lifecycle',None)
+                            page.goto('about:blank');model['native_management']=False;model['native_tools']=False;model.pop('native_lifecycle',None);model.pop('native_recovery',None)
                         model.update(secure=True,local_http=False,mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7,credential_actions=[],profile_revision='',ssh_fixture_id=sshc['id'])
                         model['foundation']['connections'].append(copy.deepcopy(sshc))
                         origin='http://routerforge-denied.example'

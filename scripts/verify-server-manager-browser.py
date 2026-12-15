@@ -314,7 +314,7 @@ def browser_test(build, chrome, work):
             if path.endswith('management-backup'):
                 request=json.loads(r.request.post_data);assert request['connectionId']=='fixture-http' and request['etag']=='fixture-etag',request
                 a=request['request'];action=a['action'];model['native_calls'].append(action)
-                if action=='capabilities': data={'schema':1,'configuration':1,'restic_available':False,'direct_rff':1,'portable_rff':2,'portable_storage':1,'portable_ready':True,'sftp_management':1,'backup_lifecycle':1,'full_server_capture':1}
+                if action=='capabilities': data={'schema':1,'configuration':1,'restic_available':False,'direct_rff':1,'portable_rff':2,'portable_storage':1,'portable_ready':True,'sftp_management':1,'backup_lifecycle':int(model.get('native_lifecycle',True)),'full_server_capture':1}
                 elif action=='profiles':data=copy.deepcopy(model.get('native_profiles',[{'id':'native-rff','backend':'local','repository':'/srv/rff','format':'rff'}]))
                 elif action=='tasks':data=copy.deepcopy(model.get('native_tasks',[]))
                 elif action=='profile-update':
@@ -1242,6 +1242,27 @@ def browser_test(build, chrome, work):
                             backup.locator(':scope > header.rb-head').get_by_role('button',name='Обновить' if locale=='ru' else 'Refresh',exact=True).click()
                             tabs=backup.locator('nav.rb-tabs');tabs.get_by_role('button',name='Хранилища' if locale=='ru' else 'Storage',exact=True).click()
                             storage=backup.locator('.rb-panel').filter(has=page.get_by_text('DSNAS · SFTP',exact=True));expect(storage).to_be_visible(timeout=20000)
+                            # Older RFS: show disabled actions with one actionable explanation. Do not send unsupported RPCs.
+                            model['native_lifecycle']=False
+                            lifecycle_calls_before=len(model['native_calls'])
+                            backup.locator(':scope > header.rb-head').get_by_role('button',name='Обновить' if locale=='ru' else 'Refresh',exact=True).click()
+                            unavailable=backup.get_by_test_id('backup-lifecycle-unavailable');expect(unavailable).to_be_visible(timeout=20000)
+                            expect(unavailable.locator('code')).to_have_text('rfs self-update')
+                            for ru,en in [('Настроить','Configure'),('Проверить подключение','Check connection'),('Приостановить','Pause'),('Отключить','Disconnect')]:
+                                action=storage.get_by_role('button',name=ru if locale=='ru' else en,exact=True);expect(action).to_be_visible();expect(action).to_be_disabled()
+                            expect(storage.get_by_role('button',name='Архивы' if locale=='ru' else 'Archives',exact=True)).to_be_enabled(timeout=20000)
+                            tabs.get_by_role('button',name='Задания' if locale=='ru' else 'Tasks',exact=True).click()
+                            task=backup.locator('.rb-panel').filter(has=page.get_by_text('FULL',exact=True))
+                            for ru,en in [('Приостановить','Pause'),('Удалить задание','Delete task')]:
+                                action=task.get_by_role('button',name=ru if locale=='ru' else en,exact=True);expect(action).to_be_visible();expect(action).to_be_disabled()
+                            expect(task.get_by_role('button',name='Создать копию' if locale=='ru' else 'Create backup',exact=True)).to_be_enabled(timeout=20000)
+                            tabs.get_by_role('button',name='Хранилища' if locale=='ru' else 'Storage',exact=True).click()
+                            assert not {'profile-update','profile-check','profile-enable','profile-remove','task-enable','task-delete'} & set(model['native_calls'][lifecycle_calls_before:])
+                            model['native_lifecycle']=True
+                            unavailable.get_by_role('button',name='Проверить после обновления' if locale=='ru' else 'Check after update',exact=True).click()
+                            expect(unavailable).to_have_count(0,timeout=20000)
+                            expect(storage.get_by_role('button',name='Настроить' if locale=='ru' else 'Configure',exact=True)).to_be_enabled(timeout=20000)
+                            print('W413_FEATURE_AVAILABILITY: PASS / '+locale,flush=True)
                             storage.get_by_role('button',name='Настроить' if locale=='ru' else 'Configure',exact=True).click();dlg=backup.get_by_role('dialog');expect(dlg).to_be_visible();dlg.get_by_label('Имя хранилища' if locale=='ru' else 'Storage name',exact=True).fill('DSNAS renamed');dlg.locator('input[name=repository]').fill('/Backups/New/DS1/');dlg.get_by_role('button',name='Сохранить изменения' if locale=='ru' else 'Save changes',exact=True).click()
                             storage=backup.locator('.rb-panel').filter(has=page.get_by_text('DSNAS renamed · SFTP',exact=True));expect(storage).to_be_visible(timeout=20000);assert model['native_tasks'][0]['profile']=='DSNAS'
                             storage.get_by_role('button',name='Проверить подключение' if locale=='ru' else 'Check connection',exact=True).click();backup.get_by_role('dialog').get_by_role('button',name='Подтвердить' if locale=='ru' else 'Confirm',exact=True).click();expect(backup.get_by_text('Подключение и запись проверены' if locale=='ru' else 'Connection and write access verified',exact=True)).to_be_visible(timeout=20000)
@@ -1253,7 +1274,7 @@ def browser_test(build, chrome, work):
                             assert {'profile-update','profile-check','profile-enable','task-enable','task-delete','profile-remove'}<=set(model['native_calls'])
                             print('W413_BACKUP_LIFECYCLE: PASS / '+locale,flush=True)
                         finally:
-                            page.goto('about:blank');model['native_management']=False;model['native_tools']=False
+                            page.goto('about:blank');model['native_management']=False;model['native_tools']=False;model.pop('native_lifecycle',None)
                         model.update(secure=True,local_http=False,mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7,credential_actions=[],profile_revision='',ssh_fixture_id=sshc['id'])
                         model['foundation']['connections'].append(copy.deepcopy(sshc))
                         origin='http://routerforge-denied.example'

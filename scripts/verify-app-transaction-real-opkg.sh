@@ -106,8 +106,13 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -tags rf_opkg_acceptance -o "$L
 chmod 0755 "$LAB/acceptance.test"
 # No source tree, credentials, docker socket, network, device or host /opt
 # mounted in the execution container. All writable state is ephemeral tmpfs.
-docker pull ubuntu:24.04
-docker image inspect --format '{{.Id}} {{json .RepoDigests}}' ubuntu:24.04
+IMAGE=ubuntu:24.04
+if ! docker pull "$IMAGE"; then
+    echo 'Docker Hub pull failed, trying the Ubuntu library mirror'
+    IMAGE=mirror.gcr.io/library/ubuntu:24.04
+    docker pull "$IMAGE"
+fi
+docker image inspect --format '{{.Id}} {{json .RepoDigests}}' "$IMAGE"
 for mode in on off worker-crash corrupt failed-start server-off server-on server-disabled server-legacy-off server-legacy-on; do
     echo "=== REAL OPKG ACCEPTANCE / $mode ==="
     test_name=TestRealOPKGAcceptance
@@ -120,7 +125,7 @@ for mode in on off worker-crash corrupt failed-start server-off server-on server
         --tmpfs /run:rw,nosuid,nodev,size=16m,mode=0755 \
         --mount "type=bind,src=$LAB,dst=/lab,readonly" \
         -e RF_OPKG_ACCEPTANCE=isolated-ci-v1 -e "RF_LAB_COMMIT=$SHA" -e "RF_LAB_CASE=$mode" \
-        -e PATH=/opt/bin:/usr/bin:/bin ubuntu:24.04 \
+        -e PATH=/opt/bin:/usr/bin:/bin "$IMAGE" \
         /usr/bin/timeout -k 10s 140s /lab/acceptance.test -test.run="^${test_name}$" -test.v -test.timeout=120s
 done
 echo 'REAL_ENTWARE_OPKG_ACCEPTANCE=PASS / AMD64 CONTAINER / ACTUAL PROFILING AND SERVER MANAGER IPKS / FIXTURE CORE / NATIVE SERVER RUNTIME'

@@ -368,7 +368,7 @@ def browser_test(build, chrome, work):
                 elif action=='recovery-deploy-plan':
                     assert model.get('native_deploy') and a=={'action':'recovery-deploy-plan','stage':'7'*32},a
                     data={'schema':1,'stage':'7'*32,'archive':'e'*32,'source_os':{'ID':'ubuntu','VERSION_ID':'24.04'},'target_os':{'ID':'ubuntu','VERSION_ID':'26.04'},'items':[{'id':'1'*24,'kind':'data','name':'/srv/app','state':'ready','account':None},{'id':'2'*24,'kind':'compose','name':'app','state':'ready','depends':['1'*24],'files':['/srv/app/compose.yml']},{'id':'3'*24,'kind':'data','name':'/opt/conflict','state':'TARGET_EXISTS'}],'not_migrated':['systemd: custom.service'],'not_migrated_count':1,'whole_system':False,'mode':'server-environment','digest':'d'*64}
-                    data['items'].extend([{'id':'4'*24,'kind':'package','name':'jq','state':'ready','source_version':'1.7'},{'id':'5'*24,'kind':'postgresql','name':'application','state':'ready'},{'id':'6'*24,'kind':'unit','name':'app.service','state':'ready','depends':['1'*24],'enabled':True},{'id':'a'*24,'kind':'merge','name':'/var/www/html','state':'ready','policy':'missing-only'},{'id':'b'*24,'kind':'container','name':'standalone','state':'ready'}])
+                    data['items'].extend([{'id':'4'*24,'kind':'package','name':'jq','state':'ready','source_version':'1.7'},{'id':'5'*24,'kind':'postgresql','name':'application','state':'ready'},{'id':'6'*24,'kind':'unit','name':'app.service','state':'ready','depends':['1'*24],'enabled':True},{'id':'a'*24,'kind':'merge','name':'/var/www/html','state':'ready','policy':'missing-only'},{'id':'b'*24,'kind':'container','name':'standalone','state':'ready','image_mode':'overlay-rebuild'},{'id':'c'*24,'kind':'certificates','name':'/etc/letsencrypt','state':'ready'},{'id':'f'*24,'kind':'schedule','name':'/etc/cron.d/app','state':'ready','default_select':False}])
                 elif action=='recovery-deploy-start':
                     assert model.get('native_deploy') and a.get('stage')=='7'*32 and a.get('digest')=='d'*64 and set(a.get('items',[]))=={'1'*24,'2'*24},a
                     model['native_deploy_run']={'id':'9'*32,'state':'running','operation':'recovery-deploy','profile':'deployment','snapshot':'7'*32,'created':ago(),'progress':{'message_type':'rff_progress','phase':'deploy-data','phases':['deploy-preflight','deploy-dependencies','deploy-data','deploy-applications','deploy-verify'],'phase_seconds':2,'run_seconds':10}}
@@ -1256,11 +1256,12 @@ def browser_test(build, chrome, work):
                             backup.locator(':scope > header.rb-head').get_by_role('button',name='Обновить' if locale=='ru' else 'Refresh',exact=True).click()
                             deploy=backup.get_by_test_id('deploy-open');expect(deploy).to_be_enabled(timeout=20000);deploy.click()
                             dlg=backup.get_by_test_id('deployment-dialog');expect(dlg).to_be_visible(timeout=20000)
-                            groups=dlg.get_by_test_id('deployment-group');expect(groups).to_have_count(6)
+                            groups=dlg.get_by_test_id('deployment-group');expect(groups).to_have_count(8)
                             for group in groups.all():group.locator('summary').click()
                             def deploy_checkbox(name):return dlg.locator('label[data-testid=deployment-item]').filter(has=page.get_by_text(name,exact=True)).locator('input[type=checkbox]')
                             expect(deploy_checkbox('/srv/app')).to_be_checked();expect(deploy_checkbox('app')).to_be_checked();expect(deploy_checkbox('/opt/conflict')).to_be_disabled()
-                            expect(deploy_checkbox('/var/www/html')).to_be_checked();expect(deploy_checkbox('standalone')).to_be_checked()
+                            expect(deploy_checkbox('/var/www/html')).to_be_checked();expect(deploy_checkbox('standalone')).to_be_checked();expect(deploy_checkbox('/etc/letsencrypt')).to_be_checked();expect(deploy_checkbox('/etc/cron.d/app')).not_to_be_checked()
+                            deploy_checkbox('/etc/cron.d/app').check();expect(deploy_checkbox('/etc/cron.d/app')).to_be_checked()
                             mode=dlg.get_by_role('combobox',name='Режим восстановления' if locale=='ru' else 'Recovery mode',exact=True);expect(mode).to_have_value('environment')
                             expect(dlg.get_by_text('jq',exact=True)).to_be_visible();expect(dlg.get_by_text('application',exact=True)).to_be_visible();expect(dlg.get_by_text('app.service',exact=True)).to_be_visible()
                             mode.select_option('selective');expect(deploy_checkbox('/srv/app')).not_to_be_checked();deploy_checkbox('app').check();expect(deploy_checkbox('/srv/app')).to_be_checked()

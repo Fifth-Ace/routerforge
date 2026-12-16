@@ -325,7 +325,7 @@ def browser_test(build, chrome, work):
                 a=request['request'];action=a['action'];model['native_calls'].append(action)
                 if action=='capabilities':
                     data={'schema':1,'configuration':1,'restic_available':bool(model.get('native_restic',False)),'direct_rff':1,'portable_rff':2,'portable_storage':1,'portable_ready':True,'sftp_management':1,'backup_lifecycle':int(model.get('native_lifecycle',True)),'full_server_capture':1,'recovery_jobs':int(model.get('native_recovery',False))}
-                    if model.get('native_deploy'):data['recovery_deploy']=1
+                    if model.get('native_deploy'):data.update(recovery_deploy=1,recovery_environment=1)
                     if model.get('native_shared'):data.update(shared_storage=1,dependency_install=1,dependency_available={'restic':bool(model.get('native_restic',False)),'rff':True,'smb':True,'nfs':True,'sftp':True})
                 elif action=='shared-storage-list':
                     assert model.get('native_shared');data={'profiles':copy.deepcopy(model.get('common_profiles',[])),'sources':[{'id':'source-fixture','name':'Source VPS'}]}
@@ -367,9 +367,10 @@ def browser_test(build, chrome, work):
                 elif action=='portable-list':data=[{'id':'e'*32,'bytes':len(model['portable_wire']),'task_id':'FULL','snapshot':{'time':ago(),'type':'server-direct-backup-v1','paths':['/']},'format':{'profile':'balanced','encrypted':False},'storage':a.get('storage','server')}]
                 elif action=='recovery-deploy-plan':
                     assert model.get('native_deploy') and a=={'action':'recovery-deploy-plan','stage':'7'*32},a
-                    data={'schema':1,'stage':'7'*32,'archive':'e'*32,'source_os':{'ID':'ubuntu','VERSION_ID':'24.04'},'target_os':{'ID':'ubuntu','VERSION_ID':'26.04'},'items':[{'id':'1'*24,'kind':'data','name':'/srv/app','state':'ready','account':None},{'id':'2'*24,'kind':'compose','name':'app','state':'ready','depends':['1'*24],'files':['/srv/app/compose.yml']},{'id':'3'*24,'kind':'data','name':'/opt/conflict','state':'TARGET_EXISTS'}],'not_migrated':['systemd: custom.service'],'not_migrated_count':1,'whole_system':False,'mode':'portable-applications','digest':'d'*64}
+                    data={'schema':1,'stage':'7'*32,'archive':'e'*32,'source_os':{'ID':'ubuntu','VERSION_ID':'24.04'},'target_os':{'ID':'ubuntu','VERSION_ID':'26.04'},'items':[{'id':'1'*24,'kind':'data','name':'/srv/app','state':'ready','account':None},{'id':'2'*24,'kind':'compose','name':'app','state':'ready','depends':['1'*24],'files':['/srv/app/compose.yml']},{'id':'3'*24,'kind':'data','name':'/opt/conflict','state':'TARGET_EXISTS'}],'not_migrated':['systemd: custom.service'],'not_migrated_count':1,'whole_system':False,'mode':'server-environment','digest':'d'*64}
+                    data['items'].extend([{'id':'4'*24,'kind':'package','name':'jq','state':'ready','source_version':'1.7'},{'id':'5'*24,'kind':'postgresql','name':'application','state':'ready'},{'id':'6'*24,'kind':'unit','name':'app.service','state':'ready','depends':['1'*24],'enabled':True}])
                 elif action=='recovery-deploy-start':
-                    assert model.get('native_deploy') and a=={'action':'recovery-deploy-start','stage':'7'*32,'digest':'d'*64,'items':['1'*24,'2'*24]},a
+                    assert model.get('native_deploy') and a.get('stage')=='7'*32 and a.get('digest')=='d'*64 and set(a.get('items',[]))=={'1'*24,'2'*24},a
                     model['native_deploy_run']={'id':'9'*32,'state':'running','operation':'recovery-deploy','profile':'deployment','snapshot':'7'*32,'created':ago(),'progress':{'message_type':'rff_progress','phase':'deploy-data','phases':['deploy-preflight','deploy-dependencies','deploy-data','deploy-applications','deploy-verify'],'phase_seconds':2,'run_seconds':10}}
                     data=copy.deepcopy(model['native_deploy_run'])
                 elif action=='recovery-stage-start':
@@ -1256,6 +1257,9 @@ def browser_test(build, chrome, work):
                             deploy=backup.get_by_test_id('deploy-open');expect(deploy).to_be_enabled(timeout=20000);deploy.click()
                             dlg=backup.get_by_test_id('deployment-dialog');expect(dlg).to_be_visible(timeout=20000)
                             expect(dlg.get_by_role('checkbox').nth(0)).to_be_checked();expect(dlg.get_by_role('checkbox').nth(1)).to_be_checked();expect(dlg.get_by_role('checkbox').nth(2)).to_be_disabled()
+                            mode=dlg.get_by_role('combobox',name='Режим восстановления' if locale=='ru' else 'Recovery mode',exact=True);expect(mode).to_have_value('environment')
+                            expect(dlg.get_by_text('jq',exact=True)).to_be_visible();expect(dlg.get_by_text('application',exact=True)).to_be_visible();expect(dlg.get_by_text('app.service',exact=True)).to_be_visible()
+                            mode.select_option('selective');expect(dlg.get_by_role('checkbox').nth(0)).not_to_be_checked();dlg.get_by_role('checkbox').nth(1).check();expect(dlg.get_by_role('checkbox').nth(0)).to_be_checked()
                             dlg.get_by_test_id('deploy-start').click();expect(active).to_be_visible(timeout=20000)
                             expect(active.get_by_text('Восстановление данных' if locale=='ru' else 'Restoring data',exact=True).first).to_be_visible(timeout=20000)
                             expect(active.get_by_role('button',name='Остановить операцию' if locale=='ru' else 'Stop operation',exact=True)).to_be_disabled()

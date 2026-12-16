@@ -323,7 +323,21 @@ def browser_test(build, chrome, work):
             if path.endswith('management-backup'):
                 request=json.loads(r.request.post_data);assert request['connectionId']=='fixture-http' and request['etag']=='fixture-etag',request
                 a=request['request'];action=a['action'];model['native_calls'].append(action)
-                if action=='capabilities': data={'schema':1,'configuration':1,'restic_available':False,'direct_rff':1,'portable_rff':2,'portable_storage':1,'portable_ready':True,'sftp_management':1,'backup_lifecycle':int(model.get('native_lifecycle',True)),'full_server_capture':1,'recovery_jobs':int(model.get('native_recovery',False))}
+                if action=='capabilities':
+                    data={'schema':1,'configuration':1,'restic_available':bool(model.get('native_restic',False)),'direct_rff':1,'portable_rff':2,'portable_storage':1,'portable_ready':True,'sftp_management':1,'backup_lifecycle':int(model.get('native_lifecycle',True)),'full_server_capture':1,'recovery_jobs':int(model.get('native_recovery',False))}
+                    if model.get('native_shared'):data.update(shared_storage=1,dependency_install=1,dependency_available={'restic':bool(model.get('native_restic',False)),'rff':True,'smb':True,'nfs':True,'sftp':True})
+                elif action=='shared-storage-list':
+                    assert model.get('native_shared');data={'profiles':copy.deepcopy(model.get('common_profiles',[])),'sources':[{'id':'source-fixture','name':'Source VPS'}]}
+                elif action=='shared-storage-source':
+                    assert model.get('native_shared') and a['source']=='source-fixture';data=[copy.deepcopy(model['common_fixture'])]
+                elif action=='shared-storage-import':
+                    assert model.get('native_shared') and a=={'action':'shared-storage-import','source':'source-fixture','profile':'DSNAS'};data=copy.deepcopy(model['common_fixture']);model['common_profiles']=[data]
+                elif action=='shared-storage-connect':
+                    assert model.get('native_shared') and a=={'action':'shared-storage-connect','id':'common-fixture','profile':'ImportedNAS','path':'/Backups/DS1','initialize':False},a
+                    data={'id':'ImportedNAS','format':'rff','backend':'sftp','repository':'sftp:rfs-fixture:/Backups/DS1','sftp':{'host':'nas.example','port':22022,'username':'fixture-user','auth':'password','fingerprint':'SHA256:'+'A'*43}};model['native_profiles'].append(copy.deepcopy(data))
+                elif action=='dependency-install':
+                    assert model.get('native_shared') and a=={'action':'dependency-install','name':'restic'},a
+                    model['native_run']={'id':'6'*32,'state':'running','operation':'dependency-install','profile':'restic','created':ago(),'log_tail':'PHASE: APT INSTALL restic'};data=copy.deepcopy(model['native_run'])
                 elif action=='profiles':data=copy.deepcopy(model.get('native_profiles',[{'id':'native-rff','backend':'local','repository':'/srv/rff','format':'rff'}]))
                 elif action=='tasks':data=copy.deepcopy(model.get('native_tasks',[]))
                 elif action=='profile-update':
@@ -1337,8 +1351,30 @@ def browser_test(build, chrome, work):
                             tabs.get_by_role('button',name='Хранилища' if locale=='ru' else 'Storage',exact=True).click();expect(storage.get_by_role('button',name='Отключить' if locale=='ru' else 'Disconnect',exact=True)).to_be_enabled();storage.get_by_role('button',name='Отключить' if locale=='ru' else 'Disconnect',exact=True).click();backup.get_by_role('dialog').get_by_role('button',name='Подтвердить' if locale=='ru' else 'Confirm',exact=True).click();expect(storage).to_have_count(0)
                             assert {'profile-update','profile-check','profile-enable','task-enable','task-delete','profile-remove'}<=set(model['native_calls'])
                             print('W413_BACKUP_LIFECYCLE: PASS / '+locale,flush=True)
+                            # Common profiles: existing source -> router vault -> new server; no secret fields.
+                            model.update(native_shared=True,common_profiles=[],common_fixture={'id':'common-fixture','source':'source-fixture','sourceName':'Source VPS','profile':'DSNAS','label':'DSNAS','path':'/Backups/DS1'},native_restic=False,native_profiles=[{'id':'native-rff','backend':'local','repository':'/srv/rff','format':'rff'}],native_run=None)
+                            backup.locator(':scope > header.rb-head').get_by_role('button',name='Обновить' if locale=='ru' else 'Refresh',exact=True).click()
+                            backup.locator('nav.rb-tabs').get_by_role('button',name='Хранилища' if locale=='ru' else 'Storage',exact=True).click()
+                            choose=backup.get_by_test_id('shared-storage-open');expect(choose).to_be_enabled(timeout=20000);choose.click()
+                            dlg=backup.get_by_test_id('shared-storage-dialog');expect(dlg).to_be_visible(timeout=20000)
+                            dlg.get_by_role('combobox',name='Импорт с подключённого сервера' if locale=='ru' else 'Import from connected server',exact=True).select_option('source-fixture')
+                            dlg.get_by_role('button',name='Использовать DSNAS' if locale=='ru' else 'Use DSNAS',exact=True).click();expect(dlg.get_by_label('Каталог на NAS' if locale=='ru' else 'NAS directory',exact=True)).to_have_value('/Backups/DS1',timeout=20000)
+                            expect(dlg.locator('input[type=password]')).to_have_count(0)
+                            dlg.get_by_label('Имя профиля на этом сервере' if locale=='ru' else 'Profile ID on this server',exact=True).fill('ImportedNAS');dlg.get_by_test_id('shared-storage-connect').click();expect(dlg).to_have_count(0,timeout=20000)
+                            expect(backup.get_by_text('ImportedNAS · SFTP',exact=True)).to_be_visible(timeout=20000)
+                            # Install missing Restic from the same panel and reconcile after reload.
+                            components=backup.get_by_test_id('backup-dependencies');components.locator('summary').click();components.get_by_test_id('dependency-install-restic').click()
+                            active=backup.get_by_test_id('backup-active-run');expect(active).to_be_visible(timeout=20000)
+                            page.reload(wait_until='domcontentloaded');expect(active).to_be_visible(timeout=20000)
+                            model['native_restic']=True;model['native_run'].update(state='success',finished=ago())
+                            expect(active).to_have_count(0,timeout=20000)
+                            expect(backup.get_by_test_id('dependency-install-restic')).to_have_count(0,timeout=20000)
+                            assert model['native_calls'].count('dependency-install')==1
+                            assert {'shared-storage-list','shared-storage-source','shared-storage-import','shared-storage-connect'}<=set(model['native_calls'])
+                            print('W49E_SHARED_STORAGE_DEPENDENCY: PASS / '+locale,flush=True)
+                            model.pop('native_shared',None);model.pop('native_restic',None);model.pop('native_profiles',None);model.pop('common_profiles',None);model.pop('common_fixture',None);model['native_run']=None
                         finally:
-                            page.goto('about:blank');model['native_management']=False;model['native_tools']=False;model.pop('native_lifecycle',None);model.pop('native_recovery',None)
+                            page.goto('about:blank');model['native_management']=False;model['native_tools']=False;model.pop('native_lifecycle',None);model.pop('native_recovery',None);model.pop('native_shared',None);model.pop('native_restic',None)
                         model.update(secure=True,local_http=False,mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7,credential_actions=[],profile_revision='',ssh_fixture_id=sshc['id'])
                         model['foundation']['connections'].append(copy.deepcopy(sshc))
                         origin='http://routerforge-denied.example'

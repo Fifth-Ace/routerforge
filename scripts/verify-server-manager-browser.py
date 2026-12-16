@@ -325,6 +325,7 @@ def browser_test(build, chrome, work):
                 a=request['request'];action=a['action'];model['native_calls'].append(action)
                 if action=='capabilities':
                     data={'schema':1,'configuration':1,'restic_available':bool(model.get('native_restic',False)),'direct_rff':1,'portable_rff':2,'portable_storage':1,'portable_ready':True,'sftp_management':1,'backup_lifecycle':int(model.get('native_lifecycle',True)),'full_server_capture':1,'recovery_jobs':int(model.get('native_recovery',False))}
+                    if model.get('native_deploy'):data['recovery_deploy']=1
                     if model.get('native_shared'):data.update(shared_storage=1,dependency_install=1,dependency_available={'restic':bool(model.get('native_restic',False)),'rff':True,'smb':True,'nfs':True,'sftp':True})
                 elif action=='shared-storage-list':
                     assert model.get('native_shared');data={'profiles':copy.deepcopy(model.get('common_profiles',[])),'sources':[{'id':'source-fixture','name':'Source VPS'}]}
@@ -353,10 +354,10 @@ def browser_test(build, chrome, work):
                 elif action=='profile-remove':
                     assert not any(t['profile']==a['id'] for t in model['native_tasks']);model['native_profiles']=[p for p in model['native_profiles'] if p['id']!=a['id']];data={'id':a['id'],'removed':True}
                 elif action=='scheduler-status':data={'installed':True,'enabled':False,'active':False}
-                elif action=='runs':data=[copy.deepcopy(model['native_run'])] if model.get('native_run') else []
+                elif action=='runs':data=[copy.deepcopy(x) for x in (model.get('native_deploy_run'),model.get('native_run')) if x]
                 elif action=='run':
-                    assert model.get('native_run') and a['id']==model['native_run']['id'],a
-                    data=copy.deepcopy(model['native_run'])
+                    row=next((x for x in (model.get('native_deploy_run'),model.get('native_run')) if x and x['id']==a['id']),None);assert row,a
+                    data=copy.deepcopy(row)
                     if model.get('native_hold_poll'):
                         model['native_hold_poll']=False;model['native_held_route']=(r,copy.deepcopy(data));return
                 elif action=='cancel':
@@ -364,6 +365,13 @@ def browser_test(build, chrome, work):
                     assert model['native_run']['state']=='running'
                     model['native_run'].update(state='cancelled',finished=ago());data=copy.deepcopy(model['native_run'])
                 elif action=='portable-list':data=[{'id':'e'*32,'bytes':len(model['portable_wire']),'task_id':'FULL','snapshot':{'time':ago(),'type':'server-direct-backup-v1','paths':['/']},'format':{'profile':'balanced','encrypted':False},'storage':a.get('storage','server')}]
+                elif action=='recovery-deploy-plan':
+                    assert model.get('native_deploy') and a=={'action':'recovery-deploy-plan','stage':'7'*32},a
+                    data={'schema':1,'stage':'7'*32,'archive':'e'*32,'source_os':{'ID':'ubuntu','VERSION_ID':'24.04'},'target_os':{'ID':'ubuntu','VERSION_ID':'26.04'},'items':[{'id':'1'*24,'kind':'data','name':'/srv/app','state':'ready','account':None},{'id':'2'*24,'kind':'compose','name':'app','state':'ready','depends':['1'*24],'files':['/srv/app/compose.yml']},{'id':'3'*24,'kind':'data','name':'/opt/conflict','state':'TARGET_EXISTS'}],'not_migrated':['systemd: custom.service'],'not_migrated_count':1,'whole_system':False,'mode':'portable-applications','digest':'d'*64}
+                elif action=='recovery-deploy-start':
+                    assert model.get('native_deploy') and a=={'action':'recovery-deploy-start','stage':'7'*32,'digest':'d'*64,'items':['1'*24,'2'*24]},a
+                    model['native_deploy_run']={'id':'9'*32,'state':'running','operation':'recovery-deploy','profile':'deployment','snapshot':'7'*32,'created':ago(),'progress':{'message_type':'rff_progress','phase':'deploy-data','phases':['deploy-preflight','deploy-dependencies','deploy-data','deploy-applications','deploy-verify'],'phase_seconds':2,'run_seconds':10}}
+                    data=copy.deepcopy(model['native_deploy_run'])
                 elif action=='recovery-stage-start':
                     assert model.get('native_recovery') and a=={'action':'recovery-stage-start','id':'e'*32,'storage':'server','key':None},a
                     model['native_run']={'id':'7'*32,'state':'running','operation':'recovery-stage','profile':'server','storage':'server','snapshot':'e'*32,'created':ago(),'progress':{'message_type':'rff_progress','phase':'recovery-extract','phases':['recovery-download','recovery-hash','recovery-inspect','recovery-extract'],'phase_seconds':2,'run_seconds':10,'total_bytes':1024,'bytes_done':512}}
@@ -1242,6 +1250,21 @@ def browser_test(build, chrome, work):
                             assert model['native_calls'].count('recovery-stage-start')==1
                             page.screenshot(path=str(work/f'recovery-stage-{locale}.png'),full_page=True)
                             print('W49D_WEB_RECOVERY_STAGE: PASS / '+locale,flush=True)
+                            # Deploy from the previously completed stage, with no NAS request to start.
+                            model.update(native_deploy=True,native_deploy_run=None)
+                            backup.locator(':scope > header.rb-head').get_by_role('button',name='Обновить' if locale=='ru' else 'Refresh',exact=True).click()
+                            deploy=backup.get_by_test_id('deploy-open');expect(deploy).to_be_enabled(timeout=20000);deploy.click()
+                            dlg=backup.get_by_test_id('deployment-dialog');expect(dlg).to_be_visible(timeout=20000)
+                            expect(dlg.get_by_role('checkbox').nth(0)).to_be_checked();expect(dlg.get_by_role('checkbox').nth(1)).to_be_checked();expect(dlg.get_by_role('checkbox').nth(2)).to_be_disabled()
+                            dlg.get_by_test_id('deploy-start').click();expect(active).to_be_visible(timeout=20000)
+                            expect(active.get_by_text('Восстановление данных' if locale=='ru' else 'Restoring data',exact=True).first).to_be_visible(timeout=20000)
+                            expect(active.get_by_role('button',name='Остановить операцию' if locale=='ru' else 'Stop operation',exact=True)).to_be_disabled()
+                            page.reload(wait_until='domcontentloaded');expect(active).to_be_visible(timeout=20000)
+                            model['native_deploy_run'].update(state='success',finished=ago(),deployment={'stage':'7'*32,'mode':'portable-applications','whole_system':False,'items':[{'id':'1'*24,'kind':'data','name':'/srv/app','state':'success'},{'id':'2'*24,'kind':'compose','name':'app','state':'success','running':1,'volumes':1}],'not_migrated':['systemd: custom.service'],'not_migrated_count':1,'selected_items_verified':2})
+                            expect(active).to_have_count(0,timeout=20000);expect(backup.get_by_test_id('deployment-result')).to_be_visible(timeout=20000)
+                            assert model['native_calls'].count('recovery-deploy-start')==1 and model['native_calls'].count('recovery-stage-start')==1
+                            print('W414_PREPARED_DEPLOYMENT: PASS / '+locale,flush=True)
+                            model.pop('native_deploy',None);model.pop('native_deploy_run',None)
                             model['native_run']=None
                             backup.locator('nav.rb-tabs').get_by_role('button',name='Архивы RFF' if locale=='ru' else 'RFF archives',exact=True).click()
 
@@ -1374,7 +1397,7 @@ def browser_test(build, chrome, work):
                             print('W49E_SHARED_STORAGE_DEPENDENCY: PASS / '+locale,flush=True)
                             model.pop('native_shared',None);model.pop('native_restic',None);model.pop('native_profiles',None);model.pop('common_profiles',None);model.pop('common_fixture',None);model['native_run']=None
                         finally:
-                            page.goto('about:blank');model['native_management']=False;model['native_tools']=False;model.pop('native_lifecycle',None);model.pop('native_recovery',None);model.pop('native_shared',None);model.pop('native_restic',None)
+                            page.goto('about:blank');model['native_management']=False;model['native_tools']=False;model.pop('native_lifecycle',None);model.pop('native_recovery',None);model.pop('native_shared',None);model.pop('native_restic',None);model.pop('native_deploy',None);model.pop('native_deploy_run',None)
                         model.update(secure=True,local_http=False,mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7,credential_actions=[],profile_revision='',ssh_fixture_id=sshc['id'])
                         model['foundation']['connections'].append(copy.deepcopy(sshc))
                         origin='http://routerforge-denied.example'

@@ -1269,7 +1269,7 @@ def browser_test(build, chrome, work):
                             deploy_checkbox('/etc/cron.d/app').check();expect(deploy_checkbox('/etc/cron.d/app')).to_be_checked()
                             mode=dlg.get_by_role('combobox',name='Режим восстановления' if locale=='ru' else 'Recovery mode',exact=True);expect(mode).to_have_value('selective');mode.select_option('environment');expect(deploy_checkbox('standalone')).not_to_be_checked();expect(deploy_checkbox('/etc/cron.d/app')).not_to_be_checked()
                             expect(dlg.get_by_text('jq',exact=True)).to_be_visible();expect(dlg.get_by_text('application',exact=True)).to_be_visible();expect(dlg.get_by_text('app.service',exact=True)).to_be_visible()
-                            dlg.get_by_test_id('rff-select-all').click();expect(dlg.get_by_test_id('deploy-start')).to_be_disabled();expect(deploy_checkbox('standalone')).to_be_checked();expect(deploy_checkbox('vendor.list')).not_to_be_checked()
+                            mode.select_option('all');expect(mode).to_have_value('all');expect(dlg.get_by_test_id('deploy-skipped')).to_be_visible();expect(dlg.get_by_test_id('deploy-start')).to_be_disabled();expect(deploy_checkbox('standalone')).to_be_checked();expect(deploy_checkbox('vendor.list')).not_to_be_checked()
                             mode.select_option('environment')
                             mode.select_option('selective');expect(deploy_checkbox('/srv/app')).not_to_be_checked();deploy_checkbox('app').check();expect(deploy_checkbox('/srv/app')).to_be_checked()
                             dlg.get_by_test_id('deploy-start').click();expect(active).to_be_visible(timeout=20000)

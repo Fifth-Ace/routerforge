@@ -1279,6 +1279,7 @@ def browser_test(build, chrome, work):
                             model['native_deploy_run'].update(state='success',finished=ago(),deployment={'stage':'7'*32,'mode':'portable-applications','whole_system':False,'items':[{'id':'1'*24,'kind':'data','name':'/srv/app','state':'success'},{'id':'2'*24,'kind':'compose','name':'app','state':'success','running':1,'volumes':1}],'not_migrated':['systemd: custom.service'],'not_migrated_count':1,'selected_items_verified':2})
                             expect(active).to_have_count(0,timeout=20000);expect(backup.get_by_test_id('deployment-result')).to_be_visible(timeout=20000)
                             assert model['native_calls'].count('recovery-deploy-start')==1 and model['native_calls'].count('recovery-stage-start')==1
+                            expect(backup.get_by_test_id('deployment-result')).to_contain_text('Перенесено по истории этой копии: 2' if locale=='ru' else 'Migrated in this recovery history: 2')
                             print('W414_PREPARED_DEPLOYMENT: PASS / '+locale,flush=True)
                             model.pop('native_deploy',None);model.pop('native_deploy_run',None)
                             model['native_run']=None

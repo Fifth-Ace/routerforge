@@ -399,6 +399,9 @@ if(page==='logs')refreshLogs().catch(e=>show('Журнал: '+e.message,'bad'));
       }
       function servicePrefs(requireDefault=true){return buildLiteServicePrefs(settingsFields,state.config,requireDefault);}
       function syncPrefs(requireDefault=true){
+        // Discovery may be unavailable. Keep edits in the form until a listener is supplied.
+        // Explicit save and apply still validate the complete configuration.
+        if(!requireDefault && !String(settingsFields.serviceListen||'').trim())return;
         const next=servicePrefs(requireDefault),prev=state.config.service;
         const merged=mergeLiteServicePrefs(prev,next);
         if(JSON.stringify(prev)!==JSON.stringify(merged)){

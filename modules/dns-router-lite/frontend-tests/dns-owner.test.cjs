@@ -58,3 +58,27 @@ test('P21/P22 de-duplicate a deferred discovery request; late response ignored o
   zeroMutations(f);
  } finally {f.releaseDevices();f.w.close();}
 });
+
+for(const [scenario,lan,service,listen,networks] of [
+ ['bridge CIDR',{listen:'10.3.5.1:55358',network:'10.3.4.0/22'},null,'10.3.5.1:55358','127.0.0.0/8,10.3.4.0/22'],
+ ['saved listener',undefined,{listen:'10.9.0.1:55400',default_upstream:'old',allowed_networks:['10.9.0.0/23']},'10.9.0.1:55400','10.9.0.0/23'],
+ ['no discovery',null,null,'','']
+]){
+ test('LAN defaults / '+scenario,async()=>{
+  const f=fixture({lan,service}),d=f.w.document;
+  try {
+   await until(()=>d.getElementById('feedback')?.textContent.includes('Настройки загружены'));
+   a.equal(d.getElementById('serviceListen').value,listen);
+   a.equal(d.getElementById('allowedNetworks').value,networks);
+   if(!lan && !service){
+    const select=d.getElementById('defaultDNS');
+    select.value='cf';
+    select.dispatchEvent(new f.w.Event('change',{bubbles:true}));
+    d.getElementById('saveButton').click();
+    await until(()=>d.getElementById('feedback')?.textContent.includes('Адрес DNS-сервиса не задан'));
+   }
+   a.deepEqual(f.errors,[]);
+   zeroMutations(f);
+  } finally {f.dom.window.close();}
+ });
+}

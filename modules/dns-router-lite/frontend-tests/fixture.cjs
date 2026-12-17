@@ -10,6 +10,8 @@ const tick=()=>new Promise(r=>setTimeout(r,25));
 const until=async(p)=>{for(let i=0;i<45;i++){if(p())return;await tick();}throw Error('UI wait exceeded');};
 function fixture(options={}){
   let config={schema_version:1,upstreams:[{id:'old',transport:'udp',address:'9.9.9.9:53'},{id:'cf',transport:'doh',address:'1.1.1.1:443',server_name:'cloudflare-dns.com',path:'/dns-query'}],rules:[{id:'r1',domain:'example.com',match:'suffix',upstream:'old',priority:100},{id:'r2',domain:'other.net',match:'suffix',upstream:'cf',priority:100}]};
+  if(options.service)config.service=structuredClone(options.service);
+  const lan=options.lan===undefined?{listen:'192.168.10.1:55358',network:'192.168.10.0/24'}:options.lan;
   if(options.advanced)config.advanced=structuredClone(options.advanced);
   if(options.dnsGroups)config.dns_groups=structuredClone(options.dnsGroups);
   let applied=options.active?structuredClone(config):null;
@@ -23,7 +25,7 @@ function fixture(options={}){
     if(p==='config'){
       if(opts.method==='PUT'){a.equal(opts.headers['If-Match'],'"'+revision+'"');config=JSON.parse(opts.body);revision='sha256:next';}
       body={config:structuredClone(config),revision};
-    }else if(p==='service/status')body={mode:'independent-dns',active,applied_revision:active?revision:'',listen:config.service?.listen,default_upstream:config.service?.default_upstream,requests,denied_requests:denied,acl_denied_requests:aclDenied,protection_denied_requests:protectionDenied,cache_hits:0,failures:0,device_policies_active:Boolean(active&&applied?.advanced?.devices?.some(d=>d.target)),cache_mode:active&&applied?.advanced?.devices?.some(d=>d.target)?'disabled_for_device_policy_isolation':'shared_global_policy',connection,system_gate:gateOverride||{state:gateEnabled?'ACTIVE':'STOCK',active:gateEnabled,desired:gateEnabled,lease_seconds:60}};
+    }else if(p==='service/status')body={mode:'independent-dns',...(lan?{lan_defaults:lan}:{}),active,applied_revision:active?revision:'',listen:config.service?.listen,default_upstream:config.service?.default_upstream,requests,denied_requests:denied,acl_denied_requests:aclDenied,protection_denied_requests:protectionDenied,cache_hits:0,failures:0,device_policies_active:Boolean(active&&applied?.advanced?.devices?.some(d=>d.target)),cache_mode:active&&applied?.advanced?.devices?.some(d=>d.target)?'disabled_for_device_policy_isolation':'shared_global_policy',connection,system_gate:gateOverride||{state:gateEnabled?'ACTIVE':'STOCK',active:gateEnabled,desired:gateEnabled,lease_seconds:60}};
     else if(p==='service/traces')body={traces:active?(options.traces||[{name:'example.com',time:'2026-10-31T12:00:00Z',assigned:'old',used:'old',transport:'udp',rcode:0,success:true,latency_ms:5,type:1,cache:false}]):[]};
     else if(p==='certificates/lookup'){a.equal(opts.headers['X-RouterForge-Action'],'certificate-lookup');const q=JSON.parse(opts.body);body={address:'8.8.8.8:443',selected_ip:'8.8.8.8',ips:['8.8.8.8'],certificate:{verified:true,pem:'-----BEGIN CERTIFICATE-----\ntest\n-----END CERTIFICATE-----\n',subject:'CN=dns.google',issuer:'Trusted CA',not_after:'2027-10-31',fingerprint_sha256:'ab',server_name:q.server_name}};}
     else if(p==='service/control'){a.equal(opts.headers['X-RouterForge-Action'],'service-control');const q=JSON.parse(opts.body);active=q.operation!=='stop';applied=active?structuredClone(config):null;body={ok:true};}

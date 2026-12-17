@@ -38,7 +38,7 @@
   }
   $: deployReady=allowed&&native&&caps?.recovery_deploy===1&&!busy&&!activeRun&&!uncertain&&!!deployStage;
   function deployStateLabel(v){const labels={
-    DEPLOY_AWG_MODULE_REQUIRED:tr('На целевом сервере не загружен модуль AmneziaWG','AmneziaWG module is not loaded on the target'),
+    DEPLOY_AWG_MODULE_REQUIRED:tr('Нужен модуль AmneziaWG. Проверьте заголовки ядра и доступность amneziawg-dkms','AmneziaWG required. Check kernel headers and amneziawg-dkms availability'),
     DEPLOY_BIND_SOURCE_MISSING:tr('Не найден файл для подключения. Проверьте путь в исходной копии','Mount source is missing from the backup'),
     IPSET_INPUT_MISSING:tr('Нет /etc/ipset.conf на сервере и в копии','Missing /etc/ipset.conf on server and in backup'),
     IPSET_INPUT_INVALID:tr('Проверьте файл и права /etc/ipset.conf','Check /etc/ipset.conf and permissions'),
@@ -47,13 +47,33 @@
     DEPLOY_CONTAINER_METADATA_INVALID:tr('Не удалось прочитать параметры контейнера','Cannot read container settings'),
     DEPLOY_CONTAINER_NETWORK_METADATA_INVALID:tr('Недостаточно данных о сети контейнера','Incomplete network settings'),
     DEPLOY_CONTAINER_NETWORK_MODE_CONFLICT:tr('Несовместимый режим сети','Network mode conflict'),DEPLOY_CONTAINER_NETWORK_MODE_UNSUPPORTED:tr('Режим сети не поддерживается','Unsupported network mode'),DEPLOY_CONTAINER_NETWORK_DRIVER_UNSUPPORTED:tr('Драйвер сети не поддерживается','Unsupported network driver'),DEPLOY_CONTAINER_NETWORK_IPAM_UNSUPPORTED:tr('Не удалось восстановить IPAM','IPAM cannot be restored'),DEPLOY_CONTAINER_NETWORK_ENDPOINT_UNSUPPORTED:tr('Непереносимые параметры подключения','Unsupported endpoint settings'),DEPLOY_CONTAINER_HOST_NETWORK_PRIVILEGES_UNSUPPORTED:tr('Host network с дополнительными правами требует отдельной настройки','Host network with extra privileges requires separate configuration'),DEPLOY_CONTAINER_IMAGE_METADATA_MISSING:tr('В архиве отсутствуют метаданные образа','Image metadata missing in archive'),DEPLOY_CONTAINER_LAYER_DATA_MISSING:tr('В архиве отсутствуют слои образа','Image layers missing in archive'),DEPLOY_CONTAINER_IMAGE_METADATA_DIGEST:tr('Метаданные образа не совпадают','Image metadata digest mismatch'),DEPLOY_CONTAINER_LAYER_CHAIN_INVALID:tr('Повреждена цепочка слоёв образа','Image layer chain invalid'),CERTIFICATE_TARGET_CONFLICT:tr('Конфликт сертификатов на целевом сервере','Target certificate conflict'),NGINX_CONFIG_CONFLICT:tr('Конфликт конфигурации Nginx','Nginx configuration conflict'),UNIT_ASSET_CONFLICT:tr('Проверьте связанный файл службы','Service file conflict'),UNIT_ACTIVATION_REVIEW_REQUIRED:tr('Активация требует проверки','Activation requires review'),UNIT_NETWORK_REVIEW_REQUIRED:tr('Служба может изменить сеть или firewall','Service may change networking or firewall'),DEPLOY_CONTAINER_METADATA_MISSING_OR_AMBIGUOUS:tr('Не найдены однозначные метаданные контейнера','Container metadata missing or ambiguous'),DEPLOY_CONTAINER_NETWORK_UNSUPPORTED:tr('Сеть контейнера требует отдельного восстановления','Container network requires separate recovery'),DEPLOY_CONTAINER_HOST_OPTION_UNSUPPORTED:tr('Параметры доступа к хосту требуют проверки','Host access options require review'),DEPLOY_CONTAINER_WRITABLE_LAYER_REVIEW:tr('Есть изменения в записываемом слое','Writable layer contains changes'),DEPLOY_CONTAINER_WRITABLE_LAYER_UNKNOWN:tr('Не подтверждён записываемый слой','Writable layer not verified'),DEPLOY_CONTAINER_BIND_NOT_PORTABLE:tr('Каталог монтирования не готов к переносу','Bind source is not portable'),DEPLOY_CONTAINER_SHARED_VOLUME_REVIEW:tr('Общий volume требует отдельного восстановления','Shared volume requires separate recovery'),ready:tr('Готово к переносу','Ready to migrate'),restored:tr('Уже перенесено','Already migrated'),PACKAGE_REPOSITORY_REQUIRED:tr('Нет пакета в репозиториях целевой ОС','Package unavailable in target repositories'),TARGET_EXISTS:tr('Объект уже существует на сервере','Target already exists'),ACCOUNT_CONFLICT:tr('Конфликт учётной записи','Account conflict'),ACCOUNT_UID_CONFLICT:tr('Конфликт UID','UID conflict'),ACCOUNT_GID_CONFLICT:tr('Конфликт GID','GID conflict'),ACCOUNT_NOT_PORTABLE:tr('Нет переносимой учётной записи','No portable account'),TARGET_PARENT_MISSING:tr('Нет родительского каталога','Parent directory missing'),TARGET_PATH_LINK:tr('Целевой путь содержит ссылку','Target path contains a link'),COMPOSE_CONFIG_NOT_PORTABLE:tr('Compose-конфигурация вне переносимых каталогов','Compose configuration is outside portable directories'),COMPOSE_CONFIG_AMBIGUOUS:tr('Неоднозначная конфигурация Compose','Ambiguous Compose configuration')};return labels[v]||tr('Требуется проверка параметров','Review configuration');}
+  let waiting='',waitSecs=0,waitTimer=null,watchId='',restoreOpen=false,restoreLast=null;
+  function waitForRestore(kind){
+    stopWaiting();waiting=kind;waitSecs=0;
+    const start=Date.now();
+    waitTimer=setInterval(()=>waitSecs=Math.floor((Date.now()-start)/1000),1000);
+  }
+  function stopWaiting(){clearInterval(waitTimer);waitTimer=null;waiting='';}
+  function followRestore(row){
+    if(row&&['recovery-stage','recovery-deploy'].includes(row.operation)&&row.id!==watchId){
+      watchId=row.id;restoreOpen=true;restoreLast=row;
+    }
+  }
+  $: if(activeRun)followRestore(activeRun);
+  $: watched=runs.find(x=>x.id===watchId);
+  $: if(watched)restoreLast=watched;
+  $: restoreRow=watched||restoreLast;
+  function awgLabel(action){return action==='amneziawg-dkms'?tr('Установить amneziawg-dkms и загрузить модуль','Install amneziawg-dkms and load module'):tr('Загрузить модуль AmneziaWG','Load AmneziaWG module');}
+  function dismissRestore(){restoreOpen=false;}
   async function openDeploy(retry=false){
-    if(!deployReady)return;
+    if(!deployReady||busy||waiting)return;
     const stage=deployStage.id;
+    waitForRestore('plan');
     await transaction(async signal=>{
       const p=await rpc({action:'recovery-deploy-plan',stage},signal);
       if(p?.schema!==1||p.stage!==stage||p.whole_system!==false||!snapshotPattern.test(p.digest)||!Array.isArray(p.items)||p.items.length>256||!Array.isArray(p.not_migrated)||p.items.some(x=>!x||!(/^[a-f0-9]{24}$/).test(x.id)||!['data','merge','compose','container','package','postgresql','mysql','unit','certificates','nginx','unit-definition','unit-activate','schedule','apt-source','grants'].includes(x.kind)||typeof x.name!=='string'||typeof x.state!=='string'))throw Error('DEPLOY_PLAN_INVALID');
-      if(!signal.aborted){reviewed=false;deployAdded='';retryHint='';deployForm=p;deployMode='environment';deploySelected=deployDefaultItems(p.items);
+      if(!signal.aborted&&waiting&&deployStage?.id!==stage)throw Error('DEPLOY_STAGE_CHANGED');
+      if(!signal.aborted&&waiting){stopWaiting();reviewed=false;deployAdded='';retryHint='';deployForm=p;deployMode='environment';deploySelected=deployDefaultItems(p.items);
         if(retry===true){
           const ids=new Set((latestDeploy?.deployment?.items||[]).filter(x=>x.state==='failed').map(x=>x.id));
           changeDeployMode('selective');
@@ -104,13 +124,14 @@
   }
   function toggleDeployGroup(group,value){for(const item of group.items)if(item.state==='ready'&&(!value||item.default_select!==false))toggleDeploy(item,value);}
   async function startDeploy(){
-    if(!deployForm||!deployReady||!deploySelected.length)return;
+    if(busy||waiting||!deployForm||!deployReady||!deploySelected.length)return;
     if(deployForm.items.some(x=>deploySelected.includes(x.id)&&deployRisk(x))&&!reviewed)return;
     const request={action:'recovery-deploy-start',stage:deployForm.stage,digest:deployForm.digest,items:[...deploySelected]};
-    if(await transaction(async signal=>{
-      const row=await rpc(request,signal);if(!validRun(row)||row.operation!=='recovery-deploy'||row.snapshot!==request.stage)throw Error('BACKUP_RUN_INVALID');
-      mergeRun(row,true);notice=tr('Перенос запущен в фоне','Migration started in background');deployForm=null;deploySelected=[];
-    },true)){deployForm=null;deploySelected=[];}
+    waitForRestore('start');deployForm=null;deploySelected=[];
+    await transaction(async signal=>{
+      const row=await rpc(request,signal);if(signal.aborted)return;if(!validRun(row)||row.operation!=='recovery-deploy'||row.snapshot!==request.stage)throw Error('BACKUP_RUN_INVALID');
+      stopWaiting();followRestore(row);mergeRun(row,true);notice=tr('Перенос запущен в фоне','Migration started in background');deployForm=null;deploySelected=[];
+    },true);
   }
 
   let busy=false,problem='',notice='',tab='tasks',taskForm=null,profileForm=null,labelForm=null,pending=null,uncertain=false;
@@ -129,7 +150,7 @@
   $: tabs=[['tasks',tr('Задания','Tasks')],['snapshots',tr('Снимки','Snapshots')],['profiles',tr('Хранилища','Storage')],['runs',tr('Операции','Operations')],['portable',tr('Архивы RFF','RFF archives')],['recovery',tr('Восстановление','Recovery')]];
   function clearTimer(){if(timer!==null){clearTimeout(timer);timer=null;}}
   function pausePoll(){clearTimer();pollController?.abort();pollController=null;}
-  function reset(){clearPortable();pausePoll();controller?.abort();stopController?.abort();stopController=null;runEpoch++;cancelTarget=null;stoppingId='';stopProblem='';stopUncertainId='';pollProblem='';deferredTab=null;caps=null;profiles=[];tasks=[];runs=[];snapshots=[];inventory=[];scheduler=null;runDetail=null;taskForm=null;profileForm=null;sharedForm=null;deployForm=null;deploySelected=[];deployStageId='';labelForm=null;pending=null;preview=null;selected='';problem='';notice='';uncertain=false;}
+  function reset(){stopWaiting();watchId='';restoreOpen=false;restoreLast=null;clearPortable();pausePoll();controller?.abort();stopController?.abort();stopController=null;runEpoch++;cancelTarget=null;stoppingId='';stopProblem='';stopUncertainId='';pollProblem='';deferredTab=null;caps=null;profiles=[];tasks=[];runs=[];snapshots=[];inventory=[];scheduler=null;runDetail=null;taskForm=null;profileForm=null;sharedForm=null;deployForm=null;deploySelected=[];deployStageId='';labelForm=null;pending=null;preview=null;selected='';problem='';notice='';uncertain=false;}
   function rememberBackupView(section,storage){
     const u=new URL(location.href);if(u.searchParams.get('section')!=='backup')return;
     u.searchParams.set('backupSection',section);u.searchParams.set('backupStorage',storage);
@@ -197,11 +218,11 @@
   function openRecovery(item){if(!recoveryState.enabled||!fullRecoveryArchive(item)||item.storage!==portableStorage)return;problem='';recoveryItem=item;recoveryKey='';}
   function closeRecovery(){recoveryItem=null;recoveryKey='';}
   async function submitRecovery(){
-    if(!recoveryItem||!recoveryState.enabled||recoveryItem.storage!==portableStorage||!fullRecoveryArchive(recoveryItem))return;
+    if(busy||waiting||!recoveryItem||!recoveryState.enabled||recoveryItem.storage!==portableStorage||!fullRecoveryArchive(recoveryItem))return;
     if(recoveryItem.format.encrypted&&!/^[a-fA-F0-9]{64}$/.test(recoveryKey)){problem=tr('Введите ключ RFF из 64 шестнадцатеричных символов.','Enter the 64-character hexadecimal RFF key.');return;}
     const request={action:'recovery-stage-start',id:recoveryItem.id,storage:recoveryItem.storage,key:recoveryItem.format.encrypted?recoveryKey:null};
-    closeRecovery();
-    try{await transaction(async signal=>{const run=await rpc(request,signal);if(!validRun(run)||run.operation!=='recovery-stage'||run.snapshot!==request.id||run.storage!==request.storage)throw Error('BACKUP_RUN_INVALID');mergeRun(run,true);notice=tr('Подготовка восстановления запущена в фоне','Recovery preparation started in background');await loadRuns(signal);},true);}
+    closeRecovery();waitForRestore('stage');
+    try{await transaction(async signal=>{const run=await rpc(request,signal);if(!validRun(run)||run.operation!=='recovery-stage'||run.snapshot!==request.id||run.storage!==request.storage)throw Error('BACKUP_RUN_INVALID');if(signal.aborted)return;stopWaiting();followRestore(run);mergeRun(run,true);notice=tr('Подготовка восстановления запущена в фоне','Recovery preparation started in background');await loadRuns(signal);},true);}
     finally{request.key=null;}
   }
   function recoveryOS(value){return [value?.ID,value?.VERSION_ID].filter(Boolean).join(' ')||'—';}
@@ -303,7 +324,7 @@
     busy=true;problem='';pausePoll();const c=new AbortController();controller=c;
     try{await fn(c.signal);return !c.signal.aborted;}
     catch(e){if(!destroyed&&!c.signal.aborted){problem=backupError(e?.message||'BACKUP_RPC_FAILED');if(mutation&&!e.remote)uncertain=true;}return false;}
-    finally{if(controller===c){controller=null;busy=false;if(deferredTab!==null&&!destroyed&&allowed){const next=deferredTab;deferredTab=null;loadTab(next);}}schedulePoll();}
+    finally{if(controller===c){if(waiting&&problem){clearInterval(waitTimer);waitTimer=null;}controller=null;busy=false;if(deferredTab!==null&&!destroyed&&allowed){const next=deferredTab;deferredTab=null;loadTab(next);}}schedulePoll();}
   }
   function mergeRun(row,select=false){
     runs=[row,...runs.filter(r=>r.id!==row.id)].sort((a,b)=>String(b.created||'').localeCompare(String(a.created||'')));
@@ -332,7 +353,14 @@
     if(destroyed||!allowed||busy||stopController||pollController)return;
     const c=new AbortController();pollController=c;
     const timeout=setTimeout(()=>c.abort(),20000);
-    try{await loadRuns(c.signal);if(!c.signal.aborted&&pollController===c)pollProblem='';}
+    try{
+      const current=runs.find(x=>x.id===watchId&&activeStates.includes(x.state));
+      if(current){
+        const row=await rpc({action:'run',id:current.id},c.signal);
+        if(c.signal.aborted||pollController!==c)return;
+        if(!validRun(row)||row.id!==current.id)throw Error('BACKUP_RUN_CHANGED');
+        mergeRun(row);
+      }else await loadRuns(c.signal);if(!c.signal.aborted&&pollController===c)pollProblem='';}
     catch(e){if(!destroyed&&!c.signal.aborted&&pollController===c)pollProblem=backupError(e?.message||'BACKUP_RPC_FAILED');}
     finally{clearTimeout(timeout);if(pollController===c){pollController=null;if(c.signal.aborted)pollProblem=tr('Истекло время получения статуса','Status request timed out');schedulePoll();}}
   }
@@ -582,6 +610,39 @@
   </div>
 {/snippet}
 <section class="rf-remote-backup" aria-label={tr('Резервное копирование','Backup Center')}>
+  {#if waiting}
+    <SettingsDialog title={tr('Восстановление из RFF','Restore from RFF')} {locale} busy={busy&&waiting!=='plan'} close={()=>{if(waiting==='plan'&&busy)controller?.abort();stopWaiting();}}>
+      <div class="rb-panel" data-testid="restore-wait" role="status">
+        {#if problem}<strong class="rb-warning">{problem}</strong>
+        {:else}
+          <strong>{waiting==='plan'?tr('Проверяем копию и зависимости на сервере…','Checking backup and server dependencies…'):tr('Запускаем восстановление…','Starting recovery…')}</strong>
+          <progress aria-label={tr('Ожидание сервера','Waiting for server')}></progress>
+          <small>{elapsed(waitSecs)}</small>
+        {/if}
+        {#if !busy}<button class="button" type="button" onclick={stopWaiting}>{tr('Закрыть','Close')}</button>{/if}
+      </div>
+    </SettingsDialog>
+  {:else if restoreOpen&&restoreRow&&active}
+    {@const running=activeStates.includes(restoreRow.state)}
+    <SettingsDialog title={operationLabel(restoreRow.operation)} {locale} close={dismissRestore}>
+      <div class="rb-panel rb-restore-window" data-testid="restore-overlay">
+        <div data-testid={running?'backup-active-run':'restore-finished'}>
+          <div class="rb-head" role="status"><strong class:rb-good={restoreRow.state==='success'} class:rb-warning={!running&&restoreRow.state!=='success'}>{stateLabel(resultState(restoreRow))}</strong><small>#{restoreRow.id.slice(0,8)}</small></div>
+          {#if rffRunProgress(restoreRow)}{@render rffProgress(rffRunProgress(restoreRow),resultState(restoreRow))}
+          {:else if running}<progress aria-label={tr('Прогресс','Progress')}></progress>{/if}
+          {#if running&&pollProblem}<small class="rb-warning">{pollProblem}</small>{/if}
+          {#if restoreRow.error}<p class="rb-warning">{backupError(restoreRow.error)}</p>{/if}
+          {#if !running&&restoreRow.deployment?.items}
+            <p>{tr('Перенесено за этот запуск','Migrated this run')} · {restoreRow.deployment.items.filter(x=>x.state==='success').length} / {restoreRow.deployment.items.length}</p>
+            {#each restoreRow.deployment.items.filter(x=>x.state==='failed') as x}<small>{x.name} · {x.error||stateLabel(x.state)}</small>{/each}
+          {/if}
+          {#if restoreRow.log_tail}<details><summary>{tr('Журнал','Log')}</summary><pre>{readableLog(restoreRow.log_tail)}</pre></details>{/if}
+          {#if running&&restoreRow.operation==='recovery-stage'}<button class="button rb-stop" type="button" disabled={!!stoppingId||!allowed||stopUncertainId===restoreRow.id} onclick={()=>requestStop(restoreRow)}>{tr('Остановить операцию','Stop operation')}</button>{/if}
+        </div>
+        <div class="rb-actions"><button data-testid="restore-dismiss" type="button" class="button primary" onclick={dismissRestore}>{running?tr('Свернуть','Minimize'):tr('Закрыть','Close')}</button></div>
+      </div>
+    </SettingsDialog>
+  {/if}
   <header class="rb-head"><div><h3>{tr('Резервное копирование','Backup Center')}</h3><small>{tr('RFF · данные остаются на сервере и в хранилище','RFF · data stays on the server and in storage')}</small></div><div class="rb-actions"><button class="button" type="button" disabled={!allowed||busy} onclick={refresh}>{tr('Обновить','Refresh')}</button><button class="button" type="button" onclick={close}>{tr('Закрыть бэкапы','Close backups')}</button></div></header>
   {#if !allowed}<p class="rb-muted">{native?tr('Настройте доступ к RFS API и управляющий токен.','Configure RFS API access and the management token.'):tr('Требуется доверенное SSH-подключение.','A trusted SSH connection is required.')}</p>
   {:else}
@@ -620,7 +681,9 @@
       <div class="rb-stats"><div><small>{tr('Хранилища','Storage')}</small><strong>{profiles.length}</strong></div><div><small>{tr('Задания','Tasks')}</small><strong>{tasks.length}</strong></div><div><small>{tr('Активные операции','Active operations')}</small><strong>{runs.filter(x=>activeStates.includes(x.state)).length}</strong></div></div>
       {#if pollProblem}<small class="rb-warning" role="status">{tr('Не удалось обновить прогресс. Последние полученные данные сохранены.','Progress refresh failed. Last received data is retained.')} · {pollProblem}</small>{/if}
       {#if cancelTarget}<SettingsDialog title={tr('Остановить операцию','Stop operation')} {locale} busy={!!stoppingId} close={closeStop} error={stopProblem}><div class="rb-panel"><strong>{cancelTarget.name}</strong><p>{tr('Остановить текущее задание? Если архив уже опубликован, он может остаться в хранилище.','Stop the current job? If the archive has already been published, it may remain in storage.')}</p><small>{tr('Остановка не удаляет само задание.','Stopping does not delete the task.')}</small><div class="rb-actions"><button class="button rb-stop" type="button" disabled={!!stoppingId||stopUncertainId===cancelTarget.id} onclick={confirmStop}>{stoppingId?tr('Останавливается…','Stopping…'):tr('Остановить','Stop')}</button><button class="button" type="button" disabled={!!stoppingId} onclick={closeStop}>{tr('Продолжить выполнение','Keep running')}</button></div></div></SettingsDialog>{/if}
-      {#if activeRun}<div class="rb-panel" data-testid="backup-active-run"><div class="rb-head"><strong>{operationLabel(activeRun.operation)} · {activeRun.operation==='dependency-install'?'RFF':activeRun.task?.id||activeRun.profile}</strong><span>{stoppingId===activeRun.id?tr('Останавливается…','Stopping…'):stateLabel(activeRun.state)}</span></div>{#if rffRunProgress(runDetail?.id===activeRun.id?runDetail:activeRun)}{@render rffProgress(rffRunProgress(runDetail?.id===activeRun.id?runDetail:activeRun),activeRun.state)}{:else if percent(runDetail?.id===activeRun.id?runDetail.progress:null)!==null}<progress max="100" value={percent(runDetail.progress)} aria-label={tr('Прогресс','Progress')}></progress><small>{percent(runDetail.progress).toFixed(1)}% · {bytes(runDetail.progress.bytes_done)} / {bytes(runDetail.progress.total_bytes)}{#if Number.isFinite(runDetail.progress.seconds_elapsed)&&runDetail.progress.seconds_elapsed>0} · {bytes(runDetail.progress.bytes_done/runDetail.progress.seconds_elapsed)}/s{/if}</small>{:else}<progress aria-label={tr('Прогресс','Progress')}></progress>{/if}{#if ['dependency-install','recovery-deploy'].includes(activeRun.operation)&&runDetail?.id===activeRun.id}<pre>{String(runDetail.log_tail||'').trim().split('\n').slice(-6).join('\n')}</pre>{/if}<small>{tr('Выполнение продолжится после закрытия панели.','The operation continues after closing this panel.')}</small><div class="rb-actions"><button class="button rb-stop" type="button" disabled={['dependency-install','recovery-deploy'].includes(activeRun.operation)||!allowed||!!stoppingId||stopUncertainId===activeRun.id} onclick={()=>requestStop(activeRun)}>{tr('Остановить операцию','Stop operation')}</button></div><small>{tr('Просмотр и другие инструменты доступны. Новое задание, изменение хранилища и восстановление — после завершения текущей операции.','Browsing and other tools are available. Start, storage changes and restore are available after the current operation finishes.')}</small></div>{/if}
+      {#if activeRun&&activeRun.id===watchId}
+        <button class="button" type="button" onclick={()=>restoreOpen=true}>{tr('Ход восстановления','Recovery progress')}</button>
+      {:else if activeRun}<div class="rb-panel" data-testid="backup-active-run"><div class="rb-head"><strong>{operationLabel(activeRun.operation)} · {activeRun.operation==='dependency-install'?'RFF':activeRun.task?.id||activeRun.profile}</strong><span>{stoppingId===activeRun.id?tr('Останавливается…','Stopping…'):stateLabel(activeRun.state)}</span></div>{#if rffRunProgress(runDetail?.id===activeRun.id?runDetail:activeRun)}{@render rffProgress(rffRunProgress(runDetail?.id===activeRun.id?runDetail:activeRun),activeRun.state)}{:else if percent(runDetail?.id===activeRun.id?runDetail.progress:null)!==null}<progress max="100" value={percent(runDetail.progress)} aria-label={tr('Прогресс','Progress')}></progress><small>{percent(runDetail.progress).toFixed(1)}% · {bytes(runDetail.progress.bytes_done)} / {bytes(runDetail.progress.total_bytes)}{#if Number.isFinite(runDetail.progress.seconds_elapsed)&&runDetail.progress.seconds_elapsed>0} · {bytes(runDetail.progress.bytes_done/runDetail.progress.seconds_elapsed)}/s{/if}</small>{:else}<progress aria-label={tr('Прогресс','Progress')}></progress>{/if}{#if ['dependency-install','recovery-deploy'].includes(activeRun.operation)&&runDetail?.id===activeRun.id}<pre>{String(runDetail.log_tail||'').trim().split('\n').slice(-6).join('\n')}</pre>{/if}<small>{tr('Выполнение продолжится после закрытия панели.','The operation continues after closing this panel.')}</small><div class="rb-actions"><button class="button rb-stop" type="button" disabled={['dependency-install','recovery-deploy'].includes(activeRun.operation)||!allowed||!!stoppingId||stopUncertainId===activeRun.id} onclick={()=>requestStop(activeRun)}>{tr('Остановить операцию','Stop operation')}</button></div><small>{tr('Просмотр и другие инструменты доступны. Новое задание, изменение хранилища и восстановление — после завершения текущей операции.','Browsing and other tools are available. Start, storage changes and restore are available after the current operation finishes.')}</small></div>{/if}
       {#if pending}<SettingsDialog title={tr('Подтверждение','Confirmation')} {locale} {busy} close={()=>pending=null} error={problem}><div class="rb-panel rb-confirm"><strong>{pending.label}</strong><div class="rb-actions"><button class="button primary" type="button" disabled={!canAct} onclick={executePending}>{tr('Подтвердить','Confirm')}</button><button class="button" type="button" disabled={busy} onclick={()=>pending=null}>{tr('Отмена','Cancel')}</button></div></div></SettingsDialog>{/if}
       <nav class="rb-tabs" aria-label={tr('Разделы резервирования','Backup sections')}>{#each tabs as item}<button type="button" class:current={tab===item[0]} aria-pressed={tab===item[0]} disabled={item[0]==='portable'&&!portableAvailable} title={item[0]==='portable'&&!portableAvailable?featureReason('update-rfs',tr):undefined} onclick={()=>chooseTab(item[0])}>{item[1]}</button>{/each}</nav>
       {#if !portableAvailable}<small class="rb-muted">{tr('Архивы RFF недоступны:','RFF archives unavailable:')} {featureReason('update-rfs',tr)}</small>{/if}
@@ -736,7 +799,7 @@
                              {#if item===row}<strong>{item.name}</strong> · {/if}{item.start_only?tr('Запустить без изменения автозапуска','Start without changing autostart'):deployKindLabel(item.kind)}
                             {#if item.ipset_input==='backup'} · {tr('Добавить /etc/ipset.conf из копии','Add /etc/ipset.conf from backup')}{:else if item.ipset_input==='target'} · {tr('Использовать /etc/ipset.conf сервера','Use server /etc/ipset.conf')}{/if}
                             {#if item.host_option} · {item.host_option}{/if}
-                            {#if item.target_module} · {tr('Используется загруженный модуль сервера','Using the loaded host module')}{/if}
+                            {#if item.awg_action&&item.awg_action!=='loaded'} · {awgLabel(item.awg_action)}{:else if item.target_module} · {tr('Используется загруженный модуль сервера','Using the loaded host module')}{/if}
                             {#if item.state!=='ready'} · {deployStateLabel(item.state)}{/if}
                             {#if item.source_version} · {item.source_version}{/if}
                             {#if item.kind==='merge'} · {tr('Текущие файлы сохраняются','Current files are preserved')}{/if}
@@ -775,13 +838,13 @@
                 <div class="rb-panel">
                   <strong>{tr('Проверьте перед запуском','Review before starting')}</strong>
                   {#each deployForm.items.filter(x=>deploySelected.includes(x.id)&&deployRisk(x)) as change (change.id)}
-                    <small>{change.start_only?tr('Разовый запуск','Start once'):deployKindLabel(change.kind)} · {change.name}
+                    <small>{change.start_only?tr('Разовый запуск','Start once'):deployKindLabel(change.kind)} · {change.name}{#if change.awg_action&&change.awg_action!=='loaded'} · {awgLabel(change.awg_action)}{/if}
                     {#each change.resolved_binds||[] as resolved}<span> · {tr('Источник в копии','Source in backup')} · {resolved}</span>{/each}{#if deployReplaces(change)} · {tr('замена с сохранением копии','replace with backup')}{/if}{#if change.network_review||change.host_access_review} · {tr('возможно изменение сети','may affect networking')}{/if}</small>
                   {/each}
                   <label><input type="checkbox" bind:checked={reviewed} disabled={busy}/> {tr('Подтверждаю перечисленные действия','Confirm the listed actions')}</label>
                 </div>
               {/if}
-              <div class="rb-actions"><button class="button primary" type="button" data-testid="deploy-start" disabled={!deployReady||!deploySelected.length||(!reviewed&&deployForm.items.some(x=>deploySelected.includes(x.id)&&deployRisk(x)))} onclick={startDeploy}>{tr('Восстановить','Restore')} ({deploySelected.length})</button><button type="button" class="button" disabled={busy} onclick={()=>{deployForm=null;deploySelected=[];}}>{tr('Отмена','Cancel')}</button></div>
+              <div class="rb-actions"><button class="button primary" type="button" data-testid="deploy-start" disabled={!deployReady||!deploySelected.length||(!reviewed&&deployForm.items.some(x=>deploySelected.includes(x.id)&&deployRisk(x)))} onclick={startDeploy}>{deployMode==='all'?tr('Восстановить всё доступное','Restore all available'):tr('Восстановить','Restore')} ({deploySelected.length})</button><button type="button" class="button" disabled={busy} onclick={()=>{deployForm=null;deploySelected=[];}}>{tr('Отмена','Cancel')}</button></div>
             </div>
           </SettingsDialog>{/if}
         {:else}
@@ -796,6 +859,11 @@
   {/if}
 </section>
 <style>
+  .rb-restore-window pre{max-height:24dvh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+  .rb-restore-window .rb-actions{justify-content:flex-end}
+  .rb-restore-window .rb-head{margin-bottom:10px}
+  .rb-restore-window .rb-stage-list li{padding:5px 0}
+
   .rff-object{padding:.55rem 0;border-bottom:1px solid #8883;overflow-wrap:anywhere}
   .rff-object label,.rff-object small{display:block;margin:.2rem 0}
   .rff-object details{padding-left:1.55rem;font-size:.88em}

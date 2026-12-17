@@ -370,6 +370,8 @@ def browser_test(build, chrome, work):
                     data={'schema':1,'stage':'7'*32,'archive':'e'*32,'source_os':{'ID':'ubuntu','VERSION_ID':'24.04'},'target_os':{'ID':'ubuntu','VERSION_ID':'26.04'},'items':[{'id':'1'*24,'kind':'data','name':'/srv/app','state':'ready','account':None},{'id':'2'*24,'kind':'compose','name':'app','state':'ready','depends':['1'*24],'files':['/srv/app/compose.yml']},{'id':'3'*24,'kind':'data','name':'/opt/conflict','state':'TARGET_EXISTS'}],'not_migrated':['systemd: custom.service'],'not_migrated_count':1,'whole_system':False,'mode':'server-environment','digest':'d'*64}
                     data['items'].extend([{'id':'4'*24,'kind':'package','name':'jq','state':'ready','source_version':'1.7'},{'id':'5'*24,'kind':'postgresql','name':'application','state':'ready'},{'id':'6'*24,'kind':'unit','name':'app.service','state':'ready','depends':['1'*24],'enabled':True},{'id':'a'*24,'kind':'merge','name':'/var/www/html','state':'ready','policy':'missing-only'},{'id':'b'*24,'kind':'container','name':'standalone','state':'ready','image_mode':'overlay-rebuild','network_mode':'legacy-net','network_reconstructed':True,'network_profiles':[{'name':'legacy-net','subnet':'172.29.55.0/24','gateway':'172.29.55.1'}],'default_select':False},{'id':'c'*24,'kind':'certificates','name':'/etc/letsencrypt','state':'ready'},{'id':'f'*24,'kind':'schedule','name':'/etc/cron.d/app','state':'ready','default_select':False}])
                     data['items'].extend([{'id':'d'*24,'kind':'grants','name':'db-permissions','state':'ready','default_select':False,'grants':[['reader','CONNECT']]},{'id':'e'*24,'kind':'apt-source','name':'vendor.list','state':'restored','default_select':False}])
+                    if model.pop('hold_plan',False):
+                        model['held_plan']=(r,data);return
                 elif action=='recovery-deploy-start':
                     assert model.get('native_deploy') and a.get('stage')=='7'*32 and a.get('digest')=='d'*64 and set(a.get('items',[]))=={'1'*24,'2'*24},a
                     model['native_deploy_run']={'id':'9'*32,'state':'running','operation':'recovery-deploy','profile':'deployment','snapshot':'7'*32,'created':ago(),'progress':{'message_type':'rff_progress','phase':'deploy-data','phases':['deploy-preflight','deploy-dependencies','deploy-data','deploy-applications','deploy-verify'],'phase_seconds':2,'run_seconds':10}}
@@ -1241,9 +1243,11 @@ def browser_test(build, chrome, work):
                             expect(active.get_by_text('Извлечение файлов' if locale=='ru' else 'Extracting files',exact=True).first).to_be_visible(timeout=20000)
                             assert model['native_calls'].count('recovery-stage-start')==1
                             page.reload(wait_until='domcontentloaded');expect(backup).to_be_visible(timeout=20000)
-                            expect(backup.locator('nav.rb-tabs').get_by_role('button',name='Восстановление' if locale=='ru' else 'Recovery',exact=True)).to_have_attribute('aria-pressed','true')
                             expect(active).to_be_visible(timeout=20000)
                             model['native_run'].update(state='success',finished=ago(),result_target='/var/lib/routerforge-server/backup-engine/restores/rff-recovery-fixture/root',recovery={'archive':'e'*32,'source_os':{'ID':'ubuntu','VERSION_ID':'24.04'},'target_os':{'ID':'ubuntu','VERSION_ID':'26.04'},'source_host':'fixture-source','entries':100,'logical_bytes':1024,'database_dumps':0,'archive_sha256':'a'*64,'os_compatible':False,'stage':'/var/lib/routerforge-server/backup-engine/restores/rff-recovery-fixture/root','live_apply':False})
+                            expect(backup.get_by_test_id('restore-finished')).to_be_visible(timeout=20000)
+                            backup.get_by_test_id('restore-dismiss').click()
+                            expect(backup.locator('nav.rb-tabs').get_by_role('button',name='Восстановление' if locale=='ru' else 'Recovery',exact=True)).to_have_attribute('aria-pressed','true')
                             result=backup.get_by_test_id('recovery-result');expect(result.get_by_text('ubuntu 24.04',exact=True)).to_be_visible(timeout=20000)
                             expect(result.get_by_text('ubuntu 26.04',exact=True)).to_be_visible()
                             expect(result.get_by_text('Версии ОС различаются. Системные файлы нельзя применять напрямую.' if locale=='ru' else 'OS versions differ. System files cannot be applied directly.',exact=True)).to_be_visible()
@@ -1255,7 +1259,14 @@ def browser_test(build, chrome, work):
                             # Deploy from the previously completed stage, with no NAS request to start.
                             model.update(native_deploy=True,native_deploy_run=None)
                             backup.locator(':scope > header.rb-head').get_by_role('button',name='Обновить' if locale=='ru' else 'Refresh',exact=True).click()
+                            model['hold_plan']=True
                             deploy=backup.get_by_test_id('deploy-open');expect(deploy).to_be_enabled(timeout=20000);deploy.click()
+                            expect(backup.get_by_test_id('restore-wait')).to_be_visible(timeout=3000)
+                            for _ in range(100):
+                                if model.get('held_plan'):break
+                                page.wait_for_timeout(50)
+                            plan_route,plan=model.pop('held_plan')
+                            plan_route.fulfill(status=200,content_type='application/json',body=json.dumps({'ok':True,'result':plan}))
                             dlg=backup.get_by_test_id('deployment-dialog');expect(dlg).to_be_visible(timeout=20000)
                             groups=dlg.get_by_test_id('deployment-group');expect(groups).to_have_count(8)
                             for group in groups.all():
@@ -1274,9 +1285,14 @@ def browser_test(build, chrome, work):
                             mode.select_option('selective');expect(deploy_checkbox('/srv/app')).not_to_be_checked();deploy_checkbox('app').check();expect(deploy_checkbox('/srv/app')).to_be_checked()
                             dlg.get_by_test_id('deploy-start').click();expect(active).to_be_visible(timeout=20000)
                             expect(active.get_by_text('Восстановление данных' if locale=='ru' else 'Restoring data',exact=True).first).to_be_visible(timeout=20000)
-                            expect(active.get_by_role('button',name='Остановить операцию' if locale=='ru' else 'Stop operation',exact=True)).to_be_disabled()
+                            expect(backup.get_by_test_id('restore-overlay')).to_be_visible()
+                            backup.get_by_test_id('restore-dismiss').click()
+                            backup.get_by_role('button',name='Ход восстановления' if locale=='ru' else 'Recovery progress',exact=True).click()
                             page.reload(wait_until='domcontentloaded');expect(active).to_be_visible(timeout=20000)
                             model['native_deploy_run'].update(state='success',finished=ago(),deployment={'stage':'7'*32,'mode':'portable-applications','whole_system':False,'items':[{'id':'1'*24,'kind':'data','name':'/srv/app','state':'success'},{'id':'2'*24,'kind':'compose','name':'app','state':'success','running':1,'volumes':1}],'not_migrated':['systemd: custom.service'],'not_migrated_count':1,'selected_items_verified':2})
+                            expect(backup.get_by_test_id('restore-finished')).to_be_visible(timeout=20000)
+                            backup.get_by_test_id('restore-dismiss').click()
+                            expect(backup.get_by_test_id('restore-overlay')).to_have_count(0)
                             expect(active).to_have_count(0,timeout=20000);expect(backup.get_by_test_id('deployment-result')).to_be_visible(timeout=20000)
                             assert model['native_calls'].count('recovery-deploy-start')==1 and model['native_calls'].count('recovery-stage-start')==1
                             expect(backup.get_by_test_id('deployment-result')).to_contain_text('Перенесено по истории этой копии: 2' if locale=='ru' else 'Migrated in this recovery history: 2')

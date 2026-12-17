@@ -9,8 +9,8 @@ import {parseF10Filter,formatF10Filter,parseF10ECS,parseF10ReverseScope} from '.
 
 export function createLiteSettingsFields() {
   return {
-    defaultDNS:'', serviceListen:'192.168.10.1:55358', cacheSize:1,
-    allowedNetworks:'127.0.0.0/8,192.168.10.0/24',
+    defaultDNS:'', serviceListen:'', cacheSize:1,
+    allowedNetworks:'',
     p27RateLimit:0, p27RefuseAny:false, p27BogusIPs:'',
     p28Enabled:false, p28Mode:'sequential', p28Timeout:3000,
     p29Enabled:false, p29MinTTL:0, p29MaxTTL:0, p29Optimistic:false, p29Pending:'default', p29Concurrent:32,

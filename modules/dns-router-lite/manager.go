@@ -321,9 +321,20 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(405)
 			return
 		}
+		// Use the same managed bridge as the LAN gate, even for an empty draft.
+		v4, _, discoveryErr := GateCandidates()
 		m.mu.Lock()
-		defer m.mu.Unlock()
-		jsonResponse(w, 200, m.statusLocked())
+		status := m.statusLocked()
+		m.mu.Unlock()
+		if discoveryErr == nil {
+			if ip, network, err := net.ParseCIDR(v4); err == nil && ip.To4() != nil && ip.IsGlobalUnicast() {
+				status["lan_defaults"] = map[string]string{
+					"listen":  net.JoinHostPort(ip.String(), "55358"),
+					"network": network.String(),
+				}
+			}
+		}
+		jsonResponse(w, 200, status)
 		return
 	case "/v1/service/traces":
 		if r.Method != "GET" {

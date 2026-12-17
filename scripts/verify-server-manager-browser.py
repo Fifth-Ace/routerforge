@@ -326,7 +326,7 @@ def browser_test(build, chrome, work):
                 if action=='capabilities':
                     data={'schema':1,'configuration':1,'restic_available':bool(model.get('native_restic',False)),'direct_rff':1,'portable_rff':2,'portable_storage':1,'portable_ready':True,'sftp_management':1,'backup_lifecycle':int(model.get('native_lifecycle',True)),'full_server_capture':1,'recovery_jobs':int(model.get('native_recovery',False))}
                     if model.get('native_deploy'):data.update(recovery_deploy=1,recovery_environment=1)
-                    if model.get('native_shared'):data.update(shared_storage=1,dependency_install=1,dependency_available={'restic':bool(model.get('native_restic',False)),'rff':True,'smb':True,'nfs':True,'sftp':True})
+                    if model.get('native_shared'):data.update(shared_storage=1,dependency_install=1,dependency_available={'suite':bool(model.get('native_restic',False)),'restic':bool(model.get('native_restic',False)),'rff':True,'smb':True,'nfs':True,'sftp':True})
                 elif action=='shared-storage-list':
                     assert model.get('native_shared');data={'profiles':copy.deepcopy(model.get('common_profiles',[])),'sources':[{'id':'source-fixture','name':'Source VPS'}]}
                 elif action=='shared-storage-source':
@@ -337,8 +337,8 @@ def browser_test(build, chrome, work):
                     assert model.get('native_shared') and a=={'action':'shared-storage-connect','id':'common-fixture','profile':'ImportedNAS','path':'/Backups/DS1','initialize':False},a
                     data={'id':'ImportedNAS','format':'rff','backend':'sftp','repository':'sftp:rfs-fixture:/Backups/DS1','sftp':{'host':'nas.example','port':22022,'username':'fixture-user','auth':'password','fingerprint':'SHA256:'+'A'*43}};model['native_profiles'].append(copy.deepcopy(data))
                 elif action=='dependency-install':
-                    assert model.get('native_shared') and a=={'action':'dependency-install','name':'restic'},a
-                    model['native_run']={'id':'6'*32,'state':'running','operation':'dependency-install','profile':'restic','created':ago(),'log_tail':'PHASE: APT INSTALL restic'};data=copy.deepcopy(model['native_run'])
+                    assert model.get('native_shared') and a=={'action':'dependency-install','name':'suite'},a
+                    model['native_run']={'id':'6'*32,'state':'running','operation':'dependency-install','profile':'suite','created':ago(),'log_tail':'PHASE: APT INSTALL restic'};data=copy.deepcopy(model['native_run'])
                 elif action=='profiles':data=copy.deepcopy(model.get('native_profiles',[{'id':'native-rff','backend':'local','repository':'/srv/rff','format':'rff'}]))
                 elif action=='tasks':data=copy.deepcopy(model.get('native_tasks',[]))
                 elif action=='profile-update':
@@ -999,7 +999,7 @@ def browser_test(build, chrome, work):
                                 form.get_by_label('Каталог репозитория внутри NAS' if locale=='ru' else 'Repository directory within NAS',exact=True).fill('rfs-fixture')
                                 form.get_by_label('Пользователь SMB' if locale=='ru' else 'SMB username',exact=True).fill('fixture-user')
                                 form.get_by_label('Пароль SMB' if locale=='ru' else 'SMB password',exact=True).fill('fixture-smb')
-                                form.get_by_label('Пароль Restic' if locale=='ru' else 'Restic password',exact=True).fill('fixture-restic')
+                                form.get_by_label('Пароль хранилища' if locale=='ru' else 'Storage password',exact=True).fill('fixture-restic')
                                 form.get_by_label('Повтор пароля' if locale=='ru' else 'Repeat password',exact=True).fill('fixture-restic')
                                 form.locator('input[type=checkbox]').check()
                                 form.get_by_role('button',name='Подключить' if locale=='ru' else 'Connect',exact=True).click()
@@ -1258,13 +1258,19 @@ def browser_test(build, chrome, work):
                             deploy=backup.get_by_test_id('deploy-open');expect(deploy).to_be_enabled(timeout=20000);deploy.click()
                             dlg=backup.get_by_test_id('deployment-dialog');expect(dlg).to_be_visible(timeout=20000)
                             groups=dlg.get_by_test_id('deployment-group');expect(groups).to_have_count(8)
-                            for group in groups.all():group.locator('summary').click()
+                            for group in groups.all():
+                                header=group.locator(':scope > summary')
+                                expect(header).to_have_count(1)
+                                if group.get_attribute('open') is None:header.click()
+                                expect(group).to_have_js_property('open',True)
                             def deploy_checkbox(name):return dlg.locator('label[data-testid=deployment-item]').filter(has=page.get_by_text(name,exact=True)).locator('input[type=checkbox]')
                             expect(deploy_checkbox('db-permissions')).not_to_be_checked();expect(deploy_checkbox('vendor.list')).to_be_disabled();expect(deploy_checkbox('/srv/app')).to_be_checked();expect(deploy_checkbox('app')).to_be_checked();expect(deploy_checkbox('/opt/conflict')).to_be_disabled()
                             expect(deploy_checkbox('/var/www/html')).to_be_checked();expect(deploy_checkbox('standalone')).not_to_be_checked();expect(dlg.get_by_text('Сеть будет воссоздана как bridge' if locale=='ru' else 'Network will be reconstructed as a bridge',exact=False)).to_be_visible();deploy_checkbox('standalone').check();expect(deploy_checkbox('standalone')).to_be_checked();expect(deploy_checkbox('/etc/letsencrypt')).to_be_checked();expect(deploy_checkbox('/etc/cron.d/app')).not_to_be_checked()
                             deploy_checkbox('/etc/cron.d/app').check();expect(deploy_checkbox('/etc/cron.d/app')).to_be_checked()
                             mode=dlg.get_by_role('combobox',name='Режим восстановления' if locale=='ru' else 'Recovery mode',exact=True);expect(mode).to_have_value('selective');mode.select_option('environment');expect(deploy_checkbox('standalone')).not_to_be_checked();expect(deploy_checkbox('/etc/cron.d/app')).not_to_be_checked()
                             expect(dlg.get_by_text('jq',exact=True)).to_be_visible();expect(dlg.get_by_text('application',exact=True)).to_be_visible();expect(dlg.get_by_text('app.service',exact=True)).to_be_visible()
+                            dlg.get_by_test_id('rff-select-all').click();expect(dlg.get_by_test_id('deploy-start')).to_be_disabled();expect(deploy_checkbox('standalone')).to_be_checked();expect(deploy_checkbox('vendor.list')).not_to_be_checked()
+                            mode.select_option('environment')
                             mode.select_option('selective');expect(deploy_checkbox('/srv/app')).not_to_be_checked();deploy_checkbox('app').check();expect(deploy_checkbox('/srv/app')).to_be_checked()
                             dlg.get_by_test_id('deploy-start').click();expect(active).to_be_visible(timeout=20000)
                             expect(active.get_by_text('Восстановление данных' if locale=='ru' else 'Restoring data',exact=True).first).to_be_visible(timeout=20000)
@@ -1396,12 +1402,12 @@ def browser_test(build, chrome, work):
                             dlg.get_by_label('Имя профиля на этом сервере' if locale=='ru' else 'Profile ID on this server',exact=True).fill('ImportedNAS');dlg.get_by_test_id('shared-storage-connect').click();expect(dlg).to_have_count(0,timeout=20000)
                             expect(backup.get_by_text('ImportedNAS · SFTP',exact=True)).to_be_visible(timeout=20000)
                             # Install missing Restic from the same panel and reconcile after reload.
-                            components=backup.get_by_test_id('backup-dependencies');components.locator('summary').click();components.get_by_test_id('dependency-install-restic').click()
+                            components=backup.get_by_test_id('backup-dependencies');components.get_by_test_id('dependency-install-suite').click()
                             active=backup.get_by_test_id('backup-active-run');expect(active).to_be_visible(timeout=20000)
                             page.reload(wait_until='domcontentloaded');expect(active).to_be_visible(timeout=20000)
                             model['native_restic']=True;model['native_run'].update(state='success',finished=ago())
                             expect(active).to_have_count(0,timeout=20000)
-                            expect(backup.get_by_test_id('dependency-install-restic')).to_have_count(0,timeout=20000)
+                            expect(backup.get_by_test_id('dependency-install-suite')).to_have_count(0,timeout=20000)
                             assert model['native_calls'].count('dependency-install')==1
                             assert {'shared-storage-list','shared-storage-source','shared-storage-import','shared-storage-connect'}<=set(model['native_calls'])
                             print('W49E_SHARED_STORAGE_DEPENDENCY: PASS / '+locale,flush=True)

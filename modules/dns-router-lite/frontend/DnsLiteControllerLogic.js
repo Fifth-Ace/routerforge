@@ -517,7 +517,16 @@ if(page==='logs')refreshLogs().catch(e=>show('Журнал: '+e.message,'bad'));
         presentation.logUpdated=rfUi('Обновлено ',"Updated")+new Date().toLocaleTimeString('ru-RU',{hour12:false});
         renderLogs();
       }
-      async function load(){const version=draftVersion;const d=await api('config');if(draftVersion!==version)throw Error(rfUi('Черновик изменился во время загрузки. Полученный ответ не применён.',"The draft changed while loading. The received response was not applied."));if(!d.config||!d.revision||!Array.isArray(d.config.rules)||!Array.isArray(d.config.upstreams))throw Error(rfUi('Неверный формат конфигурации DNS',"Invalid DNS configuration format"));state.config=d.config;hydrateLiteSettings(settingsFields,d.config);ui.defaultSelection=settingsFields.defaultDNS;state.revision=d.revision;state.dirty=false;state.editing=null;state.editingList='__legacy__';state.editorBase=null;editorDraft.domains='';editorDraft.choices=[];editorDraft.selected='';syncEditorSnapshot();render();const initial=state.config.upstreams.find(u=>u.transport!=='native');if(initial)editList(initial.id);await refreshStatus();await refreshHealth().catch(()=>{});await Promise.all([refreshNativeDNS(),refreshLogs().catch(()=>{})]);show(rfUi('Настройки загружены. Можно менять DNS и списки.',"Settings loaded. You can edit DNS servers and lists."),'good');}
+      async function load(){const version=draftVersion;const d=await api('config');if(draftVersion!==version)throw Error(rfUi('Черновик изменился во время загрузки. Полученный ответ не применён.',"The draft changed while loading. The received response was not applied."));if(!d.config||!d.revision||!Array.isArray(d.config.rules)||!Array.isArray(d.config.upstreams))throw Error(rfUi('Неверный формат конфигурации DNS',"Invalid DNS configuration format"));state.config=d.config;hydrateLiteSettings(settingsFields,d.config);ui.defaultSelection=settingsFields.defaultDNS;state.revision=d.revision;state.dirty=false;state.editing=null;state.editingList='__legacy__';state.editorBase=null;editorDraft.domains='';editorDraft.choices=[];editorDraft.selected='';syncEditorSnapshot();render();const initial=state.config.upstreams.find(u=>u.transport!=='native');if(initial)editList(initial.id);await refreshStatus();
+        const lan=state.status?.lan_defaults;
+        if(version===draftVersion && !d.config.service?.listen && !settingsFields.serviceListen && lan?.listen && lan.network){
+          settingsFields.serviceListen=lan.listen;
+          if(!settingsFields.allowedNetworks && !Array.isArray(d.config.service?.allowed_networks)){
+            settingsFields.allowedNetworks='127.0.0.0/8,'+lan.network;
+          }
+          render();
+        }
+        await refreshHealth().catch(()=>{});await Promise.all([refreshNativeDNS(),refreshLogs().catch(()=>{})]);show(rfUi('Настройки загружены. Можно менять DNS и списки.',"Settings loaded. You can edit DNS servers and lists."),'good');}
       async function task(fn,refresh=true){if(state.busy)return;busy(true);try{await fn();}catch(e){show(e.message,'bad');}finally{try{if(refresh&&state.status){try{await refreshStatus();}catch(_){}}}finally{busy(false);}}}
       // Buttons, selects and log filters are Svelte-owned. This controller
       // exposes controller.commands only; it never installs a second DOM click listener.

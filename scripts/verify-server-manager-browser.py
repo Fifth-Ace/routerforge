@@ -1295,6 +1295,8 @@ def browser_test(build, chrome, work):
                             page.reload(wait_until='domcontentloaded');expect(active).to_be_visible(timeout=20000)
                             model['native_deploy_run'].update(state='success',finished=ago(),deployment={'stage':'7'*32,'mode':'portable-applications','whole_system':False,'items':[{'id':'1'*24,'kind':'data','name':'/srv/app','state':'success'},{'id':'2'*24,'kind':'compose','name':'app','state':'success','running':1,'volumes':1}],'not_migrated':['systemd: custom.service'],'not_migrated_count':1,'selected_items_verified':2})
                             expect(backup.get_by_test_id('restore-finished')).to_be_visible(timeout=20000)
+                            expect(backup.get_by_test_id('restore-finished')).to_contain_text('Готово с предупреждениями' if locale=='ru' else 'Completed with warnings')
+                            expect(backup.get_by_test_id('recovery-warnings')).to_contain_text('custom.service')
                             backup.get_by_test_id('restore-dismiss').click()
                             expect(backup.get_by_test_id('restore-overlay')).to_have_count(0)
                             expect(active).to_have_count(0,timeout=20000);expect(backup.get_by_test_id('deployment-result')).to_be_visible(timeout=20000)

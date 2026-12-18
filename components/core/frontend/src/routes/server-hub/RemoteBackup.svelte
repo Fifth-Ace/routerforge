@@ -30,7 +30,21 @@
   $: stageRuns=runs.filter(r=>r.operation==='recovery-deploy'&&deployStage&&r.snapshot===deployStage.id);
   $: latestDeploy=stageRuns[0];
   $: migratedCount=new Set(stageRuns.flatMap(r=>(r.deployment?.items||[]).filter(x=>x.state==='success'&&x.id).map(x=>x.id))).size;
-  function resultState(r){return r?.state==='failed'&&/^DEPLOY_PARTIAL \/ [1-9]/.test(r.error||'')?'partial':r?.state;}
+  function recoveryWarnings(r){
+    const d=r?.deployment;
+    if(!d)return [];
+    const warnings=new Set();
+    for(const name of d.prior_timer_warnings||[])warnings.add(name+' · '+tr('Ошибка службы таймера','Timer service failed'));
+    for(const x of d.unavailable||[])warnings.add(x.name+' · '+deployStateLabel(x.reason));
+    if(d.unavailable_count>d.unavailable?.length)warnings.add(tr('Ещё недоступно','More unavailable')+' · '+(d.unavailable_count-d.unavailable.length));
+    const notes=d.not_migrated||[];
+    const missing=notes.filter(x=>x.endsWith(' / DEPLOY_CLI_SOURCE_MISSING'));
+    if(missing.length)warnings.add(tr('Ссылки без файла в архиве','Links without a target in the archive')+' · '+missing.length);
+    for(const note of notes)if(!missing.includes(note))warnings.add(note);
+    if(d.not_migrated_count>notes.length)warnings.add(tr('Ещё пропущено','More skipped')+' · '+(d.not_migrated_count-notes.length));
+    return [...warnings];
+  }
+  function resultState(r){return r?.state==='success'&&recoveryWarnings(r).length?'warning': r?.state==='failed'&&/^DEPLOY_PARTIAL \/ [1-9]/.test(r.error||'')?'partial':r?.state;}
   function readableLog(raw){
     return String(raw||'').split(/\r?\n/).filter(line=>{
       try{return JSON.parse(line)?.message_type!=='rff_progress';}catch{return true;}
@@ -74,7 +88,7 @@
     deployStageId=stage;
     void openDeploy(false,stage);
   }
-  $: if(active&&tab==='recovery'&&restoreOpen&&restoreRow?.operation==='recovery-stage'&&restoreRow.state==='success'&&deployReady&&!waiting&&!deployForm&&preparedStages.some(r=>r.id===restoreRow.id)){
+  $: if(active&&tab==='recovery'&&restoreOpen&&restoreRow?.operation==='recovery-stage'&&resultState(restoreRow)==='success'&&deployReady&&!waiting&&!deployForm&&preparedStages.some(r=>r.id===restoreRow.id)){
     showSelection(restoreRow.id);
   }
   async function openDeploy(retry=false,requested=''){
@@ -428,7 +442,7 @@
   function lines(v){return [...new Set(v.split(/\r?\n/).map(x=>x.trim()).filter(Boolean))];}
   function modeLabel(v){return ({files:tr('Файлы и каталоги','Files and folders'),config:tr('Конфигурация ОС','OS configuration'),system:tr('Системный снимок (выбор дисков)','System snapshot (selected mounts)'),full:tr('Весь сервер (RFF)','Whole server (RFF)'),applications:tr('Приложения и базы данных','Applications and databases')})[v]||v;}
   function scheduleLabel(v){return ({manual:tr('Вручную','Manual'),hourly:tr('Каждый час','Hourly'),daily:tr('Ежедневно','Daily'),weekly:tr('Еженедельно','Weekly')})[v]||v;}
-  function stateLabel(v){return ({partial:tr('Восстановлено частично','Partially restored'),queued:tr('В очереди','Queued'),running:tr('Выполняется','Running'),success:tr('Готово','Completed'),failed:tr('Ошибка','Failed'),cancelled:tr('Отменено','Cancelled'),interrupted:tr('Прервано','Interrupted')})[v]||v;}
+  function stateLabel(v){return ({warning:tr('Готово с предупреждениями','Completed with warnings'),partial:tr('Восстановлено частично','Partially restored'),queued:tr('В очереди','Queued'),running:tr('Выполняется','Running'),success:tr('Готово','Completed'),failed:tr('Ошибка','Failed'),cancelled:tr('Отменено','Cancelled'),interrupted:tr('Прервано','Interrupted')})[v]||v;}
   function operationLabel(v){return ({backup:tr('Резервная копия','Backup'),check:tr('Проверка','Check'),restore:tr('Восстановление','Restore'),'portable-export':tr('Создание RFF','Create RFF'),'recovery-stage':tr('Подготовка восстановления','Prepare recovery'),'dependency-install':tr('Установка зависимости','Install dependency'),'recovery-deploy':tr('Восстановление приложений','Restore applications')})[v]||v;}
   function backendLabel(p){return p.nas?.backend==='smb'?'SMB':p.nas?.backend==='nfs'?'NFS':p.mount?'NAS':({local:tr('Локальное','Local'),s3:'S3',sftp:'SFTP'})[p.backend||'local'];}
   function date(v){if(!v)return '—';const d=new Date(v);return Number.isFinite(d.getTime())?d.toLocaleString(locale):'—';}
@@ -612,14 +626,15 @@
     {#if p.phases.length}
       <ol class="rb-stage-list" aria-label={tr('Этапы резервного копирования','Backup stages')}>
         {#each p.phases as phase,i}
-          {@const done=state==='success'||i<p.phases.indexOf(p.phase)}
+          {@const done=state==='success'||state==='warning'||i<p.phases.indexOf(p.phase)}
           {@const current=!done&&phase===p.phase}
-                    {@const warned=phase==='rotate'&&p.rotation_warnings>0}
+                    {@const warned=(phase==='rotate'&&p.rotation_warnings>0)||(phase==='deploy-verify'&&state==='warning')}
           <li class:rb-stage-done={done&&!warned} class:rb-stage-current={current} class:rb-stage-warn={warned} aria-current={current?'step':undefined}><span aria-hidden="true">{warned?'!':done?'✓':current?(activeStates.includes(state)?'●':'!'):'○'}</span><span>{rffPhaseLabel(phase)}</span><small>{warned?tr('Предупреждение','Warning'):done?tr('Готово','Done'):current?stateLabel(state):tr('Ожидает','Pending')}</small></li>
         {/each}
       </ol>
     {/if}
-    {#if state==='success'}<strong class="rb-good">{p.phases.includes('deploy-verify')?tr('Выбранные объекты перенесены','Selected items migrated'):p.phases.includes('recovery-extract')?tr('Архив проверен, файлы извлечены','Archive verified and files extracted'):tr('Архив сохранён и проверен','Archive saved and verified')}{#if Number.isFinite(p.archive_size)} · {bytes(p.archive_size)}{/if}</strong>{#if p.rotation_warnings>0}<small class="rb-warning">{tr('Есть предупреждения. Проверьте журнал перед удалением старых копий.','Review the warnings in the log before removing old backups.')}</small>{/if}
+    {#if state==='warning'}<strong class="rb-warning">{tr('Проверьте пропущенные объекты и службы','Review skipped items and services')}</strong>
+    {:else if state==='success'}<strong class="rb-good">{p.phases.includes('deploy-verify')?tr('Выбранные объекты перенесены','Selected items migrated'):p.phases.includes('recovery-extract')?tr('Архив проверен, файлы извлечены','Archive verified and files extracted'):tr('Архив сохранён и проверен','Archive saved and verified')}{#if Number.isFinite(p.archive_size)} · {bytes(p.archive_size)}{/if}</strong>{#if p.rotation_warnings>0}<small class="rb-warning">{tr('Есть предупреждения. Проверьте журнал перед удалением старых копий.','Review the warnings in the log before removing old backups.')}</small>{/if}
     {:else if activeStates.includes(state)}
       {#if measuredPercent(p)!==null}<progress max="100" value={measuredPercent(p)} aria-label={tr('Прогресс текущего этапа','Current stage progress')}></progress><small>{#if p.phase==='upload'}{tr('Размер файла на NAS','File size on NAS')}: {/if}{measuredPercent(p).toFixed(1)}% · {bytes(p.bytes_done)} / {bytes(p.total_bytes)}{#if p.rate_bytes>0} · {tr('средняя скорость','average speed')}: {bytes(p.rate_bytes)}/s{/if}</small>
       {:else}<progress aria-label={tr('Текущий этап выполняется','Current stage running')}></progress>
@@ -650,7 +665,7 @@
     <SettingsDialog title={operationLabel(restoreRow.operation)} {locale} close={dismissRestore}>
       <div class="rb-panel rb-restore-window" data-testid="restore-overlay">
         <div data-testid={running?'backup-active-run':'restore-finished'}>
-          <div class="rb-head" role="status"><strong class:rb-good={restoreRow.state==='success'} class:rb-warning={!running&&restoreRow.state!=='success'}>{stateLabel(resultState(restoreRow))}</strong><small>#{restoreRow.id.slice(0,8)}</small></div>
+          <div class="rb-head" role="status"><strong class:rb-good={resultState(restoreRow)==='success'} class:rb-warning={!running&&resultState(restoreRow)!=='success'}>{stateLabel(resultState(restoreRow))}</strong><small>#{restoreRow.id.slice(0,8)}</small></div>
           {#if rffRunProgress(restoreRow)}{@render rffProgress(rffRunProgress(restoreRow),resultState(restoreRow))}
           {:else if running}<progress aria-label={tr('Прогресс','Progress')}></progress>{/if}
           {#if running&&pollProblem}<small class="rb-warning">{pollProblem}</small>{/if}
@@ -658,6 +673,11 @@
           {#if !running&&restoreRow.deployment?.items}
             <p>{tr('Перенесено за этот запуск','Migrated this run')} · {restoreRow.deployment.items.filter(x=>x.state==='success').length} / {restoreRow.deployment.items.length}</p>
             {#each restoreRow.deployment.items.filter(x=>x.state==='failed') as x}<small>{x.name} · {x.error||stateLabel(x.state)}</small>{/each}
+          {/if}
+          {#if !running&&recoveryWarnings(restoreRow).length}
+            <details open data-testid="recovery-warnings"><summary>{tr('Требуют внимания','Needs attention')}</summary>
+              {#each recoveryWarnings(restoreRow) as warning}<div class="rb-warning">{warning}</div>{/each}
+            </details>
           {/if}
           {#if restoreRow.log_tail}<details><summary>{tr('Журнал','Log')}</summary><pre>{readableLog(restoreRow.log_tail)}</pre></details>{/if}
           {#if running&&restoreRow.operation==='recovery-stage'}<button class="button rb-stop" type="button" disabled={!!stoppingId||!allowed||stopUncertainId===restoreRow.id} onclick={()=>requestStop(restoreRow)}>{tr('Остановить операцию','Stop operation')}</button>{/if}
@@ -792,7 +812,7 @@
             <small>{caps?.recovery_environment===1?tr('Восстанавливаются поддерживаемые программы, данные, базы и службы. Целевая ОС не заменяется.','Restore supported applications, data, databases and services. Keep the target OS.'):tr('Переносятся выбранные каталоги и поддерживаемые Compose-проекты.','Selected directories and supported Compose projects are migrated.')}</small>
             <button type="button" class="button primary" data-testid="deploy-open" disabled={!deployReady} onclick={()=>openDeploy()}>{tr('Восстановить приложения и данные','Restore applications and data')}</button>
             </details>
-            {#if latestDeploy?.deployment}<div data-testid="deployment-result"><strong>{stateLabel(resultState(latestDeploy))}</strong><small>{tr('Перенесено по истории этой копии','Migrated in this recovery history')}: {migratedCount}</small>{#each latestDeploy.deployment.items||[] as item}<small>{item.name} · {stateLabel(item.state)}{item.error?' · '+item.error:''}{#if item.activation_pending} · {tr('Установлено, запуск не проверен','Installed, activation not verified')}{/if}{#if item.image_rebuilt} · {tr('Образ восстановлен из слоёв','Image rebuilt from layers')}{/if}{#if item.health_verified} · {tr('Состояние проверено','Status verified')}{/if}{#if item.schedule_installed} · {tr('Расписание установлено, выполнение не проверено','Schedule installed, execution not verified')}{/if}{#if item.kind==='certificates'&&item.state==='success'} · {tr('Проверено пар ключ/сертификат','Verified key/certificate pairs')}: {item.certificate_pairs_verified??0}{/if}{#if item.kind==='merge'&&item.state==='success'} · {tr('Добавлено объектов','Added entries')}: {item.added_entries??0} · {tr('Сохранено существующих','Existing preserved')}: {item.preserved_entries??0}{/if}</small>{#if item.kind==='merge'&&item.preserved_paths?.length}<details><summary>{tr('Сохранённые пути (первые 20)','Preserved paths (first 20)')}</summary>{#each item.preserved_paths as path}<small>{path}</small>{/each}</details>{/if}{/each}{#if latestDeploy.state==='failed'&&latestDeploy.deployment.items?.some(x=>x.state==='failed')}<button class="button" type="button" disabled={!deployReady} onclick={()=>openDeploy(true)}>{tr('Повторить неудачные','Retry failed items')}</button>{/if}{#if latestDeploy.error&&resultState(latestDeploy)!=='partial'}<p class="rb-warning">{backupError(latestDeploy.error)}</p>{/if}<small>{tr('Не является восстановлением всей ОС.','This is not whole-OS recovery.')}</small><button class="button" type="button" disabled={busy} onclick={()=>{tab='runs';void inspectRun(latestDeploy);}}>{tr('Журнал операции','Operation log')}</button></div>{/if}
+            {#if latestDeploy?.deployment}<div data-testid="deployment-result"><strong class:rb-warning={resultState(latestDeploy)==='warning'}>{stateLabel(resultState(latestDeploy))}</strong><small>{tr('Перенесено по истории этой копии','Migrated in this recovery history')}: {migratedCount}</small>{#each latestDeploy.deployment.items||[] as item}<small>{item.name} · {stateLabel(item.state)}{item.error?' · '+item.error:''}{#if item.activation_pending} · {tr('Установлено, запуск не проверен','Installed, activation not verified')}{/if}{#if item.image_rebuilt} · {tr('Образ восстановлен из слоёв','Image rebuilt from layers')}{/if}{#if item.health_verified} · {tr('Состояние проверено','Status verified')}{/if}{#if item.schedule_installed} · {tr('Расписание установлено, выполнение не проверено','Schedule installed, execution not verified')}{/if}{#if item.kind==='certificates'&&item.state==='success'} · {tr('Проверено пар ключ/сертификат','Verified key/certificate pairs')}: {item.certificate_pairs_verified??0}{/if}{#if item.kind==='merge'&&item.state==='success'} · {tr('Добавлено объектов','Added entries')}: {item.added_entries??0} · {tr('Сохранено существующих','Existing preserved')}: {item.preserved_entries??0}{/if}</small>{#if item.kind==='merge'&&item.preserved_paths?.length}<details><summary>{tr('Сохранённые пути (первые 20)','Preserved paths (first 20)')}</summary>{#each item.preserved_paths as path}<small>{path}</small>{/each}</details>{/if}{/each}{#if latestDeploy.state==='failed'&&latestDeploy.deployment.items?.some(x=>x.state==='failed')}<button class="button" type="button" disabled={!deployReady} onclick={()=>openDeploy(true)}>{tr('Повторить неудачные','Retry failed items')}</button>{/if}{#if latestDeploy.error&&resultState(latestDeploy)!=='partial'}<p class="rb-warning">{backupError(latestDeploy.error)}</p>{/if}<small>{tr('Не является восстановлением всей ОС.','This is not whole-OS recovery.')}</small><button class="button" type="button" disabled={busy} onclick={()=>{tab='runs';void inspectRun(latestDeploy);}}>{tr('Журнал операции','Operation log')}</button></div>{/if}
           </div>
           {/if}
           {#if deployForm}<SettingsDialog title={tr('Восстановление из RFF','Restore from RFF')} {locale} {busy} close={()=>{deployForm=null;deploySelected=[];}} error={problem}>
@@ -879,7 +899,7 @@
         {/if}
       {:else}
         <div class="rb-head"><strong>{tr('История операций','Operation history')}</strong><button class="button" type="button" disabled={busy} onclick={()=>transaction(s=>loadRuns(s))}>{tr('Обновить операции','Refresh operations')}</button></div>
-        {#each runs as r (r.id)}<div class="rb-panel"><div class="rb-head"><div><strong>{operationLabel(r.operation)} · {r.operation==='dependency-install'?'RFF':r.task?.id||r.profile}</strong><small>{date(r.created)} · {r.id.slice(0,8)}</small></div><span class:rb-good={r.state==='success'} class:rb-warning={['failed','interrupted'].includes(r.state)}>{stateLabel(resultState(r))}</span></div><div class="rb-actions"><button class="button" type="button" disabled={busy} onclick={()=>inspectRun(r)}>{tr('Сведения','Details')}</button>{#if activeStates.includes(r.state)}<button class="button" type="button" disabled={['dependency-install','recovery-deploy'].includes(r.operation)||!allowed||!!stoppingId||stopUncertainId===r.id} onclick={()=>requestStop(r)}>{tr('Отменить','Cancel')}</button>{/if}</div></div>{:else}<p class="rb-muted">{tr('Нет операций.','No operations.')}</p>{/each}
+        {#each runs as r (r.id)}<div class="rb-panel"><div class="rb-head"><div><strong>{operationLabel(r.operation)} · {r.operation==='dependency-install'?'RFF':r.task?.id||r.profile}</strong><small>{date(r.created)} · {r.id.slice(0,8)}</small></div><span class:rb-good={resultState(r)==='success'} class:rb-warning={['failed','interrupted','partial','warning'].includes(resultState(r))}>{stateLabel(resultState(r))}</span></div><div class="rb-actions"><button class="button" type="button" disabled={busy} onclick={()=>inspectRun(r)}>{tr('Сведения','Details')}</button>{#if activeStates.includes(r.state)}<button class="button" type="button" disabled={['dependency-install','recovery-deploy'].includes(r.operation)||!allowed||!!stoppingId||stopUncertainId===r.id} onclick={()=>requestStop(r)}>{tr('Отменить','Cancel')}</button>{/if}</div></div>{:else}<p class="rb-muted">{tr('Нет операций.','No operations.')}</p>{/each}
         {#if runDetail}<div class="rb-panel"><div class="rb-head"><strong>{tr('Сведения об операции','Operation details')} · {runDetail.id.slice(0,8)}</strong><span>{stateLabel(resultState(runDetail))}</span></div>{#if rffRunProgress(runDetail)}{#if runDetail.id!==activeRun?.id}{@render rffProgress(rffRunProgress(runDetail),resultState(runDetail))}{/if}{:else if runDetail.progress}<small>{bytes(runDetail.progress.bytes_done)} / {bytes(runDetail.progress.total_bytes)} · {runDetail.progress.files_done??'—'} / {runDetail.progress.total_files??'—'}</small>{/if}{#if runDetail.result_snapshot}<small>{tr('Снимок','Snapshot')}: {runDetail.result_snapshot}</small>{/if}{#if runDetail.result_archive}<small>RFF: {runDetail.result_archive} · {runDetail.storage}</small>{/if}{#if runDetail.result_target}<small>{runDetail.operation==='recovery-stage'?tr('Извлечено в','Extracted to'):tr('Восстановлено в','Restored to')}: {runDetail.result_target}</small>{/if}{#if runDetail.log_tail?.includes('DATABASE CAPTURE INCOMPLETE')}<p class="rb-warning">{tr('Часть баз могла остаться без отдельной копии. Предыдущие архивы сохранены.','Some databases may lack a dedicated backup. Previous archives retained.')}</p>{/if}{#if runDetail.error}<p class="rb-warning">{runDetail.error}</p>{/if}<details><summary>{tr('Журнал','Log')}</summary><pre>{readableLog(runDetail.log_tail)}</pre></details></div>{/if}
       {/if}
     {/if}

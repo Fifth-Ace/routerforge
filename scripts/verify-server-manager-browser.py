@@ -1233,35 +1233,36 @@ def browser_test(build, chrome, work):
                             backup.locator('nav.rb-tabs').get_by_role('button',name='Восстановление' if locale=='ru' else 'Recovery',exact=True).click()
                             unavailable=backup.get_by_test_id('recovery-update-required');expect(unavailable).to_be_visible(timeout=20000)
                             card=backup.get_by_test_id('recovery-archive');expect(card).to_have_count(1,timeout=20000)
-                            prepare=card.get_by_role('button',name='Подготовить восстановление' if locale=='ru' else 'Prepare recovery',exact=True)
+                            prepare=card.get_by_role('button')
                             expect(prepare).to_be_disabled();assert 'recovery-stage-start' not in model['native_calls']
-                            model['native_recovery']=True
+                            model['native_recovery']=True;model.update(native_deploy=True,native_deploy_run=None)
                             unavailable.get_by_role('button',name='Проверить после обновления' if locale=='ru' else 'Check after update',exact=True).click()
                             expect(unavailable).to_have_count(0,timeout=20000);expect(prepare).to_be_enabled(timeout=20000)
-                            prepare.click();dialog=backup.get_by_role('dialog');expect(dialog).to_be_visible()
-                            dialog.get_by_role('button',name='Начать подготовку' if locale=='ru' else 'Start preparation',exact=True).click()
+                            expect(prepare).to_have_text('Восстановить' if locale=='ru' else 'Restore')
+                            prepare.click()
                             active=backup.get_by_test_id('backup-active-run');expect(active).to_be_visible(timeout=20000)
                             expect(active.get_by_text('Извлечение файлов' if locale=='ru' else 'Extracting files',exact=True).first).to_be_visible(timeout=20000)
                             assert model['native_calls'].count('recovery-stage-start')==1
                             page.reload(wait_until='domcontentloaded');expect(backup).to_be_visible(timeout=20000)
                             expect(active).to_be_visible(timeout=20000)
                             model['native_run'].update(state='success',finished=ago(),result_target='/var/lib/routerforge-server/backup-engine/restores/rff-recovery-fixture/root',recovery={'archive':'e'*32,'source_os':{'ID':'ubuntu','VERSION_ID':'24.04'},'target_os':{'ID':'ubuntu','VERSION_ID':'26.04'},'source_host':'fixture-source','entries':100,'logical_bytes':1024,'database_dumps':0,'archive_sha256':'a'*64,'os_compatible':False,'stage':'/var/lib/routerforge-server/backup-engine/restores/rff-recovery-fixture/root','live_apply':False})
-                            expect(backup.get_by_test_id('restore-finished')).to_be_visible(timeout=20000)
-                            backup.get_by_test_id('restore-dismiss').click()
+                            auto=backup.get_by_test_id('deployment-dialog')
+                            expect(auto).to_be_visible(timeout=20000)
+                            assert 'recovery-deploy-start' not in model['native_calls']
+                            auto.get_by_role('button',name='Отмена' if locale=='ru' else 'Cancel',exact=True).click()
+                            expect(auto).to_have_count(0)
                             expect(backup.locator('nav.rb-tabs').get_by_role('button',name='Восстановление' if locale=='ru' else 'Recovery',exact=True)).to_have_attribute('aria-pressed','true')
-                            result=backup.get_by_test_id('recovery-result');expect(result.get_by_text('ubuntu 24.04',exact=True)).to_be_visible(timeout=20000)
+                            result=backup.get_by_test_id('recovery-result');result.locator(':scope > summary').click();expect(result.get_by_text('ubuntu 24.04',exact=True)).to_be_visible(timeout=20000)
                             expect(result.get_by_text('ubuntu 26.04',exact=True)).to_be_visible()
                             expect(result.get_by_text('Версии ОС различаются. Системные файлы нельзя применять напрямую.' if locale=='ru' else 'OS versions differ. System files cannot be applied directly.',exact=True)).to_be_visible()
-                            expect(backup.get_by_role('button',name='Восстановить сервер' if locale=='ru' else 'Restore server',exact=True)).to_be_disabled()
+                            expect(backup.get_by_role('button',name='Восстановить сервер' if locale=='ru' else 'Restore server',exact=True)).to_have_count(0)
+                            expect(prepare).to_be_enabled()
                             expect(active).to_have_count(0,timeout=20000)
                             assert model['native_calls'].count('recovery-stage-start')==1
                             page.screenshot(path=str(work/f'recovery-stage-{locale}.png'),full_page=True)
                             print('W49D_WEB_RECOVERY_STAGE: PASS / '+locale,flush=True)
-                            # Deploy from the previously completed stage, with no NAS request to start.
-                            model.update(native_deploy=True,native_deploy_run=None)
-                            backup.locator(':scope > header.rb-head').get_by_role('button',name='Обновить' if locale=='ru' else 'Refresh',exact=True).click()
                             model['hold_plan']=True
-                            deploy=backup.get_by_test_id('deploy-open');expect(deploy).to_be_enabled(timeout=20000);deploy.click()
+                            expect(prepare).to_be_enabled(timeout=20000);prepare.click()
                             expect(backup.get_by_test_id('restore-wait')).to_be_visible(timeout=3000)
                             for _ in range(100):
                                 if model.get('held_plan'):break

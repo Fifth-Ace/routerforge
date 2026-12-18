@@ -65,9 +65,21 @@
   $: restoreRow=watched||restoreLast;
   function awgLabel(action){return action==='amneziawg-dkms'?tr('Установить amneziawg-dkms и загрузить модуль','Install amneziawg-dkms and load module'):tr('Загрузить модуль AmneziaWG','Load AmneziaWG module');}
   function dismissRestore(){restoreOpen=false;}
-  async function openDeploy(retry=false){
+  function preparedFor(item,stages){
+    return stages.find(r=>r.storage===item.storage&&r.snapshot===item.id&&r.recovery.archive===item.id&&(!item.sha256||r.recovery.archive_sha256===item.sha256));
+  }
+  function showSelection(stage){
+    if(!deployReady||waiting||busy)return;
+    restoreOpen=false;
+    deployStageId=stage;
+    void openDeploy(false,stage);
+  }
+  $: if(active&&tab==='recovery'&&restoreOpen&&restoreRow?.operation==='recovery-stage'&&restoreRow.state==='success'&&deployReady&&!waiting&&!deployForm&&preparedStages.some(r=>r.id===restoreRow.id)){
+    showSelection(restoreRow.id);
+  }
+  async function openDeploy(retry=false,requested=''){
     if(!deployReady||busy||waiting)return;
-    const stage=deployStage.id;
+    const stage=requested||deployStage.id;
     waitForRestore('plan');
     await transaction(async signal=>{
       const p=await rpc({action:'recovery-deploy-plan',stage},signal);
@@ -221,7 +233,12 @@
   async function loadPortable(signal){const storage=portableStorage;const rows=list(await rpc({action:'portable-list',storage},signal),x=>x&&runPattern.test(x.id)&&Number.isSafeInteger(x.bytes)&&x.bytes>0&&x.snapshot&&x.format&&x.storage===storage);if(!signal.aborted&&storage===portableStorage)portable=rows;}
   function choosePortableStorage(value){portableStorage=value;portable=[];if(portableAvailable)void transaction(loadPortable);}
   function fullRecoveryArchive(item){return item?.snapshot?.type==='server-direct-backup-v1'&&Array.isArray(item.snapshot.paths)&&item.snapshot.paths.includes('/');}
-  function openRecovery(item){if(!recoveryState.enabled||!fullRecoveryArchive(item)||item.storage!==portableStorage)return;problem='';recoveryItem=item;recoveryKey='';}
+  function openRecovery(item){if(!recoveryState.enabled||!fullRecoveryArchive(item)||item.storage!==portableStorage)return;problem='';
+    const prepared=preparedFor(item,preparedStages);
+    if(prepared&&native&&caps?.recovery_deploy===1){showSelection(prepared.id);return;}
+    recoveryItem=item;recoveryKey='';
+    if(!item.format.encrypted&&native&&caps?.recovery_deploy===1)void submitRecovery();
+  }
   function closeRecovery(){recoveryItem=null;recoveryKey='';}
   async function submitRecovery(){
     if(busy||waiting||!recoveryItem||!recoveryState.enabled||recoveryItem.storage!==portableStorage||!fullRecoveryArchive(recoveryItem))return;
@@ -621,7 +638,7 @@
       <div class="rb-panel" data-testid="restore-wait" role="status">
         {#if problem}<strong class="rb-warning">{problem}</strong>
         {:else}
-          <strong>{waiting==='plan'?tr('Проверяем копию и зависимости на сервере…','Checking backup and server dependencies…'):tr('Запускаем восстановление…','Starting recovery…')}</strong>
+          <strong>{waiting==='plan'?tr('Проверяем копию и зависимости на сервере…','Checking backup and server dependencies…'):waiting==='stage'?tr('Открываем архив…','Opening backup…'):tr('Запускаем восстановление…','Starting recovery…')}</strong>
           <progress aria-label={tr('Ожидание сервера','Waiting for server')}></progress>
           <small>{elapsed(waitSecs)}</small>
         {/if}
@@ -661,13 +678,13 @@
       <label class="rb-check"><input type="checkbox" name="encrypted" bind:checked={portableEncrypted}/>{tr('Шифрование AES-256-GCM','AES-256-GCM encryption')}</label>
       {#if portableEncrypted}<label>{tr('Ключ (64 шестнадцатеричных символа)','Key (64 hexadecimal characters)')}<input class="rfu-control" type="text" name="key" autocomplete="off" spellcheck="false" bind:value={portableKey}/></label>{#if portableForm.snapshot}<button class="button" type="button" onclick={generatePortableKey}>{tr('Создать ключ','Generate key')}</button><small>{tr('Скопируйте ключ в безопасное место до создания архива.','Save the key securely before creating the archive.')}</small>{/if}{/if}
       <div class="rb-actions"><button class="button primary" type="submit" disabled={busy} onclick={e=>{e.preventDefault();void submitPortable(e.currentTarget.form);}}>{tr('Продолжить','Continue')}</button><button class="button" type="button" onclick={()=>{portableForm=null;portableKey='';}}>{tr('Отмена','Cancel')}</button></div></form></SettingsDialog>{/if}
-    {#if recoveryItem}<SettingsDialog title={tr('Подготовить восстановление','Prepare recovery')} {locale} {busy} close={closeRecovery} error={problem}>
+    {#if recoveryItem}<SettingsDialog title={tr('Восстановление из RFF','Restore from RFF')} {locale} {busy} close={closeRecovery} error={problem}>
       <form class="rb-panel rb-form" autocomplete="off" onsubmit={e=>{e.preventDefault();void submitRecovery();}}>
         <strong>{recoveryItem.task_id||'FULL'} · {date(recoveryItem.snapshot.time)} · {bytes(recoveryItem.bytes)}</strong>
         <small>{recoveryItem.id} · {portableStores.find(p=>p.id===recoveryItem.storage)?.label||recoveryItem.storage}</small>
         <p>{tr('Архив будет проверен и извлечён на выбранном VPS в отдельный каталог. Работающая ОС, сеть, загрузчик и архив на NAS не изменяются.','The archive will be verified and extracted into a separate directory on the selected VPS. The running OS, network, bootloader and NAS archive are not changed.')}</p>
         {#if recoveryItem.format.encrypted}<label>{tr('Ключ RFF','RFF key')}<input class="rfu-control" type="password" autocomplete="off" spellcheck="false" bind:value={recoveryKey} required/></label>{/if}
-        <div class="rb-actions"><button class="button primary" type="submit" disabled={!recoveryState.enabled}>{tr('Начать подготовку','Start preparation')}</button><button class="button" type="button" onclick={closeRecovery}>{tr('Отмена','Cancel')}</button></div>
+        <div class="rb-actions"><button class="button primary" type="submit" disabled={!recoveryState.enabled}>{tr('Продолжить','Continue')}</button><button class="button" type="button" onclick={closeRecovery}>{tr('Отмена','Cancel')}</button></div>
       </form>
     </SettingsDialog>{/if}
     {#if !caps}<p class="rb-muted">{busy?tr('Проверяем возможности сервера…','Checking server capabilities…'):tr('Backup Engine недоступен. Требуется совместимая версия RouterForge Server.','Backup Engine unavailable. A compatible RouterForge Server is required.')}</p>
@@ -744,14 +761,14 @@
         <div class="rb-head"><strong>{tr('Переносимые архивы','Portable archives')}</strong><div class="rb-actions"><button class="button" type="button" disabled={busy} onclick={()=>transaction(loadPortable)}>{tr('Обновить','Refresh')}</button><button class="button primary" type="button" disabled={!allowed||busy||uncertain||!!activeRun||!caps.portable_ready} onclick={()=>openPortable()}>{tr('Импортировать RFF','Import RFF')}</button></div></div>
         <label>{tr('Хранилище архивов','Archive storage')} <select class="rfu-control" aria-label={tr('Хранилище архивов','Archive storage')} value={portableStorage} disabled={busy} onchange={e=>choosePortableStorage(e.currentTarget.value)}>{#each portableStores as store}<option value={store.id}>{store.label}</option>{/each}</select></label>
         {#if !caps.portable_ready}<p class="rb-warning">{tr('Установите зависимости в RFS → Резервное копирование → RFF.','Install dependencies in RFS → Backup Center → RFF.')}</p>{/if}
-        {#each portable as item (item.id)}<div class="rb-panel"><div class="rb-head"><div><strong>{date(item.snapshot.time)} · RFF V2</strong><small>{bytes(item.bytes)} · {item.format.profile} · {item.format.encrypted?'AES-256-GCM':'SHA256'}</small><small>{item.id}</small></div><button class="button" type="button" disabled={busy||!allowed} onclick={()=>savePortable(item)}>{tr('Скачать на компьютер','Download to computer')}</button>{#if fullRecoveryArchive(item)}<button class="button" type="button" disabled={!recoveryState.enabled} title={featureReason(recoveryState.reason,tr)} onclick={()=>{tab='recovery';openRecovery(item);}}>{tr('Подготовить восстановление','Prepare recovery')}</button>{/if}{#if item.owned}<button class="button" type="button" disabled={!canAct||!!activeRun} onclick={()=>confirmAction({action:item.pinned?'rff-unpin':'rff-pin',storage:item.storage,id:item.id},item.pinned?tr('Снять закрепление','Unpin archive'):tr('Закрепить архив','Pin archive'))}>{item.pinned?tr('Снять закрепление','Unpin'):tr('Закрепить','Pin')}</button><button class="button" type="button" disabled={!canAct||!!activeRun||item.pinned} onclick={()=>confirmAction({action:'rff-delete',storage:item.storage,id:item.id},tr('Удалить архив','Delete archive')+' '+item.id)}>{tr('Удалить','Delete')}</button>{/if}</div></div>{:else}<p class="rb-muted">{tr('Нет архивов. Создайте RFF из снимка или импортируйте файл.','No archives. Create an RFF from a snapshot or import a file.')}</p>{/each}
+        {#each portable as item (item.id)}<div class="rb-panel"><div class="rb-head"><div><strong>{date(item.snapshot.time)} · RFF V2</strong><small>{bytes(item.bytes)} · {item.format.profile} · {item.format.encrypted?'AES-256-GCM':'SHA256'}</small><small>{item.id}</small></div><button class="button" type="button" disabled={busy||!allowed} onclick={()=>savePortable(item)}>{tr('Скачать на компьютер','Download to computer')}</button>{#if fullRecoveryArchive(item)}<button class="button" type="button" disabled={!recoveryState.enabled} title={featureReason(recoveryState.reason,tr)} onclick={()=>{tab='recovery';openRecovery(item);}}>{native&&caps?.recovery_deploy===1?tr('Восстановить','Restore'):tr('Подготовить восстановление','Prepare recovery')}</button>{/if}{#if item.owned}<button class="button" type="button" disabled={!canAct||!!activeRun} onclick={()=>confirmAction({action:item.pinned?'rff-unpin':'rff-pin',storage:item.storage,id:item.id},item.pinned?tr('Снять закрепление','Unpin archive'):tr('Закрепить архив','Pin archive'))}>{item.pinned?tr('Снять закрепление','Unpin'):tr('Закрепить','Pin')}</button><button class="button" type="button" disabled={!canAct||!!activeRun||item.pinned} onclick={()=>confirmAction({action:'rff-delete',storage:item.storage,id:item.id},tr('Удалить архив','Delete archive')+' '+item.id)}>{tr('Удалить','Delete')}</button>{/if}</div></div>{:else}<p class="rb-muted">{tr('Нет архивов. Создайте RFF из снимка или импортируйте файл.','No archives. Create an RFF from a snapshot or import a file.')}</p>{/each}
       {:else if tab==='recovery'}
-        <div class="rb-head"><div><strong>{tr('Восстановление сервера','Server recovery')}</strong><small>{tr('Выберите полный архив RFF на подключённом хранилище.','Choose a whole-server RFF archive from connected storage.')}</small></div><div class="rb-actions"><button class="button" type="button" disabled={busy} onclick={()=>chooseTab('profiles')}>{tr('Хранилища','Storage')}</button><button class="button" type="button" disabled={busy||!portableAvailable} onclick={()=>transaction(loadPortable)}>{tr('Обновить архивы','Refresh archives')}</button></div></div>
+        <div class="rb-head"><div><strong>{tr('Восстановление сервера','Server recovery')}</strong><small>{tr('Выберите архив. Перед восстановлением можно выбрать приложения и данные.','Choose a backup, then select the applications and data to restore.')}</small></div><div class="rb-actions"><button class="button" type="button" disabled={busy} onclick={()=>chooseTab('profiles')}>{tr('Хранилища','Storage')}</button><button class="button" type="button" disabled={busy||!portableAvailable} onclick={()=>transaction(loadPortable)}>{tr('Обновить архивы','Refresh archives')}</button></div></div>
         {#if !recoveryAvailable}<div class="rb-availability" role="status" data-testid="recovery-update-required"><div><strong>{tr('Требуется обновление RouterForge Server','RouterForge Server update required')}</strong><small>{tr('Для фонового восстановления через интерфейс обновите RFS.','Update RFS for background recovery from the UI.')}</small><code>rfs self-update</code></div><button class="button" type="button" disabled={busy} onclick={refresh}>{tr('Проверить после обновления','Check after update')}</button></div>{/if}
         {#if recoveryAvailable&&!caps.portable_ready}<p class="rb-warning">{tr('Для RFF необходимы zstd и python3-cryptography на сервере.','RFF requires zstd and python3-cryptography on the server.')}</p>{/if}
         <label>{tr('Хранилище архивов','Archive storage')} <select class="rfu-control" aria-label={tr('Хранилище архивов','Archive storage')} value={portableStorage} disabled={busy||!portableAvailable} onchange={e=>choosePortableStorage(e.currentTarget.value)}>{#each portableStores as store}<option value={store.id}>{store.label}</option>{/each}</select></label>
         {#if recoveryRun}
-          <div class="rb-panel" data-testid="recovery-result">
+          <details class="rb-panel" data-testid="recovery-result"><summary>{tr('Сведения об архиве','Archive details')}</summary>
             <div class="rb-head"><strong>{tr('Подготовка восстановления','Prepare recovery')}</strong><span class:rb-good={recoveryRun.state==='success'}>{stateLabel(recoveryRun.state)}</span></div>
             <small>{recoveryRun.snapshot} · {date(recoveryRun.created)}</small>
             {#if recoveryRun.state==='success'&&recoveryRun.recovery}
@@ -761,19 +778,23 @@
               <details><summary>{tr('Подробности','Details')}</summary><small>SHA-256: {recoveryRun.recovery.archive_sha256}</small><small>{tr('Каталог подготовки','Staging directory')}: {recoveryRun.recovery.stage}</small></details>
             {:else if recoveryRun.error}<p class="rb-warning">{backupError(recoveryRun.error)}</p>{/if}
             <button class="button" type="button" disabled={busy} onclick={()=>{tab='runs';void inspectRun(recoveryRun);}}>{tr('Журнал операции','Operation log')}</button>
-          </div>
+          </details>
         {/if}
         {#each portable.filter(fullRecoveryArchive) as item (item.id)}
-          <div class="rb-panel" data-testid="recovery-archive"><div class="rb-head"><div><strong>{item.task_id||'FULL'} · {date(item.snapshot.time)}</strong><small>{bytes(item.bytes)} · RFF V2 · {item.format.encrypted?'AES-256-GCM':'SHA256'}</small><small>{item.id}</small></div><button class="button primary" type="button" disabled={!recoveryState.enabled} title={featureReason(recoveryState.reason,tr)} onclick={()=>openRecovery(item)}>{tr('Подготовить восстановление','Prepare recovery')}</button></div></div>
+          <div class="rb-panel" data-testid="recovery-archive"><div class="rb-head"><div><strong>{item.task_id||'FULL'} · {date(item.snapshot.time)}</strong><small>{bytes(item.bytes)} · RFF V2 · {item.format.encrypted?'AES-256-GCM':'SHA256'}</small><small>{item.id}</small></div><button class="button primary" type="button" disabled={!recoveryState.enabled} title={featureReason(recoveryState.reason,tr)} onclick={()=>openRecovery(item)}>{native&&caps?.recovery_deploy===1?tr('Восстановить','Restore'):tr('Подготовить восстановление','Prepare recovery')}</button></div></div>
         {:else}<p class="rb-muted">{tr('Нет полных архивов. Подключите NAS в разделе «Хранилища» или выберите другое хранилище.','No whole-server archives. Connect NAS in Storage or select another storage.')}</p>{/each}
         {#if caps?.recovery_deploy===1&&native}
+          {#if preparedStages.length}
           <div class="rb-panel" data-testid="recovery-deployment">
+            <details><summary>{tr('Ранее извлечённые копии','Previously extracted backups')}</summary>
             <div class="rb-head"><div><strong>{tr('Восстановление приложений и данных','Restore applications and data')}</strong><small>{tr('Из готовой копии, без повторного скачивания. Целевая ОС и доступ RFS сохраняются.','From the prepared copy, without downloading again. Keep the target OS and RFS access.')}</small></div></div>
             {#if preparedStages.length}<label>{tr('Подготовленная копия','Prepared copy')}<select class="rfu-control" aria-label={tr('Подготовленная копия','Prepared copy')} value={deployStage?.id||''} disabled={busy||!!activeRun} onchange={e=>deployStageId=e.currentTarget.value}>{#each preparedStages as row}<option value={row.id}>{date(row.created)} · {row.recovery.source_host||row.id.slice(0,8)}</option>{/each}</select></label>{/if}
             <small>{caps?.recovery_environment===1?tr('Восстанавливаются поддерживаемые программы, данные, базы и службы. Целевая ОС не заменяется.','Restore supported applications, data, databases and services. Keep the target OS.'):tr('Переносятся выбранные каталоги и поддерживаемые Compose-проекты.','Selected directories and supported Compose projects are migrated.')}</small>
             <button type="button" class="button primary" data-testid="deploy-open" disabled={!deployReady} onclick={()=>openDeploy()}>{tr('Восстановить приложения и данные','Restore applications and data')}</button>
+            </details>
             {#if latestDeploy?.deployment}<div data-testid="deployment-result"><strong>{stateLabel(resultState(latestDeploy))}</strong><small>{tr('Перенесено по истории этой копии','Migrated in this recovery history')}: {migratedCount}</small>{#each latestDeploy.deployment.items||[] as item}<small>{item.name} · {stateLabel(item.state)}{item.error?' · '+item.error:''}{#if item.activation_pending} · {tr('Установлено, запуск не проверен','Installed, activation not verified')}{/if}{#if item.image_rebuilt} · {tr('Образ восстановлен из слоёв','Image rebuilt from layers')}{/if}{#if item.health_verified} · {tr('Состояние проверено','Status verified')}{/if}{#if item.schedule_installed} · {tr('Расписание установлено, выполнение не проверено','Schedule installed, execution not verified')}{/if}{#if item.kind==='certificates'&&item.state==='success'} · {tr('Проверено пар ключ/сертификат','Verified key/certificate pairs')}: {item.certificate_pairs_verified??0}{/if}{#if item.kind==='merge'&&item.state==='success'} · {tr('Добавлено объектов','Added entries')}: {item.added_entries??0} · {tr('Сохранено существующих','Existing preserved')}: {item.preserved_entries??0}{/if}</small>{#if item.kind==='merge'&&item.preserved_paths?.length}<details><summary>{tr('Сохранённые пути (первые 20)','Preserved paths (first 20)')}</summary>{#each item.preserved_paths as path}<small>{path}</small>{/each}</details>{/if}{/each}{#if latestDeploy.state==='failed'&&latestDeploy.deployment.items?.some(x=>x.state==='failed')}<button class="button" type="button" disabled={!deployReady} onclick={()=>openDeploy(true)}>{tr('Повторить неудачные','Retry failed items')}</button>{/if}{#if latestDeploy.error&&resultState(latestDeploy)!=='partial'}<p class="rb-warning">{backupError(latestDeploy.error)}</p>{/if}<small>{tr('Не является восстановлением всей ОС.','This is not whole-OS recovery.')}</small><button class="button" type="button" disabled={busy} onclick={()=>{tab='runs';void inspectRun(latestDeploy);}}>{tr('Журнал операции','Operation log')}</button></div>{/if}
           </div>
+          {/if}
           {#if deployForm}<SettingsDialog title={tr('Восстановление из RFF','Restore from RFF')} {locale} {busy} close={()=>{deployForm=null;deploySelected=[];}} error={problem}>
             <div class="rb-panel" data-testid="deployment-dialog">
               <small>{recoveryOS(deployForm.source_os)} → {recoveryOS(deployForm.target_os)}</small>

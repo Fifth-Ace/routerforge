@@ -40,7 +40,7 @@
     const notes=d.not_migrated||[];
     const missing=notes.filter(x=>x.endsWith(' / DEPLOY_CLI_SOURCE_MISSING'));
     if(missing.length)warnings.add(tr('Ссылки без файла в архиве','Links without a target in the archive')+' · '+missing.length);
-    for(const note of notes)if(!missing.includes(note))warnings.add(note);
+    for(const note of notes)if(!missing.includes(note))warnings.add(note.replace('RFF / live_changes / ',tr('Изменились во время копирования · ','Changed during backup · ')).replace('RFF / sparse_excluded / ',tr('Большие разреженные файлы без индивидуального хеша · ','Large sparse files without individual hashes · ')));
     if(d.not_migrated_count>notes.length)warnings.add(tr('Ещё пропущено','More skipped')+' · '+(d.not_migrated_count-notes.length));
     return [...warnings];
   }
@@ -52,6 +52,10 @@
   }
   $: deployReady=allowed&&native&&caps?.recovery_deploy===1&&!busy&&!activeRun&&!uncertain&&!!deployStage;
   function deployStateLabel(v){const labels={
+    DEPLOY_DKMS_VERSION_AMBIGUOUS:tr('Несколько версий AmneziaWG. Нужна новая копия с версией ядра.','Multiple AmneziaWG versions. Create a new backup with kernel metadata.'),
+    DEPLOY_DKMS_SOURCE_MISSING:tr('В копии нет исходников установленного модуля','Module sources missing from backup'),
+    DEPLOY_DKMS_SOURCE_INCOMPLETE:tr('Исходники модуля неполные','Incomplete module sources'),
+    DEPLOY_DKMS_PLATFORM_MISMATCH:tr('Дистрибутив или архитектура отличаются','Distribution or architecture differs'),
     DEPLOY_AWG_MODULE_REQUIRED:tr('Нужен модуль AmneziaWG. Проверьте заголовки ядра и доступность amneziawg-dkms','AmneziaWG required. Check kernel headers and amneziawg-dkms availability'),
     DEPLOY_BIND_SOURCE_MISSING:tr('Не найден файл для подключения. Проверьте путь в исходной копии','Mount source is missing from the backup'),
     IPSET_INPUT_MISSING:tr('Нет /etc/ipset.conf на сервере и в копии','Missing /etc/ipset.conf on server and in backup'),
@@ -77,7 +81,7 @@
   $: watched=runs.find(x=>x.id===watchId);
   $: if(watched)restoreLast=watched;
   $: restoreRow=watched||restoreLast;
-  function awgLabel(action){return action==='amneziawg-dkms'?tr('Установить amneziawg-dkms и загрузить модуль','Install amneziawg-dkms and load module'):tr('Загрузить модуль AmneziaWG','Load AmneziaWG module');}
+  function awgLabel(action){return action==='archive-dkms'?tr('Собрать и загрузить AmneziaWG для текущего ядра. Сценарий сборки из копии выполнится от root.','Build and load AmneziaWG for this kernel. The backup build script runs as root.'):action==='amneziawg-dkms'?tr('Установить amneziawg-dkms и загрузить модуль','Install amneziawg-dkms and load module'):tr('Загрузить модуль AmneziaWG','Load AmneziaWG module');}
   function dismissRestore(){restoreOpen=false;}
   function preparedFor(item,stages){
     return stages.find(r=>r.storage===item.storage&&r.snapshot===item.id&&r.recovery.archive===item.id&&(!item.sha256||r.recovery.archive_sha256===item.sha256));
@@ -623,6 +627,7 @@
 {#snippet rffProgress(p,state)}
   <div class="rb-rff-progress" data-testid="rff-phase-progress">
     <div class="rb-head"><strong>{p.phases.length?`${p.phases.indexOf(p.phase)+1}/${p.phases.length} · `:''}{rffPhaseLabel(p.phase)}</strong>{#if Number.isFinite(p.phase_seconds)}<small>{tr('Время этапа','Stage time')}: {elapsed(p.phase_seconds)}{#if Number.isFinite(p.run_seconds)} · {tr('Всего','Total')}: {elapsed(p.run_seconds)}{/if}</small>{/if}</div>
+    {#if p.integrity_warnings>0}<small class="rb-warning">{tr('Без подтверждённого совпадения с исходником','Source match unconfirmed')} · {p.integrity_warnings}</small>{/if}
     {#if p.phases.length}
       <ol class="rb-stage-list" aria-label={tr('Этапы резервного копирования','Backup stages')}>
         {#each p.phases as phase,i}

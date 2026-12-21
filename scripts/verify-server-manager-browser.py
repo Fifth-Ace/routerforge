@@ -325,7 +325,7 @@ def browser_test(build, chrome, work):
                 a=request['request'];action=a['action'];model['native_calls'].append(action)
                 if action=='capabilities':
                     data={'schema':1,'configuration':1,'restic_available':bool(model.get('native_restic',False)),'direct_rff':1,'portable_rff':2,'portable_storage':1,'portable_ready':True,'sftp_management':1,'backup_lifecycle':int(model.get('native_lifecycle',True)),'full_server_capture':1,'recovery_jobs':int(model.get('native_recovery',False))}
-                    if model.get('native_deploy'):data.update(recovery_deploy=1,recovery_environment=1)
+                    if model.get('native_deploy'):data.update(recovery_deploy=1,recovery_environment=1,recovery_cleanup=1)
                     if model.get('native_shared'):data.update(shared_storage=1,dependency_install=1,dependency_available={'suite':bool(model.get('native_restic',False)),'restic':bool(model.get('native_restic',False)),'rff':True,'smb':True,'nfs':True,'sftp':True})
                 elif action=='shared-storage-list':
                     assert model.get('native_shared');data={'profiles':copy.deepcopy(model.get('common_profiles',[])),'sources':[{'id':'source-fixture','name':'Source VPS'}]}
@@ -1242,6 +1242,13 @@ def browser_test(build, chrome, work):
                             prepare.click()
                             active=backup.get_by_test_id('backup-active-run');expect(active).to_be_visible(timeout=20000)
                             expect(active.get_by_text('Извлечение файлов' if locale=='ru' else 'Extracting files',exact=True).first).to_be_visible(timeout=20000)
+                            model['native_run']['progress'].update(detail_steps=True,step='recovery-check-files',files_done=25,total_files=100,phase_seconds=10)
+                            expect(active.get_by_test_id('rff-estimate')).to_contain_text('00:30',timeout=20000)
+                            expect(active).to_contain_text('25 / 100')
+                            model['native_run']['progress'].update(files_done=100)
+                            expect(active).to_contain_text('99.9%',timeout=20000)
+                            model['native_run']['progress'].update(step='recovery-finish')
+                            expect(active.locator('[aria-current=step]')).to_contain_text('Подготовка баз данных' if locale=='ru' else 'Preparing databases',timeout=20000)
                             assert model['native_calls'].count('recovery-stage-start')==1
                             page.reload(wait_until='domcontentloaded');expect(backup).to_be_visible(timeout=20000)
                             expect(active).to_be_visible(timeout=20000)
@@ -1261,6 +1268,13 @@ def browser_test(build, chrome, work):
                             assert model['native_calls'].count('recovery-stage-start')==1
                             page.screenshot(path=str(work/f'recovery-stage-{locale}.png'),full_page=True)
                             print('W49D_WEB_RECOVERY_STAGE: PASS / '+locale,flush=True)
+                            staged=backup.get_by_test_id('recovery-deployment')
+                            staged.locator('details > summary').first.click()
+                            staged.get_by_role('button',name='Освободить место на VPS' if locale=='ru' else 'Free space on VPS',exact=True).click()
+                            expect(staged.get_by_role('button',name='Удалить распаковку' if locale=='ru' else 'Remove extracted files',exact=True)).to_be_visible()
+                            staged.get_by_role('button',name='Отмена' if locale=='ru' else 'Cancel',exact=True).click()
+                            assert 'recovery-cleanup-start' not in model['native_calls']
+                            staged.locator('details > summary').first.click()
                             model['hold_plan']=True
                             expect(prepare).to_be_enabled(timeout=20000);prepare.click()
                             expect(backup.get_by_test_id('restore-wait')).to_be_visible(timeout=3000)

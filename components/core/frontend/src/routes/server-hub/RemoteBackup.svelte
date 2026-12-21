@@ -44,12 +44,25 @@
     if(x.awg_interface==='unverified')return tr('Не удалось проверить интерфейс AmneziaWG','Could not check the AmneziaWG interface');
     return '';
   }
+  function serviceNotices(h){
+    if(!h?.monitored)return [];
+    if(!Array.isArray(h.current))return [tr('Не удалось проверить сбои служб на сервере','Could not check failed services on the server')];
+    return h.current.map(name=>{
+      const notes=[];
+      if(h.source?.includes(name))notes.push(tr('Сбой был и на исходном сервере','Also failed on the source server'));
+      if(h.before?.includes(name))notes.push(tr('Уже был сбой до запуска','Already failed before this run'));
+      else if(Array.isArray(h.before))notes.push(tr('Сбой появился за время операции','Failure observed during this run'));
+      if(!notes.length)notes.push(tr('Сбой на целевом сервере','Failed on the target server'));
+      if(!Array.isArray(h.source))notes.push(tr('В архиве нет статуса службы','Source status unavailable'));
+      return name+' · '+notes.join(' · ');
+    });
+  }
   function recoveryWarnings(r){
     const d=r?.deployment;
     if(!d)return [];
-    const warnings=new Set();
+    const warnings=new Set(serviceNotices(d.service_health));
     for(const x of d.items||[])if(x.network_defaults&&x.state==='success')warnings.add(x.name+' · '+tr('Сеть восстановлена с параметрами моста Docker по умолчанию','Network restored with Docker bridge defaults'));
-    for(const name of d.prior_timer_warnings||[])warnings.add(name+' · '+tr('Ошибка службы таймера','Timer service failed'));
+    for(const name of d.prior_timer_warnings||[])if(!d.service_health?.current?.includes(name))warnings.add(name+' · '+tr('Ошибка службы таймера','Timer service failed'));
     for(const x of d.items||[])if(x.awg_interface==='unverified')warnings.add(x.name+' · '+tunnelResult(x));
     for(const x of d.unavailable||[])if(x.reason!=='TARGET_EXISTS')warnings.add(x.name+' · '+deployStateLabel(x.reason)+(x.host_option?' · '+x.host_option:''));
     if(d.unavailable_count>d.unavailable?.length)warnings.add(tr('Ещё недоступно','More unavailable')+' · '+(d.unavailable_count-d.unavailable.length));
@@ -766,6 +779,11 @@
               {#each recoveryWarnings(restoreRow) as warning}<div class="rb-warning">{warning}</div>{/each}
             </details>
           {/if}
+          {#if !running&&restoreRow.deployment?.matching_content?.length}
+            <details data-testid="matching-targets"><summary>{tr('Содержимое совпало с архивом, оставлено без замены','Content matched the archive and was kept')} · {restoreRow.deployment.matching_content.length}</summary>
+              {#each restoreRow.deployment.matching_content as name}<div>{name}</div>{/each}
+            </details>
+          {/if}
           {#if !running&&existingTargets(restoreRow).length}
             <details data-testid="existing-targets"><summary>{tr('Уже есть на сервере, оставлены без замены','Already on the server, kept unchanged')} · {existingTargets(restoreRow).length}</summary>
               <small>{tr('Совпадение с копией не подтверждено.','A match with the backup has not been confirmed.')}</small>
@@ -926,6 +944,12 @@
               {#if caps?.recovery_environment===1}<label>{tr('Режим восстановления','Recovery mode')}<select class="rfu-control" aria-label={tr('Режим восстановления','Recovery mode')} value={deployMode} onchange={e=>changeDeployMode(e.currentTarget.value)} disabled={busy}><option value="environment">{tr('Рекомендуемое','Recommended')}</option><option value="all">{tr('Всё доступное','All available')}</option><option value="selective">{tr('Выборочное восстановление','Selective recovery')}</option></select></label>{/if}
               <p>{tr('Целевая ОС сохраняется. Зависимости выбираются автоматически. Новые учётные записи создаются без паролей и SSH-ключей.','The target OS stays in place. Dependencies are selected automatically. New accounts have no passwords or SSH keys.')}</p>
               <small>{tr('Выбрано','Selected')}: {deploySelected.length} / {deployForm.items.filter(x=>x.state==='ready').length} · {tr('Уже перенесено','Already restored')}: {deployForm.items.filter(x=>x.state==='restored').length} · {tr('Недоступно','Unavailable')}: {deployForm.items.filter(x=>!['ready','restored'].includes(x.state)).length}</small>
+              {#each serviceNotices(deployForm.service_health) as notice}<small class="rb-warning">{notice}</small>{/each}
+              {#if deployForm.service_health?.source?.length}
+                <details><summary>{tr('Службы со сбоем при создании копии','Failed services at backup time')} · {deployForm.service_health.source.length}</summary>
+                  {#each deployForm.service_health.source as name}<small>{name}</small>{/each}
+                </details>
+              {/if}
               {#if deployForm.items.some(x=>!['ready','restored'].includes(x.state))}
                 <details data-testid="deploy-skipped"><summary>{tr('Что будет пропущено и почему','What will be skipped and why')}</summary>
                   {#each deployForm.items.filter(x=>!['ready','restored'].includes(x.state)) as skipped}
@@ -951,25 +975,25 @@
                              {#if item===row}<strong>{item.name}</strong> · {/if}{restoreAction(item)}{#if item.kind==='container'&&item.source_running===false} · {tr('Был остановлен. Без запуска','Was stopped. Restore without starting')}{/if}
                             {#if item.ipset_input==='backup'} · {tr('Добавить /etc/ipset.conf из копии','Add /etc/ipset.conf from backup')}{:else if item.ipset_input==='target'} · {tr('Использовать /etc/ipset.conf сервера','Use server /etc/ipset.conf')}{/if}
                             {#if item.host_option} · {item.host_option}{/if}
-                            {#if item.awg_action&&item.awg_action!=='loaded'} · {awgLabel(item.awg_action)}{:else if item.target_module} · {tr('Используется загруженный модуль сервера','Using the loaded host module')}{/if}
+                            {#if item.awg_action&&item.awg_action!=='loaded'} · {item.awg_action==='archive-dkms'?tr('Сборка модуля AmneziaWG','Build AmneziaWG module'):awgLabel(item.awg_action)}{:else if item.target_module} · {tr('Используется загруженный модуль сервера','Using the loaded host module')}{/if}
                             {#if item.state!=='ready'} · {deployStateLabel(item.state)}{/if}
                             {#if item.source_version} · {item.source_version}{/if}
                             {#if item.kind==='merge'} · {tr('Текущие файлы сохраняются','Current files are preserved')}{/if}
                             {#if item.kind==='unit'&&!item.enabled} · {tr('Без автозапуска','No autostart')}{/if}
-                            {#if item.image_mode==='overlay-rebuild'} · {tr('Слои образа из резервной копии','Image layers from backup')}{/if}
                             {#if item.network_mode} · {tr('Сеть','Network')} {item.network_mode}{/if}
                             {#if item.network_reconstructed} · {tr('Сеть будет воссоздана как bridge. Проверьте адреса','Network will be reconstructed as a bridge. Review addresses')}{/if}
-                            {#if item.state==='ready'&&recoveryNotice(item)} · {recoveryNotice(item)}{/if}
+                            {#if item.state==='ready'&&item.stats_repair} · {recoveryNotice(item)}{/if}
                             {#if item.host_access_review} · {tr('Дополнительные сетевые права','Additional network privileges')}{/if}
                             {#if item.network_review&&item.state==='ready'} · {tr('Возможен разрыв SSH','SSH may disconnect')}{/if}
                             {#if replacing&&item.state==='ready'} · {deploySelected.includes(item.id)?tr('Замена с резервной копией','Replace with backup'):tr('Отметьте для замены','Check to replace')}{/if}
                             {#if pending.length&&item.state==='ready'} · {tr('Сначала подтвердите','Confirm first')} {pending.join(', ')}{/if}
                           </label>
                           {#if item.bind_paths?.includes('/lib/modules')}<small>{tr('Модули ядра целевого сервера доступны только для чтения','Target kernel modules are read-only')}</small>{/if}
-                          {#if item.state!=='ready'&&item.state!=='restored'||item.bind_paths?.length||item.conflicts?.length||item.body||item.grants||item.network_profiles?.length||item.depends?.length}
+                          {#if item.state!=='ready'&&item.state!=='restored'||item.bind_paths?.length||item.conflicts?.length||item.body||item.grants||item.network_profiles?.length||item.depends?.length||item.image_mode==='overlay-rebuild'}
                             <details><summary>{tr('Подробности','Details')}</summary>
                               {#if item.state!=='ready'&&item.state!=='restored'}<code>{item.state}</code>{/if}
                               {#each [...(item.bind_paths||[]),...(item.conflicts||[]),...(item.review_directives||[])] as path}<small>{path}</small>{/each}
+                              {#if item.image_mode==='overlay-rebuild'}<small>{tr('Слои образа из резервной копии','Image layers from backup')}</small>{/if}
                               {#each item.network_profiles||[] as net}<small>{net.name} · {net.dynamic?tr('Адрес выбирает Docker','Address assigned by Docker'):net.subnet+' / '+net.gateway}</small>{/each}
                               {#each deployForm.items.filter(x=>item.depends?.includes(x.id)) as dep}<small>{deployKindLabel(dep.kind)} · {dep.name}</small>{/each}
                               {#if item.body}<small>{item.body}</small>{/if}

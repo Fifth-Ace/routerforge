@@ -368,7 +368,7 @@ def browser_test(build, chrome, work):
                 elif action=='recovery-deploy-plan':
                     assert model.get('native_deploy') and a=={'action':'recovery-deploy-plan','stage':'7'*32},a
                     data={'schema':1,'stage':'7'*32,'archive':'e'*32,'source_os':{'ID':'ubuntu','VERSION_ID':'24.04'},'target_os':{'ID':'ubuntu','VERSION_ID':'26.04'},'items':[{'id':'1'*24,'kind':'data','name':'/srv/app','state':'ready','account':None},{'id':'2'*24,'kind':'compose','name':'app','state':'ready','depends':['1'*24],'files':['/srv/app/compose.yml']},{'id':'3'*24,'kind':'data','name':'/opt/conflict','state':'TARGET_EXISTS'}],'not_migrated':['systemd: custom.service'],'not_migrated_count':1,'whole_system':False,'mode':'server-environment','digest':'d'*64}
-                    data['items'].extend([{'id':'4'*24,'kind':'package','name':'jq','state':'ready','source_version':'1.7'},{'id':'5'*24,'kind':'postgresql','name':'application','state':'ready'},{'id':'6'*24,'kind':'unit','name':'app.service','state':'ready','depends':['1'*24],'enabled':True},{'id':'a'*24,'kind':'merge','name':'/var/www/html','state':'ready','policy':'missing-only'},{'id':'b'*24,'kind':'container','name':'standalone','state':'ready','awg_action':'archive-dkms','image_mode':'overlay-rebuild','network_mode':'legacy-net','network_reconstructed':True,'network_defaults':True,'network_profiles':[{'name':'legacy-net','subnet':'172.29.55.0/24','gateway':'172.29.55.1'}],'default_select':False},{'id':'c'*24,'kind':'certificates','name':'/etc/letsencrypt','state':'ready'},{'id':'f'*24,'kind':'schedule','name':'/etc/cron.d/app','state':'ready','default_select':False}])
+                    data['items'].extend([{'id':'4'*24,'kind':'package','name':'jq','state':'ready','source_version':'1.7'},{'id':'5'*24,'kind':'postgresql','name':'application','state':'ready'},{'id':'6'*24,'kind':'unit','name':'app.service','state':'ready','depends':['1'*24],'enabled':True},{'id':'a'*24,'kind':'merge','name':'/var/www/html','state':'ready','policy':'missing-only'},{'id':'b'*24,'kind':'container','name':'standalone','state':'ready','awg_action':'archive-dkms','image_mode':'overlay-rebuild','network_mode':'legacy-net','network_reconstructed':True,'network_defaults':True,'awg_adapted':True,'network_profiles':[{'name':'legacy-net','subnet':'172.29.55.0/24','gateway':'172.29.55.1'}],'default_select':False},{'id':'c'*24,'kind':'certificates','name':'/etc/letsencrypt','state':'ready'},{'id':'f'*24,'kind':'schedule','name':'/etc/cron.d/app','state':'ready','default_select':False}])
                     data['items'].extend([{'id':'d'*24,'kind':'grants','name':'db-permissions','state':'ready','default_select':False,'grants':[['reader','CONNECT']]},{'id':'e'*24,'kind':'apt-source','name':'vendor.list','state':'restored','default_select':False}])
                     data['items'].append(dict(id='0'*24,kind='schedule',name='/etc/systemd/system/app.timer',timer=True,stats_repair=True,enabled=True,state='ready',default_select=False))
                     if model.pop('hold_plan',False):
@@ -1299,6 +1299,7 @@ def browser_test(build, chrome, work):
                             stats_notice='Текущую статистику AntiScan' if locale=='ru' else 'current AntiScan statistics'
                             expect(dlg.get_by_test_id('recovery-change-notice')).to_have_count(1)
                             expect(dlg.get_by_test_id('recovery-change-notice')).to_contain_text(network_notice)
+                            expect(dlg.get_by_test_id('recovery-change-notice')).to_contain_text('NET_ADMIN')
                             expect(dlg.get_by_test_id('deployment-item').filter(has_text=stats_notice)).to_be_visible()
                             expect(dlg.get_by_text('Восстановить и включить таймер' if locale=='ru' else 'Restore and enable timer',exact=False)).to_be_visible()
                             deploy_checkbox('/etc/cron.d/app').check();expect(deploy_checkbox('/etc/cron.d/app')).to_be_checked()
@@ -1315,10 +1316,16 @@ def browser_test(build, chrome, work):
                             backup.get_by_test_id('restore-dismiss').click()
                             backup.get_by_role('button',name='Ход восстановления' if locale=='ru' else 'Recovery progress',exact=True).click()
                             page.reload(wait_until='domcontentloaded');expect(active).to_be_visible(timeout=20000)
-                            model['native_deploy_run'].update(state='success',finished=ago(),deployment={'stage':'7'*32,'mode':'portable-applications','whole_system':False,'items':[{'id':'1'*24,'kind':'data','name':'/srv/app','state':'success'},{'id':'2'*24,'kind':'compose','name':'app','state':'success','running':1,'volumes':1}],'not_migrated':['systemd: custom.service'],'not_migrated_count':1,'selected_items_verified':2})
+                            model['native_deploy_run'].update(state='success',finished=ago(),deployment={'stage':'7'*32,'mode':'portable-applications','whole_system':False,'items':[{'id':'1'*24,'kind':'data','name':'/srv/app','state':'success'},{'id':'2'*24,'kind':'compose','name':'app','state':'success','running':1,'volumes':1}],'not_migrated':['systemd: custom.service'],'not_migrated_count':1,'selected_items_verified':2,'unavailable':[dict(name='/root/existing',reason='TARGET_EXISTS'),dict(name='extra',reason='DEPLOY_CONTAINER_HOST_OPTION_UNSUPPORTED',host_option='Privileged, SecurityOpt')],'unavailable_count':2})
                             expect(backup.get_by_test_id('restore-finished')).to_be_visible(timeout=20000)
                             expect(backup.get_by_test_id('restore-finished')).to_contain_text('Готово с предупреждениями' if locale=='ru' else 'Completed with warnings')
                             expect(backup.get_by_test_id('recovery-warnings')).to_contain_text('custom.service')
+                            expect(backup.get_by_test_id('recovery-warnings')).to_contain_text('Privileged, SecurityOpt')
+                            expect(backup.get_by_test_id('recovery-warnings')).not_to_contain_text('/root/existing')
+                            existing=backup.get_by_test_id('existing-targets')
+                            expect(existing).to_have_js_property('open',False)
+                            existing.locator('summary').click()
+                            expect(existing.get_by_text('/root/existing',exact=True)).to_be_visible()
                             backup.get_by_test_id('restore-dismiss').click()
                             expect(backup.get_by_test_id('restore-overlay')).to_have_count(0)
                             expect(active).to_have_count(0,timeout=20000);expect(backup.get_by_test_id('deployment-result')).to_be_visible(timeout=20000)

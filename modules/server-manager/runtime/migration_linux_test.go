@@ -6,9 +6,24 @@ import (
 )
 
 func TestMigrationExchange(t *testing.T) {
-	for _, fail := range []bool{false, true} {
+	for _, scenario := range []int{0, 1, 2, 3} {
+		fail := scenario > 0
 		calls := 0
-		result := migrationExchange("resume", "job", binding{Host: "source.example", ConnectionID: "rfs-source"}, func(source bool, req map[string]any) managementResult {
+		discarded := false
+		result := migrationExchange("resume", "job", binding{Host: "source.example", ConnectionID: "rfs-source"}, "192.0.2.2", func(source bool, req map[string]any) managementResult {
+			if req["action"] == "migration-capabilities" {
+				if !source {
+					t.Fatal(req)
+				}
+				return managementResult{OK: true, Result: json.RawMessage([]byte("{\"scopedTransport\":true}"))}
+			}
+			if req["action"] == "migration-discard" {
+				if source || req["ticket"] != "t" {
+					t.Fatal(req)
+				}
+				discarded = true
+				return managementResult{OK: true}
+			}
 			calls++
 			if req["token"] != nil || req["password"] != nil || req["privateKey"] != nil {
 				t.Fatal("credential forwarded")
@@ -18,9 +33,12 @@ func TestMigrationExchange(t *testing.T) {
 				if source || req["action"] != "migration-issue" {
 					t.Fatal(req)
 				}
-				return managementResult{OK: true, Result: json.RawMessage(`{"ticket":"t","public":"key"}`)}
+				return managementResult{OK: true, Result: json.RawMessage(`{"scoped":true,"ticket":"t","public":"key"}`)}
 			case 2:
-				if !source || req["public"] != "key" || req["ticket"] != nil {
+				if scenario == 3 {
+					return managementError("MIGRATION_LISTENER_FAILED", false)
+				}
+				if !source || req["public"] != "key" || req["ticket"] != nil || req["destination"] != "192.0.2.2" {
 					t.Fatal(req)
 				}
 				return managementResult{OK: true, Result: json.RawMessage(`{"port":5000,"lease":"l","hostKey":"host"}`)}
@@ -29,15 +47,30 @@ func TestMigrationExchange(t *testing.T) {
 					t.Fatal(req)
 				}
 				if fail {
-					return managementError("MIGRATION_STALE", false)
+					return managementError("MIGRATION_SSH_TIMEOUT", false)
 				}
 			case 4:
-				if !source || req["action"] != "migration-revoke" {
+				if scenario == 2 {
+					return managementError("offline", true)
+				}
+				if !source || req["action"] != "migration-revoke" || req["lease"] != "l" {
 					t.Fatal(req)
 				}
 			}
-			return managementResult{OK: true}
+			return managementResult{OK: true, Result: json.RawMessage([]byte("{\"revoked\":true}"))}
 		})
+		if scenario == 2 && result.Error != "MIGRATION_SSH_TIMEOUT / MIGRATION_CLEANUP_FAILED" {
+			t.Fatal(result)
+		}
+		if discarded != fail {
+			t.Fatal("unexpected ticket cleanup")
+		}
+		if scenario == 3 {
+			if calls != 2 || result.Error != "MIGRATION_LISTENER_FAILED" {
+				t.Fatal(result, calls)
+			}
+			continue
+		}
 		if result.OK == fail || (fail && calls != 4) || (!fail && calls != 3) {
 			t.Fatal(result, calls)
 		}

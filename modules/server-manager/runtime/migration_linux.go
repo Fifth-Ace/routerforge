@@ -26,8 +26,22 @@ func (m *monitor) migrationToken(s contract.State, dst binding, token string, ra
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
-	return migrationExchange(a.Operation, a.ID, src, func(source bool, req map[string]any) managementResult {
+	// Do not accept an arbitrary firewall address from the browser.
+	destination, err := resolve(ctx, dst.Host)
+	if err != nil || !destination.Unmap().Is4() {
+		return managementError("MIGRATION_DESTINATION_IP", false)
+	}
+	return migrationExchange(a.Operation, a.ID, src, destination.Unmap().String(), func(source bool, req map[string]any) managementResult {
 		body, _ := json.Marshal(req)
+		if req["action"] == "migration-revoke" || req["action"] == "migration-discard" {
+			// The browser may already have disconnected. Bound the cleanup RPC independently.
+			cleanup, stop := context.WithTimeout(context.Background(), 15*time.Second)
+			defer stop()
+			if source {
+				return managementCall(cleanup, src, sourceToken, body)
+			}
+			return managementCall(cleanup, dst, token, body)
+		}
 		if source {
 			return managementCall(ctx, src, sourceToken, body)
 		}
@@ -35,22 +49,39 @@ func (m *monitor) migrationToken(s contract.State, dst binding, token string, ra
 	})
 }
 
-func migrationExchange(op, id string, src binding, send func(bool, map[string]any) managementResult) managementResult {
+func migrationExchange(op, id string, src binding, destination string, send func(bool, map[string]any) managementResult) managementResult {
 	switch op {
 	case "prepare", "check", "start", "resume", "retry", "return", "source", "cancel":
 	default:
 		return managementError("MIGRATION_ACTION", false)
 	}
+	caps := send(true, map[string]any{"action": "migration-capabilities"})
+	if !caps.OK {
+		return caps
+	}
+	var capability struct{ ScopedTransport bool }
+	if json.Unmarshal(caps.Result, &capability) != nil || !capability.ScopedTransport {
+		return managementError("MIGRATION_UPDATE_REQUIRED", false)
+	}
 	issue := send(false, map[string]any{"action": "migration-issue"})
 	if !issue.OK {
 		return issue
 	}
-	var key struct{ Ticket, Public string }
+	var key struct {
+		Ticket, Public string
+		Scoped         bool
+	}
 	if json.Unmarshal(issue.Result, &key) != nil || key.Ticket == "" || key.Public == "" {
 		return managementError("MIGRATION_KEY_INVALID", false)
 	}
-	grant := send(true, map[string]any{"action": "migration-grant", "public": key.Public})
+	if !key.Scoped {
+		return managementError("MIGRATION_UPDATE_REQUIRED", false)
+	}
+	grant := send(true, map[string]any{"action": "migration-grant", "public": key.Public, "destination": destination})
 	if !grant.OK {
+		if !send(false, map[string]any{"action": "migration-discard", "ticket": key.Ticket}).OK {
+			return managementError(grant.Error+" / MIGRATION_CLEANUP_FAILED", grant.Uncertain)
+		}
 		return grant
 	}
 	var lease struct {
@@ -58,6 +89,10 @@ func migrationExchange(op, id string, src binding, send func(bool, map[string]an
 		Port           int
 	}
 	if json.Unmarshal(grant.Result, &lease) != nil || lease.Port < 1 || lease.Port > 65535 || lease.HostKey == "" || lease.Lease == "" {
+		send(false, map[string]any{"action": "migration-discard", "ticket": key.Ticket})
+		if lease.Lease != "" {
+			send(true, map[string]any{"action": "migration-revoke", "lease": lease.Lease})
+		}
 		return managementError("MIGRATION_LEASE_INVALID", false)
 	}
 	req := map[string]any{"action": "migration-" + op, "host": src.Host, "source": src.ConnectionID, "port": lease.Port, "ticket": key.Ticket, "lease": lease.Lease, "hostKey": lease.HostKey}
@@ -67,7 +102,12 @@ func migrationExchange(op, id string, src binding, send func(bool, map[string]an
 	result := send(false, req)
 	// A timeout can mean the destination already owns the live transport.
 	if !result.OK && !result.Uncertain {
-		send(true, map[string]any{"action": "migration-revoke", "lease": lease.Lease})
+		discard := send(false, map[string]any{"action": "migration-discard", "ticket": key.Ticket})
+		cleanup := send(true, map[string]any{"action": "migration-revoke", "lease": lease.Lease})
+		var ack struct{ Revoked bool }
+		if !discard.OK || !cleanup.OK || json.Unmarshal(cleanup.Result, &ack) != nil || !ack.Revoked {
+			return managementError(result.Error+" / MIGRATION_CLEANUP_FAILED", false)
+		}
 	}
 	return result
 }

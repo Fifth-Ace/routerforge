@@ -323,7 +323,17 @@ def browser_test(build, chrome, work):
             if path.endswith('management-backup'):
                 request=json.loads(r.request.post_data);assert request['connectionId']=='fixture-http' and request['etag']=='fixture-etag',request
                 a=request['request'];action=a['action'];model['native_calls'].append(action)
-                if action=='capabilities':
+                if action=='migration-capabilities':
+                    if model.pop('migration_legacy',False):
+                        r.fulfill(status=200,content_type='application/json',body=json.dumps({'ok':False,'error':'INVALID_RPC_ACTION_OR_FIELDS'}));return
+                    data={'version':1,'ssh':True,'token':True}
+                elif action=='migration-status':
+                    data=dict(id=None,phase='idle',active=False,actions=['check','prepare'],sourceState='unknown',destinationState='unverified',elapsed=0,task={},log=[])
+                    if model.get('migration_running'):data.update(id='b'*32,phase='initial',active=True,actions=['stop'],mode='ssh',host='source.test',user='root',port=22,transfer=dict(percent=43,bytes=1000,speed='2.4MB/s'),log=['initial'])
+                elif action=='migration-prepare':
+                    assert a['host']=='source.test' and a['password']=='sample-credential'
+                    model['migration_running']=True;data={'running':True}
+                elif action=='capabilities':
                     data={'schema':1,'configuration':1,'restic_available':bool(model.get('native_restic',False)),'direct_rff':1,'portable_rff':2,'portable_storage':1,'portable_ready':True,'sftp_management':1,'backup_lifecycle':int(model.get('native_lifecycle',True)),'full_server_capture':1,'recovery_jobs':int(model.get('native_recovery',False))}
                     if model.get('native_deploy'):data.update(recovery_deploy=1,recovery_environment=1,recovery_cleanup=1)
                     if model.get('native_shared'):data.update(shared_storage=1,dependency_install=1,dependency_available={'suite':bool(model.get('native_restic',False)),'restic':bool(model.get('native_restic',False)),'rff':True,'smb':True,'nfs':True,'sftp':True})
@@ -1196,6 +1206,23 @@ def browser_test(build, chrome, work):
                             nas=pane.locator('.rf-device').filter(has=page.get_by_role('heading',name='Fixture NAS',exact=True));nas.get_by_role('button',name='Подробнее' if locale=='ru' else 'Details',exact=True).click()
                             shell=nas.locator('.rf-tool-shell');expect(shell).to_be_visible();expect(nas.locator('.rf-connection')).to_have_count(0)
                             expect(shell.locator('nav.rf-workspace-tabs')).to_have_count(1);expect(nas.locator('.rf-tool-card,.rf-detail-tabs')).to_have_count(0)
+                            model['migration_legacy']=True
+                            shell.get_by_role('button',name='Миграция' if locale=='ru' else 'Migration',exact=True).click()
+                            migration=page.get_by_test_id('migration-panel')
+                            expect(migration).to_be_visible()
+                            expect(migration.get_by_role('alert')).to_contain_text('Migration API')
+                            migration.get_by_role('button',name='Обновить' if locale=='ru' else 'Refresh',exact=True).click()
+                            migration.locator('select').nth(1).select_option('token')
+                            expect(migration.locator('[data-migration-action=check]')).to_be_disabled()
+                            migration.locator('select').nth(1).select_option('ssh')
+                            migration.locator('input[placeholder="IP / DNS"]').fill('source.test')
+                            migration.locator('input[type=password]').fill('sample-credential')
+                            migration.locator('[data-migration-action=prepare]').click()
+                            expect(migration.get_by_text('2.4MB/s',exact=False)).to_be_visible()
+                            page.reload(wait_until='domcontentloaded')
+                            expect(migration.locator('progress')).to_have_attribute('value','43')
+                            assert 'sample-credential' not in page.url
+                            model['migration_running']=False
                             model.update(unified_fixture=True,unified_actions=[])
                             try:
                                 shell.get_by_role('button',name='Подключения' if locale=='ru' else 'Connections',exact=True).click()
@@ -1395,7 +1422,7 @@ def browser_test(build, chrome, work):
                             nav=nas.locator('nav.rf-workspace-tabs');expect(nav).to_have_count(1)
                             # Compact desktop shell and icon tabs; same navigation/ARIA contract.
                             page.set_viewport_size({'width':1920,'height':1080})
-                            expect(nav.locator('button:not(.rf-workspace-expand) svg.rf-tab-icon')).to_have_count(9)
+                            expect(nav.locator('button:not(.rf-workspace-expand) svg.rf-tab-icon')).to_have_count(10)
                             expect(pane.locator('.rf-catalog-ready')).to_be_hidden()
                             expect(pane.locator('.rf-service>.rf-server-top')).to_be_hidden()
                             assert nas.evaluate("e=>{const p=e.closest('.rf-server-hub-page');return e.getBoundingClientRect().width>=p.clientWidth-48;}"), 'detail does not use available width'

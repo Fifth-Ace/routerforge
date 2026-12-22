@@ -190,6 +190,10 @@ func (m *monitor) managementBackup(store catalogueReader, w http.ResponseWriter,
 	}
 	// The ordinary daemon write deadline is 10s; this one RPC may take 100s.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(110 * time.Second))
+	if name == "migration-token" {
+		reply(w, r, 200, m.migrationToken(s, b, token, a.Request, r))
+		return
+	}
 	if strings.HasPrefix(name, "shared-storage-") {
 		reply(w, r, 200, m.sharedAction(s, b, token, a.Request, name, r))
 		return

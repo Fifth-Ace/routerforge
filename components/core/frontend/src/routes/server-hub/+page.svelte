@@ -11,6 +11,7 @@
   import RemoteFiles from './RemoteFiles.svelte';
   import RemoteProxy from './RemoteProxy.svelte';
   import RemoteSoftware from './RemoteSoftware.svelte';
+  import Migration from './Migration.svelte';
   import RemoteBackup from './RemoteBackup.svelte';
   import ServerTransfer from './ServerTransfer.svelte';
   import { metricValues, latestMetrics, preferredInterface, historySeries, serverAvailability, evidenceFresh, chartWindow, chartCeiling } from '$lib/server-dashboard.js';
@@ -23,8 +24,8 @@
   let localAccessAllowed = false, localHTTPAllowed = false;
   let manualResults={}, manualBusyId='', manualController, sshSignals={};
   let terminalId='', terminalState='closed', filesId='', proxyId='', softwareId='', backupId='', transferOpen=false, workspaceExpanded='';
-  const serverSections=['overview','network','connections','journal','terminal','files','proxy','software','backup'];
-  const toolSections=serverSections.slice(4);
+  const serverSections=['overview','network','connections','journal','terminal','files','proxy','software','backup','migration'];
+  const toolSections=serverSections.slice(4,9);
   let restoreFrame=0;
   let softwareSummaries={},softwareSummaryGeneration;
   $: if(!secureCredentialUI||softwareSummaryGeneration!==data?.generation){softwareSummaryGeneration=data?.generation;softwareSummaries={};}
@@ -283,6 +284,7 @@
     {:else if id==='files'}<path d="M3 7a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>
     {:else if id==='proxy'}<rect x="3" y="9" width="5" height="6" rx="1"/><rect x="16" y="3" width="5" height="6" rx="1"/><rect x="16" y="15" width="5" height="6" rx="1"/><path d="M8 12h4V6h4m-4 6v6h4"/>
     {:else if id==='software'}<path d="m12 3 9 5v8l-9 5-9-5V8l9-5Zm0 10 9-5M12 13 3 8m9 5v8"/>
+    {:else if id==='migration'}<path d="M3 7h17m-5-5 5 5-5 5M21 17H4m5 5-5-5 5-5"/>
     {:else if id==='backup'}<rect x="3" y="3" width="18" height="5" rx="1"/><path d="M5 8v12h14V8m-9 4h4"/>{/if}
   </svg>
 {/snippet}
@@ -365,6 +367,9 @@
         {#each [{id:'overview',title:tr('Обзор','Overview')},{id:'network',title:tr('Сеть','Network')},{id:'connections',title:tr('Подключения','Connections')},{id:'journal',title:tr('Проверки','Checks')}] as section}
           <button type="button" class:active={detailTab===section.id} aria-pressed={detailTab===section.id} disabled={busy||!!editor||!!credentialEditor||credentialBusy} onclick={()=>selectSection(section.id)}>{@render serverTabIcon(section.id)}<span class="rf-tab-label">{section.title}</span></button>
         {/each}
+        {#if api&&health?.rfs_management}
+          <button type="button" class:active={detailTab==='migration'} aria-pressed={detailTab==='migration'} aria-label={tr('Миграция','Migration')} disabled={busy||!!editor||!!credentialEditor||credentialBusy||!secureCredentialUI} onclick={()=>apiAllowed(d,api,secureCredentialUI)?selectSection('migration'):openCredential(api)}>{@render serverTabIcon('migration')}<span class="rf-tab-label">{tr('Миграция','Migration')}</span></button>
+        {/if}
         {#each tools as tool (tool.id)}
           <button type="button" class:active={detailTab===tool.id} aria-label={tool.label} title={tool.access.enabled?tool.desc+(targets[tool.id]?' · '+(targets[tool.id].adapterId==='rfs-api'?'RFS API':'SSH'):''):featureReason(tool.access.reason,tr)} aria-pressed={detailTab===tool.id} data-tool={tool.id} disabled={busy||!!editor||!!credentialEditor||credentialBusy||!tool.access.enabled} onclick={()=>openWorkspaceTool(tool.id,d,targets[tool.id])}>{@render serverTabIcon(tool.id)}<span class="rf-tab-label">{tool.title}</span>{#if tool.opened}<span class="rf-dot live" aria-hidden="true"></span>{/if}</button>
         {/each}
@@ -372,6 +377,11 @@
       </nav>
     </div>
     {#each [...new Set(tools.filter(t=>!t.access.enabled).map(t=>t.access.reason))] as reason}<small class="rf-stale" data-testid="server-tool-unavailable">{tools.filter(t=>t.access.reason===reason).map(t=>t.title).join(', ')}: {featureReason(reason,tr)}</small>{/each}
+    {#if detailTab==='migration'}
+      {#if apiAllowed(d,api,secureCredentialUI)&&health?.rfs_management}
+        {#key api.id+':'+data.generation}<Migration devices={data.devices} connectionId={api.id} generation={data.generation} {req} {locale} choose={id=>{openDevice(id);selectSection('migration');}}/>{/key}
+      {:else}<small>{tr('Нужен токен управления RFS.','An RFS management token is required.')}</small>{/if}
+    {/if}
     {#if toolSections.includes(detailTab)&&!activeTool}<div class="rf-empty" role="status">{tr('Инструмент пока не подключён. Выберите его вкладку или проверьте настройки подключения.','The tool is not connected yet. Select its tab or check connection settings.')}</div>{/if}
       {#if terminalConnection}<div class="rf-tool-pane" data-pane="terminal" hidden={activeTool!=='terminal'}>{#if health?.rfs_native_tools&&api&&usableSSH}<div class="rf-card-head"><small>{terminalConnection.adapterId==='rfs-api'?'RFS API':'SSH'}</small><button type="button" class="button" onclick={()=>{if(terminalConnection.adapterId==='rfs-api')terminalId=usableSSH.id;else if(apiAllowed(d,api,secureCredentialUI))terminalId=api.id;else openCredential(api);}}>{terminalConnection.adapterId==='rfs-api'?tr('Перейти на SSH','Use SSH'):tr('Перейти на API','Use API')}</button></div>{/if}{#key terminalId}<RemoteTerminal connectionId={terminalId} native={terminalConnection.adapterId==='rfs-api'} {locale} allowed={toolAllowed(d,terminalConnection,secureCredentialUI,manualResults[terminalConnection.id])} generation={data?.generation} {req} change={(next)=>terminalChanged(terminalConnection.id,next,terminalConnection.adapterId==='rfs-api')} close={closeTerminal}/>{/key}</div>{/if}
       {#if filesConnection}<div class="rf-tool-pane" data-pane="files" hidden={activeTool!=='files'}>{#if health?.rfs_native_tools&&api&&usableSSH}<div class="rf-card-head"><small>{filesConnection.adapterId==='rfs-api'?'RFS API':'SSH'}</small><button type="button" class="button" onclick={()=>{if(filesConnection.adapterId==='rfs-api')filesId=usableSSH.id;else if(apiAllowed(d,api,secureCredentialUI))filesId=api.id;else openCredential(api);}}>{filesConnection.adapterId==='rfs-api'?tr('Перейти на SSH','Use SSH'):tr('Перейти на API','Use API')}</button></div>{/if}{#key filesId}<RemoteFiles connectionId={filesId} native={filesConnection.adapterId==='rfs-api'} {locale} allowed={toolAllowed(d,filesConnection,secureCredentialUI,manualResults[filesConnection.id])} generation={data?.generation} {req} change={(next)=>filesChanged(filesConnection.id,next,filesConnection.adapterId==='rfs-api')} close={closeFiles}/>{/key}</div>{/if}

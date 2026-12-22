@@ -1,4 +1,5 @@
 <script>
+  import {outcomeOf,actionsFor,duration,bytes,platformError} from './migration-view.js';
   import {onMount,onDestroy} from 'svelte';
   export let devices,connectionId,generation,req,locale,choose;
   let status=null,problem='',operationError='',busy=false,mode='ssh',source='',host='',port=22,user='root',auth='password',secret='',timer,closed=false,controller=new AbortController();
@@ -8,9 +9,30 @@
   $: sources=targets.filter(t=>t.device!==current?.device);
   $: sshSources=devices.filter(d=>d.enabled&&d.id!==current?.device).flatMap(d=>d.connections.filter(c=>c.enabled&&c.adapterId==='ssh-linux').map(c=>({id:c.id,name:d.name,endpoint:c.endpoints?.[0]})));
   $: locked=!!status?.id&&status.phase!=='cancelled';
-  $: labels={check:tr('Проверить связь','Test connection'),prepare:tr('Подготовить','Prepare'),start:tr('Запустить миграцию','Start migration'),resume:tr('Продолжить','Resume'),retry:tr('Повторить','Retry'),cancel:tr('Отменить и очистить','Cancel and clean up'),stop:tr('Отменить после синхронизации','Cancel after sync'),return:tr('Вернуть на источник','Return to source'),source:tr('Запустить оба сервера','Start both servers')};
-  $: phases={idle:tr('Ожидание','Idle'),inventory:tr('Инвентаризация','Inventory'),initial:tr('Первая синхронизация','Initial sync'),prepare:tr('Подготовка','Preparing'),ready:tr('Готов к переносу','Ready to migrate'),final:tr('Финальная синхронизация','Final sync'),'resume-source':tr('Возврат источника','Restarting source'),publish:tr('Развёртывание','Deploying'),start:tr('Запуск приложений','Starting apps'),retry:tr('Нужен повтор','Retry needed'),done:tr('Перенос завершён','Migration complete'),returned:tr('Возвращено на источник','Returned to source'),returning:tr('Возврат','Returning'),cancelled:tr('Отменено','Cancelled'),undo:tr('Откат','Rolling back'),recovering:tr('Восстановление','Recovering'),unknown:tr('Нет данных','Unknown'),stopped:tr('Остановлен','Stopped'),verified:tr('Проверен','Verified'),unverified:tr('Не проверен','Unverified'),restored:tr('Восстановлен','Restored')};
+  $: labels={check:tr('Проверить связь','Test connection'),prepare:tr('Подготовить','Prepare'),start:tr('Запустить миграцию','Start migration'),resume:tr('Продолжить','Resume'),retry:tr('Повторить','Retry'),cancel:tr('Отменить и очистить','Cancel and clean up'),stop:tr('Отменить после синхронизации','Cancel after sync'),return:tr('Вернуть на источник','Return to source'),source:tr('Запустить источник без остановки назначения','Start source without stopping destination')};
+  $: phases={check:labels.check,stopping:tr('Остановка','Stopping'),'legacy-source':labels.source,'restart-source':labels.source,idle:tr('Ожидание','Idle'),inventory:tr('Инвентаризация','Inventory'),initial:tr('Первая синхронизация','Initial sync'),prepare:tr('Подготовка','Preparing'),ready:tr('Готов к переносу','Ready to migrate'),final:tr('Финальная синхронизация','Final sync'),'resume-source':tr('Возврат источника','Restarting source'),publish:tr('Развёртывание','Deploying'),start:tr('Запуск приложений','Starting apps'),retry:tr('Нужен повтор','Retry needed'),done:tr('Итоговая проверка','Final checks'),returned:tr('Возвращено на источник','Returned to source'),returning:tr('Возврат','Returning'),cancelled:tr('Отменено','Cancelled'),undo:tr('Откат','Rolling back'),recovering:tr('Восстановление','Recovering'),unknown:tr('Нет данных','Unknown'),stopped:tr('Остановлен','Stopped'),verified:tr('Проверен','Verified'),unverified:tr('Не проверен','Unverified'),restored:tr('Восстановлен','Restored')};
   $: errors={
+    RFS_MANAGEMENT_UPDATE_REQUIRED:tr('Нужна версия RFS с Migration API.','Update RFS to a version with Migration API.'),
+    MIGRATION_ACTION:tr('Действие недоступно. Обнови статус.','Action unavailable. Refresh status.'),
+    MIGRATION_SOURCE_REQUIRED:tr('Выбери другой сервер источником.','Choose a different source server.'),
+    RFS_MANAGEMENT_TOKEN_REQUIRED:tr('Проверь токен управления источника.','Check the source management token.'),
+    MIGRATION_STALE:tr('Состояние изменилось. Обнови статус.','Operation changed. Refresh status.'),
+    MIGRATION_BUSY:tr('На назначении уже выполняется операция.','Another operation is running on the destination.'),
+    MIGRATION_HOST:tr('Проверь адрес источника.','Check the source address.'),
+    MIGRATION_LOGIN:tr('Проверь порт и имя пользователя SSH.','Check the SSH port and username.'),
+    MIGRATION_CREDENTIAL:tr('Проверь пароль или закрытый ключ.','Check the password or private key.'),
+    MIGRATION_FIREWALL_FAILED:tr('Не удалось настроить временное правило сетевого экрана.','Temporary firewall rule failed.'),
+    MIGRATION_FIREWALL_UNAVAILABLE:tr('Сетевой экран недоступен.','Firewall unavailable.'),
+    MIGRATION_FIREWALL_UNSUPPORTED:tr('Конфигурация сетевого экрана не поддерживается.','Unsupported firewall configuration.'),
+    MIGRATION_INCOMPLETE:tr('Перенос не завершён. Проверь этапы.','Migration incomplete. Review the steps.'),
+    MIGRATION_NOT_CANCELLED:tr('Отмена не подтверждена.','Cancellation unconfirmed.'),
+    MIGRATION_NOT_RETURNED:tr('Возврат на источник не подтверждён.','Return to source unconfirmed.'),
+    'Same machine':tr('Источник и назначение совпадают.','Source and destination are the same machine.'),
+    'Target already running containers':tr('На назначении уже работают контейнеры.','Containers already running on the destination.'),
+    'SSH ports changed':tr('Порты SSH назначения изменились.','Destination SSH ports changed.'),
+    MIGRATION_NOT_READY:tr('Подготовка не завершена.','Preparation incomplete.'),
+    MIGRATION_STATUS_INVALID:tr('Неверный ответ RFS.','Invalid RFS response.'),
+    CATALOG_CHANGED:tr('Список серверов изменился. Обнови страницу.','Server list changed. Reload the page.'),
     MIGRATION_SSH_TIMEOUT:tr('Назначение не дождалось ответа SSH источника.','Destination timed out connecting to source SSH.'),
     MIGRATION_SSH_REFUSED:tr('Источник отклонил SSH-соединение.','Source refused the SSH connection.'),
     MIGRATION_SSH_HOST_KEY_MISMATCH:tr('Ключ хоста SSH не совпадает.','SSH host key mismatch.'),
@@ -21,6 +43,111 @@
     MIGRATION_UPDATE_REQUIRED:tr('Обнови RFS на обоих серверах.','Update RFS on both servers.'),
     MIGRATION_LISTENER_FAILED:tr('Не удалось запустить временный SSH источника.','Could not start temporary source SSH.'),
     MIGRATION_SSH_FAILED:tr('Не удалось подключиться по SSH. Проверь доступность порта, ключ хоста и данные входа.','SSH failed. Check port reachability, the host key and credentials.'),MIGRATION_ROOT_REQUIRED:tr('Нужен пользователь с UID 0.','A UID 0 account is required.'),RFS_FULL_ACCESS_DISABLED:tr('Включи полный доступ RFS.','Enable RFS full access.'),MIGRATION_INTERRUPTED:tr('Операция прервана. Можно продолжить.','Interrupted. Resume the operation.'),LEASE_EXPIRY_FALLBACK:tr('Источник не подтвердил закрытие временного порта. Срок действия до 12 ч.','Source cleanup unconfirmed. The temporary listener expires within 12 hours.')};
+  let edited=false, pending='', copied='', output, first=true,  cancelRequested=false;
+  $: summary=status?.summary||{};
+  $: task=status?.task||{};
+  $: state=edited?'idle':outcomeOf(status);
+  $: hosts=edited||state==='cancelled'?{}:summary.hosts||task.hosts||{};
+  $: failedHosts=['source','destination'].filter(side=>hosts[side]?.compatible===false);
+  $: blocked=!edited&&(platformError(task.error)||failedHosts.length>0&&state!=='cancelled');
+  $: stage=status?.phase||'idle';
+  $: showState=problem?'offline':operationError?'failed':pending?'submitting':state;
+  $: actions=actionsFor(status,state,blocked,edited).filter(a=>labels[a]);
+  $: title={
+    submitting:tr('Отправка команды','Submitting command'),loading:tr('Получаем состояние','Loading status'),idle:tr('Не начато','Not started'),
+    connected:tr('Соединение установлено','Connection verified'),running:tr('Выполняется','Running'),
+    ready:tr('Готово к миграции','Ready to migrate'),paused:tr('Приостановлено','Paused'),
+    failed:tr('Ошибка','Failed'),partial:tr('Завершено частично','Partially completed'),
+    success:tr('Миграция завершена','Migration complete'),cancelled:tr('Миграция отменена','Cancelled'),
+    returned:tr('Работа возвращена на источник','Workloads returned to source'),
+    offline:tr('Состояние недоступно','Status unavailable')
+  };
+  $: stepStatus={running:title.running,paused:title.paused,failed:title.failed,success:tr('Готово','Passed'),cancelled:tr('Отменено','Cancelled')};
+  $: sides={source:tr('Источник','Source'),destination:tr('Назначение','Destination')};
+  $: instructions={
+    idle:tr('Выбери серверы и проверь доступ с назначения к источнику.','Choose the servers and test access from destination to source.'),
+    connected:tr('Можно собрать инвентаризацию и подготовить назначение.','Run inventory and prepare the destination.'),
+    ready:tr('Сверь ресурсы и службы. Во время финальной синхронизации приложения источника остановятся и запустятся снова.','Review resources and services. Final sync will stop and restart the source applications.'),
+    paused:status?.reboot?tr('Перезагрузи назначение и продолжи подготовку.','Reboot the destination and continue preparation.'):tr('Продолжи с сохранённого этапа.','Resume from the saved checkpoint.'),
+    cancelled:tr('Для нового переноса сначала проверь связь.','Test the connection to start another migration.'),
+    failed:tr('Устрани причину ошибки перед повтором.','Resolve the error before retrying.'),
+    success:tr('Проверь приложения снаружи и переключи DNS вручную.','Check external access and switch DNS manually.'),
+    returned:tr('Назначение остановлено. Новые записи с него не копировались.','The destination is stopped. Its new writes were not copied back.'),
+    partial:tr('Проверь результаты и предупреждения до переключения DNS.','Review the results and warnings before switching DNS.'),
+    offline:tr('Обнови статус перед следующим действием.','Refresh status before taking another action.')
+  };
+  $: steps=edited?[]:status?.steps||[];
+  $: activeName=pending?labels[pending]:task.op==='check'?labels.check:stage==='done'?tr('Формирование отчёта','Preparing report'):phases[stage]||labels[task.op];
+  $: failedStep=summary.failedStep||(stage==='idle'||task.op==='check'?'check':stage);
+  $: transfer=state==='running'&&!problem&&status?.transfer&&['initial','final','ready','retry'].includes(stage)?status.transfer:null;
+  $: endpointName=mode==='token'?sources.find(s=>s.id===source)?.name||status?.host:host;
+  $: destinationName=targets.find(t=>t.id===connectionId)?.name;
+  $: hasReport=!edited&&['done','returned'].includes(stage)&&!status?.active;
+  $: checkResults=[
+    [tr('Приложения и сеть','Applications and network'),summary.accepted],
+    [tr('Источник запущен','Source running'),status?.sourceState==='restored'],
+    [tr('SSH назначения','Destination SSH'),summary.sshChecked],
+    ...(summary.dockerChecked?[['Docker',true]]:[])
+  ];
+  $: logText=edited?'':[
+    ...(status?.log||[]).map(line=>line.replace(/([a-z-]+)$/,key=>phases[key]||key)),
+    ...(task.cleanup?[task.cleanup]:[]),
+    ...steps.map(step=>(phases[step.phase]||step.phase)+' · '+stepStatus[step.status]+' · '+duration(step.seconds)),
+    ...(task.connected?[title.connected]:[]),...(operationError?[operationError]:[])
+  ].join('\n');
+  function changePeer(){
+    edited=true;secret='';operationError='';copied='';
+  }
+  function message(code){
+    if(!code)return '';
+    if(['MIGRATION_TICKET','MIGRATION_KEY_INVALID','MIGRATION_PUBLIC_KEY','MIGRATION_LEASE_INVALID'].includes(code))return tr('Временный доступ недействителен. Проверь связь снова.','Temporary access invalid. Test the connection again.');
+    if(['Source changed','Repeat source changed','MIGRATION_SOURCE_CHANGED'].includes(code))return tr('Изменилась идентификация источника.','Source identity changed.');
+    if(['Target identity changed','Repeat destination changed'].includes(code))return tr('Изменилась идентификация назначения.','Destination identity changed.');
+    if(platformError(code))return tr('Несовместимая платформа','Unsupported platform');
+    if(/Insufficient staging space|Insufficient free space/.test(code))return tr('Недостаточно места на назначении.','Not enough space on the destination.');
+    if(code.includes('Insufficient available memory'))return tr('Недостаточно свободной памяти.','Insufficient available memory.');
+    if(code.startsWith('Runtime missing:'))return tr('Не все сетевые проверки пройдены.','Some network checks failed.');
+    if(code.startsWith('MIGRATION_COMMAND_RC_'))return tr('Команда завершилась с ошибкой.','A command failed.');
+    return errors[code]||tr('Операция не выполнена. Подробности в журнале.','Operation failed. See the log for details.');
+  }
+  function actionName(action){
+    if(action==='start')return tr('Начать миграцию','Start migration');
+    if(action==='resume'&&state==='failed')return tr('Повторить этап','Retry step');
+    if(action==='retry'&&stage==='done')return tr('Повторить перенос','Repeat migration');
+    if(action==='check'&&blocked)return tr('Проверить платформы','Check platforms');
+    return labels[action];
+  }
+  async function copyLog(){
+    try{
+      if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(logText);
+      else {
+        const range=document.createRange();range.selectNodeContents(output);
+        const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);
+        if(!document.execCommand('copy'))throw Error();
+        selection.removeAllRanges();
+      }
+      copied=tr('Скопировано','Copied');
+    }catch{copied=tr('Выдели журнал и скопируй вручную','Select the log and copy manually');}
+  }
+  function errorText(error){
+    return error.split(' / ').map(message).join(' · ');
+  }
+  function detailRows(h){
+    return [
+      [tr('Публичные IP','Public IPs'),[...(h.ipv4||[]),...(h.ipv6||[])].join(', ')||'—'],
+      [tr('RAM / доступно','RAM / available'),bytes(h.memory?.MemTotal,locale)+' / '+bytes(h.memory?.MemAvailable,locale)],
+      [tr('Swap / свободно','Swap / free'),bytes(h.memory?.SwapTotal,locale)+' / '+bytes(h.memory?.SwapFree,locale)],
+      [tr('Интерфейсы','Interfaces'),h.interfaces?.join(', ')||'—'],
+      [tr('Маршруты / правила','Routes / rules'),(h.routeCount??'—')+' / '+(h.ruleCount??'—')],
+      ['UFW',h.ufw==null?'—':h.ufw?tr('Включён','Active'):tr('Выключен','Inactive')]
+    ];
+  }
+  function lists(h){
+    return [[tr('Приложения','Applications'),h.applications],[tr('Системные службы и таймеры','System units'),h.services,h.serviceCount],
+      [tr('Пользовательские службы','User service files'),h.userUnits],[tr('Контейнеры','Containers'),h.containers],
+      [tr('Тома Docker','Docker volumes'),h.volumes],[tr('Службы баз данных','Database services'),h.databases]];
+  }
+
   function preset(id){
     const ep=sshSources.find(s=>s.id===id)?.endpoint;
     host=ep?.host||'';port=ep?.port||22;secret='';
@@ -36,7 +163,7 @@
   async function update(op=''){
     if(closed||busy)return;
     clearTimeout(timer);
-    busy=true;problem='';
+    busy=true;problem='';pending=op;
     try{
       if(!status){
         const caps=await rpc({action:'migration-capabilities'});
@@ -46,20 +173,29 @@
         operationError='';
         const id=status.id||undefined;
         const request=op==='stop'?{action:'migration-stop',id}:mode==='token'?{action:'migration-token',source,operation:op,id}:{action:'migration-'+op,id,host:host.trim(),port,user,[auth]:secret};
-        await rpc(request);
+        await rpc(request);edited=false;cancelRequested=op==='stop';
         secret='';
       }
       const next=await rpc({action:'migration-status'});
       if(!Array.isArray(next.actions))throw Error('MIGRATION_STATUS_INVALID');
+      const previousRun=status?.task?.run;
       status=next;
+      if(next.active||next.id&&next.phase!=='cancelled')edited=false;
+      if(next.active||next.task?.run!==previousRun)operationError='';
+      if(!next.active)cancelRequested=false;
+      if((first||(!edited&&!op&&next.task?.op==='check'&&!next.active))&&next.task?.host){
+        const t=next.task;
+        mode=t.mode||'ssh';host=t.host;port=t.port||22;user=t.user||'root';source=t.source||'';
+      }
+      first=false;
       if(next.id&&next.phase!=='cancelled'){
         mode=next.mode;host=next.host;port=next.port;user=next.user;source=next.source;
       }
     }catch(e){
-      problem=['INVALID_RPC_ACTION_OR_FIELDS','RFS_MANAGEMENT_UPDATE_REQUIRED'].includes(e.message)?tr('Нужна версия RFS с Migration API.','Update RFS to a version with Migration API.'):e.message;
+      problem=['INVALID_RPC_ACTION_OR_FIELDS','RFS_MANAGEMENT_UPDATE_REQUIRED'].includes(e.message)?'RFS_MANAGEMENT_UPDATE_REQUIRED':e.message;
       if(op){operationError=problem;problem='';}
     }finally{
-      busy=false;
+      pending='';busy=false;
       if(!closed&&status)timer=setTimeout(()=>update(),status.active||problem?2500:10000);
     }
   }
@@ -67,58 +203,219 @@
   onDestroy(()=>{closed=true;clearTimeout(timer);controller.abort();secret='';});
 </script>
 
-<section class="migration" data-testid="migration-panel" aria-label={tr('Миграция','Migration')}>
-  <div class="rf-card-head"><strong>{tr('Миграция сервера','Server migration')}</strong><button class="button" type="button" disabled={busy} onclick={()=>update()}>{tr('Обновить','Refresh')}</button></div>
-  <div class="fields">
-    <label>{tr('Назначение','Destination')}<select value={connectionId} disabled={busy} onchange={e=>choose(targets.find(t=>t.id===e.currentTarget.value).device)}>{#each targets as t}<option value={t.id}>{t.name}</option>{/each}</select></label>
-    {#if status}
-      <label>{tr('Подключение','Connection')}<select bind:value={mode} disabled={locked||busy||status.active} onchange={()=>{secret='';source='';}}><option value="ssh">SSH</option><option value="token">RFS Token</option></select></label>
-      {#if mode==='token'}
-        <label>{tr('Источник','Source')}<select bind:value={source} disabled={locked||busy||status.active}><option value="">{tr('Выбери сервер','Select server')}</option>{#each sources as s}<option value={s.id}>{s.name}</option>{/each}</select></label>
-      {:else}
-        {#if !locked&&sshSources.length}<label>{tr('Источник','Source')}<select onchange={e=>preset(e.currentTarget.value)}><option value="">{tr('Другой сервер','Other server')}</option>{#each sshSources as s}<option value={s.id}>{s.name}</option>{/each}</select></label>{/if}
-        <label>{tr('Адрес источника','Source host')}<input bind:value={host} disabled={locked||status.active} placeholder="IP / DNS" autocomplete="off"/></label>
-        <label>{tr('Порт SSH','SSH port')}<input type="number" min="1" max="65535" bind:value={port} disabled={locked||status.active}/></label>
-        <label>{tr('Пользователь (UID 0)','User (UID 0)')}<input bind:value={user} disabled={locked||status.active} autocomplete="off"/></label>
-        {#if !status.active}
-          <label>{tr('Авторизация','Authentication')}<select bind:value={auth} onchange={()=>secret=''}><option value="password">{tr('Пароль','Password')}</option><option value="privateKey">{tr('Ключ SSH','SSH key')}</option></select></label>
-          <label>{auth==='password'?tr('Пароль','Password'):tr('Закрытый ключ','Private key')}{#if auth==='password'}<input type="password" autocomplete="new-password" bind:value={secret}/>{:else}<textarea rows="3" autocomplete="off" spellcheck="false" bind:value={secret}></textarea>{/if}</label>
-        {/if}
-      {/if}
-    {/if}
+<section class="migration" data-testid="migration-panel" data-outcome={showState} aria-label={tr('Миграция','Migration')}>
+  <div class="rf-card-head">
+    <strong>{tr('Миграция сервера','Server migration')}</strong>
+    <button class="button" type="button" data-refresh disabled={busy} onclick={()=>update()}>{tr('Обновить','Refresh')}</button>
   </div>
   {#if status}
-    <small>{mode==='token'?tr('Временный доступ ограничен IPv4 назначения.','Temporary access is limited to the destination IPv4.'):tr('Первый ключ хоста запоминается. Для повторного подключения введи пароль или ключ заново.','The first host key is remembered. Re-enter the password or key to reconnect.')}</small>
-    <div class="rf-card-head"><strong>{phases[status.phase]||status.phase}</strong><span>{status.active?tr('В работе','Running'):''} · {status.elapsed} {tr('с','s')}</span></div>
-    {#if status.transfer?.bytes!=null}
-      <progress max="100" value={status.transfer.percent}></progress>
-      <small>rsync · {status.transfer.percent}% · {status.transfer.bytes.toLocaleString()} B · {status.transfer.speed}</small>
+    <article class="card hero" class:good={['connected','ready','success','returned'].includes(showState)} class:bad={showState==='failed'} class:warn={['paused','partial','offline'].includes(showState)}>
+      <div class="line">
+        <h3 role="status"><i aria-hidden="true"></i>{title[showState]}</h3>
+        {#if !edited&&task.op}<span class="time">{tr('Задание','Task')} · {duration(status.elapsed)}</span>{/if}
+      </div>
+      {#if showState==='running'||showState==='submitting'}
+        <strong>{activeName}</strong>
+      {:else if blocked&&!operationError}
+        <div role="alert" class="issue">
+          <strong>{tr('Несовместимая платформа','Unsupported platform')}</strong>
+          {#each failedHosts as side}
+            <div>{sides[side]} · {hosts[side].os||'—'} {hosts[side].version||''} · {hosts[side].arch||'—'}</div>
+          {:else}
+            <div>{tr('Старое задание не сохранило данные серверов. Проверь обе платформы.','The previous job has no host details. Check both platforms.')}</div>
+          {/each}
+          <div>{tr('Оба сервера должны использовать Ubuntu 24.04 x86_64.','Both servers must run Ubuntu 24.04 x86_64.')}</div>
+        </div>
+      {:else}
+        {#if !edited&&!operationError&&!problem&&(task.error||task.cleanup)&&showState!=='paused'}
+          <div role="alert" class="issue"><strong>{phases[failedStep]||labels[failedStep]||labels[task.op]||''}</strong>
+            {#if task.error}<div>{message(task.error)}</div>{/if}
+            {#if task.cleanup}<div>{message(task.cleanup)}</div>{/if}
+          </div>
+        {/if}
+        {#if instructions[showState]}<small>{instructions[showState]}</small>{/if}
+      {/if}
+      {#if operationError}<div class="issue" role="alert">{errorText(operationError)}</div>{/if}
+      {#if !edited&&(locked||endpointName)&&!problem}
+        <div class="route">
+          {#each ['source','destination'] as side}
+            {@const sourceSide=side==='source'}
+            {@const runtime=sourceSide?status.sourceState:status.destinationState}
+            {#if !sourceSide}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-6-6 6 6-6 6"/></svg>{/if}
+            <div>
+              <small>{sides[side]}</small><b>{sourceSide?endpointName||'—':destinationName}</b>
+              <span class:positive={['restored','verified'].includes(runtime)}>{phases[runtime]||'—'}</span>
+            </div>
+          {/each}
+        </div>
+      {/if}
+      {#if transfer&&transfer.bytes!=null}
+        <div class="transfer">
+          <div class="line"><strong>{tr('Текущая синхронизация','Current sync')}</strong><b>{transfer.percent}%</b></div>
+          <progress aria-label={tr('Текущая синхронизация','Current sync')} max="100" value={transfer.percent}></progress>
+          <div class="line"><span>{bytes(transfer.bytes,locale)}{transfer.total!=null?' / '+bytes(transfer.total,locale):''}</span><strong>{transfer.speed}</strong></div>
+        </div>
+      {/if}
+    </article>
+    {#if !locked&&!status.active}
+      <div class="card setup">
+        <div class="line"><b>{tr('Подключение','Connection')}</b>
+          <div class="switch" aria-label={tr('Способ подключения','Connection method')} role="group">
+            {#each ['ssh','token'] as method}
+              <button type="button" disabled={busy} aria-pressed={mode===method} onclick={()=>{if(mode!==method){changePeer();source='';mode=method;}}}>{method==='ssh'?'SSH':'RFS Token'}</button>
+            {/each}
+          </div>
+        </div>
+        <div class="fields">
+          {#if mode==='token'}
+            <label>{sides.source}<select data-source bind:value={source} disabled={busy} onchange={changePeer}><option value="">{tr('Выбери сервер','Select server')}</option>{#each sources as s}<option value={s.id}>{s.name}</option>{/each}</select></label>
+          {:else}
+            {#if sshSources.length}<label>{sides.source}<select disabled={busy} onchange={e=>{changePeer();preset(e.currentTarget.value);}}><option value="">{tr('Другой сервер','Other server')}</option>{#each sshSources as s}<option value={s.id}>{s.name}</option>{/each}</select></label>{/if}
+            <label>{tr('Адрес источника','Source host')}<input bind:value={host} disabled={busy} placeholder="IP / DNS" oninput={changePeer} autocomplete="off"/></label>
+          {/if}
+          <label>{sides.destination}<select data-destination value={connectionId} disabled={busy} onchange={e=>choose(targets.find(t=>t.id===e.currentTarget.value).device)}>{#each targets as t}<option value={t.id}>{t.name}</option>{/each}</select></label>
+          {#if mode==='ssh'}
+            <label>{tr('Порт SSH','SSH port')}<input type="number" min="1" max="65535" bind:value={port} oninput={changePeer} disabled={busy}/></label>
+            <label>{tr('Пользователь (UID 0)','User (UID 0)')}<input bind:value={user} oninput={changePeer} disabled={busy} autocomplete="off"/></label>
+          {/if}
+        </div>
+        {#if mode==='token'&&!sources.length}<small>{tr('Добавь источник с токеном управления RFS.','Add a source with an RFS management token.')}</small>{/if}
+      </div>
     {/if}
-    <div class="fields"><span>{tr('Источник','Source')} · {phases[status.sourceState]}</span><span>{tr('Назначение','Destination')} · {phases[status.destinationState]}</span></div>
-    {#if status.task?.connected&&!operationError&&!status.task.cleanup}<small>{tr('Соединение установлено','Connection verified')}</small>{/if}
-    {#if status.reboot}<p>{tr('Перезагрузи назначение и продолжи.','Reboot the destination and resume.')}</p>{/if}
-    {#if !operationError&&(status.task?.error||status.task?.cleanup)}<p role="alert">{errors[status.task.error]||status.task.error} {errors[status.task.cleanup]||status.task.cleanup}</p>{/if}
-    {#if status.phase==='ready'||status.phase==='retry'}<small>{tr('При финальной синхронизации приложения источника остановятся и запустятся снова. DNS не меняется.','Final sync will stop and restart source applications. DNS stays unchanged.')}</small>{/if}
-    {#if status.phase==='done'}<small>{tr('Возврат остановит назначение без обратного копирования новых данных.','Returning stops the destination without copying new writes back.')}</small>{/if}
-    <div class="rf-actions">
-      {#each status.actions.filter(a=>labels[a]) as action}
-        <button type="button" class="button" data-migration-action={action} disabled={busy||!!problem||(action!=='stop'&&(mode==='token'?!source:!host.trim()||!user||!port||!secret))} onclick={()=>update(action)}>{labels[action]}</button>
-      {/each}
-    </div>
-    {#if status.log?.length}<details open><summary>{tr('Журнал','Log')}</summary><pre>{status.log.join('\n')}</pre></details>{/if}
+    {#if !edited&&!blocked&&(summary.planned!=null||summary.transferred!=null||summary.free!=null||status.workSeconds>0)}
+      <div class="metrics">
+        {#each [[tr('К переносу','Planned'),bytes(summary.planned,locale)],[tr('Передано за все проходы','All sync passes'),bytes(summary.transferred,locale)],[tr('Свободно на назначении','Destination free'),bytes(summary.free??hosts.destination?.free,locale)],[tr('Время работы','Active time'),duration(status.workSeconds)]] as metric}
+          <div class="card"><small>{metric[0]}</small><strong>{metric[1]}</strong></div>
+        {/each}
+      </div>
+    {/if}
+    {#if hasReport}
+      <article class="card report">
+        <div class="line"><b>{tr('Итоговая проверка','Final checks')}</b><small>{tr('Получено по сети','Network received')} · {bytes(summary.received,locale)}</small></div>
+        <div class="checks">
+          {#each checkResults as check}
+            <div class:positive={check[1]}><b>{check[1]?'✓':'—'}</b> {check[0]} · {check[1]?tr('Пройдено','Passed'):tr('Нет подтверждения','Unverified')}</div>
+          {/each}
+        </div>
+        <small>{tr('Постоянные точки входа','Persistent endpoints')} · {summary.endpoints??'—'} &nbsp; SQLite · {summary.sqlite??'—'}</small>
+        {#if summary.restoredApps?.length}<div>{tr('Восстановленные приложения','Restored applications')} · {summary.restoredApps.join(', ')}</div>{/if}
+        {#if summary.restored?.length}
+          <details><summary>{tr('Восстановленные службы','Restored units')} · {summary.restoredCount}</summary><p>{summary.restored.join(', ')}</p></details>
+        {/if}
+        {#if summary.reviewCount}<div class="warning">{tr('Проверь ссылки на исходные IP и интерфейсы','Review references to source IPs and interfaces')} · {summary.reviewCount}</div>{/if}
+        {#if stage==='done'}
+          <strong>{tr('DNS не изменялся','DNS unchanged')}</strong>
+          {#each ['ipv4','ipv6'] as k}
+            {#if hosts.source?.[k]?.length}
+              <div class="dns"><b>{k==='ipv4'?'A':'AAAA'}</b> {hosts.source[k].join(', ')} → {hosts.destination?.[k]?.join(', ')||tr('проверь адрес','check address')}</div>
+            {/if}
+          {/each}
+          <small>{tr('Проверь фоновые задачи на двух серверах. Возврат остановит назначение без копирования новых записей обратно.','Check scheduled jobs on both servers. Returning stops the destination without copying new writes back.')}</small>
+        {/if}
+      </article>
+    {/if}
+    {#if hosts.source||hosts.destination}
+      <div class="pair">
+        {#each ['source','destination'] as side}
+          {@const h=hosts[side]}
+          {#if h}
+            <article class="card host" data-host={side}>
+              <div class="line"><b>{sides[side]}</b>
+                {#if h.compatible!=null}<span class:positive={h.compatible} class:negative={!h.compatible}>{h.compatible?tr('Совместим','Compatible'):tr('Несовместим','Incompatible')}</span>{/if}
+              </div>
+              <strong>{h.os==='ubuntu'?'Ubuntu':h.os||'—'} {h.version||''} · {h.arch||'—'}</strong>
+              <small>{tr('Ядро','Kernel')} · {h.kernel||'—'}</small>
+              {#if h.memory}
+                <dl>{#each detailRows(h) as row}<div><dt>{row[0]}</dt><dd>{row[1]}</dd></div>{/each}</dl>
+                <div class="counts">
+                  {#each lists(h) as list}
+                    <details>
+                      <summary>{list[0]} · {list[2]??list[1]?.length??'—'}</summary>
+                      <p>{list[1]?.join(', ')||tr('Нет данных','No data')}</p>
+                    </details>
+                  {/each}
+                </div>
+              {/if}
+            </article>
+          {/if}
+        {/each}
+      </div>
+    {/if}
+    {#if actions.length&&!problem}
+      <div class="card command">
+        {#if mode==='ssh'&&!status.active}
+          <div class="fields">
+            <label>{tr('Авторизация','Authentication')}<select bind:value={auth} onchange={()=>secret=''}><option value="password">{tr('Пароль','Password')}</option><option value="privateKey">{tr('Ключ SSH','SSH key')}</option></select></label>
+            <label>{auth==='password'?tr('Пароль','Password'):tr('Закрытый ключ','Private key')}{#if auth==='password'}<input type="password" autocomplete="new-password" bind:value={secret}/>{:else}<textarea rows="3" autocomplete="off" spellcheck="false" bind:value={secret}></textarea>{/if}</label>
+          </div>
+          <small>{tr('Первый ключ хоста запоминается. Данные входа нужны для каждого нового задания.','The first host key is remembered. Enter credentials for each new task.')}</small>
+        {/if}
+        <div class="rf-actions">
+          {#each actions as action,i}
+            <button type="button" class="button" class:primary={i===0&&!['stop','cancel','return'].includes(action)} data-migration-action={action} disabled={busy||cancelRequested||(action!=='stop'&&(mode==='token'?!source:!host.trim()||!user||!port||!secret))} onclick={()=>update(action)}>{actionName(action)}</button>
+          {/each}
+          {#if cancelRequested}<small>{tr('Отмена запрошена','Cancellation requested')}</small>{/if}
+        </div>
+      </div>
+    {/if}
+    {#if steps.length}
+      <article class="card timeline">
+        <b>{tr('Этапы операции','Operation stages')}</b>
+        <ol>
+          {#each steps as step}
+            <li data-step={step.phase} data-result={step.status}>
+              <span aria-hidden="true">{step.status==='success'?'✓':step.status==='failed'?'!':step.status==='running'?'●':'Ⅱ'}</span>
+              <div>{phases[step.phase]||step.phase}<small>{stepStatus[step.status]}</small></div>
+              <time>{duration(step.seconds)}</time>
+            </li>
+          {/each}
+        </ol>
+      </article>
+    {/if}
+    {#if logText}
+      <details class="card log">
+        <summary>{tr('Журнал операции','Operation log')}</summary>
+        <div class="line"><small aria-live="polite">{copied}</small><button type="button" class="button" onclick={copyLog}>{tr('Копировать','Copy')}</button></div>
+        <pre bind:this={output}>{logText}</pre>
+      </details>
+    {/if}
   {/if}
-  {#if operationError}<p role="alert">{operationError.split(' / ').map(code=>errors[code]||code).join(' · ')}</p>{/if}
-  {#if problem}<p role="alert">{problem.split(' / ').map(code=>errors[code]||code).join(' · ')}</p>{/if}
+  {#if problem}<p role="alert" class="issue">{errorText(problem)}</p>{/if}
 </section>
+
 <style>
-  .migration{display:grid;gap:12px;min-width:0;padding:12px 0}
-  .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:10px}
-  label{display:grid;gap:5px;font-size:.84rem;min-width:0}
-  input,select,textarea,progress{width:100%;min-width:0;box-sizing:border-box}
-  input,select,textarea,pre{font:inherit;border:1px solid var(--rf-d2-border);border-radius:7px;padding:8px;color:inherit;background:var(--rf-d2-bg,transparent)}
-  pre{overflow:auto;max-height:14rem;font: .8rem monospace;white-space:pre-wrap;overflow-wrap:anywhere}
-  progress{accent-color:var(--rf-success)}
-  .rf-actions,.rf-card-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-  .rf-card-head{justify-content:space-between}
-  [role=alert]{overflow-wrap:anywhere;color:var(--rf-danger)}
+  .migration,.card,.setup label,.command label,.route div,.transfer{display:grid;gap:10px;grid-template-columns:minmax(0,1fr);min-width:0;align-content:start}
+  .migration{--muted:var(--rf-muted,var(--rf-d2-muted));--edge:var(--rf-border,var(--rf-d2-border));--tone:var(--rf-accent,#3985ce);overflow-wrap:anywhere}
+  .card{padding:14px;border:1px solid var(--edge);border-radius:var(--rf-radius-card,10px);background:var(--rf-surface,var(--rf-panel,transparent))}
+  .hero{border-inline-start:4px solid var(--tone)}
+  .good{--tone:#199569}.bad{--tone:#d54a4a}.warn{--tone:#c88a24}
+  .line,.rf-card-head,.rf-actions,h3,.switch{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .line,.rf-card-head{justify-content:space-between}
+  h3,p,dl,dd,ol,pre{margin:0}
+  h3 i{width:9px;height:9px;border-radius:50%;background:var(--tone)}
+  small,dt,.time,time{color:var(--muted);font-size:.88em}
+  time,.time,.metrics,progress{font-variant-numeric:tabular-nums}
+  .issue,.warning,.dns{padding:9px 12px;border-radius:8px;background:color-mix(in srgb,var(--tone) 9%,transparent)}
+  .issue{--tone:#d54a4a}.warning{--tone:#c88a24}
+  .positive,[data-result=success]>span{color:var(--rf-success,#19855f)}
+  .negative,[data-result=failed]>span{color:var(--rf-danger,#d54a4a)}
+  .route,.metrics,.fields,.checks,.pair,.counts{display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .route{grid-template-columns:1fr auto 1fr;align-items:center;border-top:1px solid var(--edge);padding-top:10px}
+  .route div,label{gap:4px}.route svg{width:22px;height:22px;fill:none;stroke:var(--muted);stroke-width:2}
+  .metrics{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .metrics strong{font-size:1.13em}
+  input,textarea,select,progress{box-sizing:border-box;width:100%;min-width:0;max-width:100%;accent-color:var(--tone)}
+  .switch{border-radius:9px;border:1px solid var(--edge);padding:3px;gap:2px}
+  .switch button{font:inherit;background:transparent;color:inherit;border:0;border-radius:6px;padding:5px 10px;cursor:pointer}
+  .switch [aria-pressed=true]{background:color-mix(in srgb,var(--tone) 17%,transparent);font-weight:600}
+  dl div{display:flex;justify-content:space-between;gap:8px;border-top:1px solid var(--edge);padding:6px 0}
+  dd{text-align:end}summary{cursor:pointer;font-weight:600}details p{padding:6px 0}
+  ol{list-style:none;padding:0}
+  li{display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:center;gap:10px;padding:7px 0;border-top:1px solid var(--edge)}
+  li span{border:1px solid var(--edge);border-radius:50%;line-height:22px;text-align:center}
+  li small{display:block}
+  pre{white-space:pre-wrap;overflow:auto;max-height:18rem;font-size:.88em;line-height:1.6}
+  .log .line{margin:8px 0}
+  @media(max-width:850px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.pair,.checks{grid-template-columns:minmax(0,1fr)}}
+  @media(max-width:560px){.fields,.counts{grid-template-columns:minmax(0,1fr)}.card{padding:10px}.rf-actions button{width:100%;white-space:normal;height:auto}.route{gap:4px}}
 </style>

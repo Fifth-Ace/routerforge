@@ -328,11 +328,27 @@ def browser_test(build, chrome, work):
                         r.fulfill(status=200,content_type='application/json',body=json.dumps({'ok':False,'error':'INVALID_RPC_ACTION_OR_FIELDS'}));return
                     data={'version':1,'ssh':True,'token':True}
                 elif action=='migration-status':
-                    data=dict(id=None,phase='idle',active=False,actions=['check','prepare'],sourceState='unknown',destinationState='unverified',elapsed=0,task={},log=[])
-                    if model.get('migration_running'):data.update(id='b'*32,phase='initial',active=True,actions=['stop'],mode='ssh',host='source.test',user='root',port=22,transfer=dict(percent=43,bytes=1000,speed='2.4MB/s'),log=['initial'])
-                elif action=='migration-prepare':
-                    assert a['host']=='source.test' and a['password']=='sample-credential'
-                    model['migration_running']=True;data={'running':True}
+                    state=model.get('mig_state','idle')
+                    locked=state not in ('idle','timeout','connected','cancelled')
+                    phase=dict(timeout='idle',connected='idle',blocked='inventory',running='initial',paused='initial',success='done',partial='done').get(state,state)
+                    actions=dict(blocked=['check','cancel','resume'],running=['stop'],paused=['resume','cancel'],ready=['start','cancel'],partial=['retry','return'],success=['return']).get(state,['check','prepare'])
+                    task=dict(op='check' if not locked else 'prepare',connected=state=='connected')
+                    if state=='timeout':task.update(error='MIGRATION_SSH_TIMEOUT')
+                    if state=='blocked':task.update(error='Ubuntu 24.04 x86_64 required')
+                    if state=='paused':task.update(error='MIGRATION_INTERRUPTED')
+                    host=dict(os='ubuntu',arch='x86_64',version='24.04',compatible=True,kernel='6.8.0',memory=dict(MemTotal=4096),applications=['nginx'])
+                    hosts=dict(source=dict(host,ipv4=['192.0.2.1']),destination=dict(host,ipv4=['192.0.2.2']))
+                    if state=='blocked':hosts['destination'].update(compatible=False,version='22.04')
+                    summary=dict(hosts=hosts,planned=2048,prepared=phase in ('ready','done'),accepted=state=='success',reportReady=phase=='done',sshChecked=True,restored=['nginx.service'],restoredCount=1) if locked else {}
+                    data=dict(id='b'*32 if locked else None,phase=phase,active=state=='running',actions=actions,mode='ssh',host='source.test',user='root',port=22,
+                              sourceState='restored' if phase=='done' else 'unknown',destinationState='verified' if state=='success' else 'unverified',elapsed=42,task=task,summary=summary,
+                              steps=[dict(phase='inventory',status='failed' if state=='blocked' else 'success',seconds=3)] if locked else [],log=[phase])
+                    if state=='running':data.update(transfer=dict(percent=43,bytes=1000,speed='2.4MB/s'))
+                    if state not in ('timeout','blocked'):data.update(outcome=state)
+                elif action.startswith('migration-'):
+                    if action!='migration-stop':assert a['host']=='source.test' and a['password']=='sample-credential'
+                    assert action=='migration-'+model['mig_action']
+                    model['mig_state']=model['mig_next'];data={'running':True}
                 elif action=='capabilities':
                     data={'schema':1,'configuration':1,'restic_available':bool(model.get('native_restic',False)),'direct_rff':1,'portable_rff':2,'portable_storage':1,'portable_ready':True,'sftp_management':1,'backup_lifecycle':int(model.get('native_lifecycle',True)),'full_server_capture':1,'recovery_jobs':int(model.get('native_recovery',False))}
                     if model.get('native_deploy'):data.update(recovery_deploy=1,recovery_environment=1,recovery_cleanup=1)
@@ -1211,18 +1227,57 @@ def browser_test(build, chrome, work):
                             migration=page.get_by_test_id('migration-panel')
                             expect(migration).to_be_visible()
                             expect(migration.get_by_role('alert')).to_contain_text('Migration API')
-                            migration.get_by_role('button',name='Обновить' if locale=='ru' else 'Refresh',exact=True).click()
-                            migration.locator('select').nth(1).select_option('token')
-                            expect(migration.locator('[data-migration-action=check]')).to_be_disabled()
-                            migration.locator('select').nth(1).select_option('ssh')
-                            migration.locator('input[placeholder="IP / DNS"]').fill('source.test')
-                            migration.locator('input[type=password]').fill('sample-credential')
-                            migration.locator('[data-migration-action=prepare]').click()
-                            expect(migration.get_by_text('2.4MB/s',exact=False)).to_be_visible()
-                            page.reload(wait_until='domcontentloaded')
-                            expect(migration.locator('progress')).to_have_attribute('value','43')
-                            assert 'sample-credential' not in page.url
-                            model['migration_running']=False
+                            refresh=migration.locator('[data-refresh]')
+                            refresh.click()
+                            def mig_expect(state):
+                                expect(migration).to_have_attribute('data-outcome',state)
+                                if state!='ready':expect(migration.locator('[data-migration-action=start]')).to_have_count(0)
+                                if state!='paused':expect(migration.locator('[data-migration-action=resume]')).to_have_count(0)
+                            def mig_action(op,state):
+                                model.update(mig_action=op,mig_next=state)
+                                if op!='stop':migration.locator('input[type=password]').fill('sample-credential')
+                                migration.locator('[data-migration-action='+op+']').click()
+                                expect(refresh).to_be_enabled()
+                                assert model['mig_state']==state, (op,model['mig_state'],state)
+                                mig_expect('failed' if state in ('blocked','timeout') else state)
+                            for mig_width in (1280,390):
+                                page.set_viewport_size(dict(width=mig_width,height=900))
+                                mig_expect('idle')
+                                migration.get_by_role('button',name='RFS Token',exact=True).click()
+                                expect(migration.locator('[data-migration-action=check]')).to_be_disabled()
+                                migration.get_by_role('button',name='SSH',exact=True).click()
+                                migration.locator('input[placeholder="IP / DNS"]').fill('source.test')
+                                mig_action('check','timeout')
+                                expect(migration.get_by_role('alert')).to_contain_text('SSH')
+                                mig_action('check','connected')
+                                mig_action('prepare','blocked')
+                                expect(migration.get_by_role('alert')).to_contain_text('22.04')
+                                expect(migration.locator('[data-step=inventory]')).to_have_attribute('data-result','failed')
+                                mig_action('cancel','cancelled')
+                                mig_action('check','connected')
+                                mig_action('prepare','ready')
+                                expect(migration.locator('[data-host=source]')).to_contain_text('192.0.2.1')
+                                assert migration.evaluate('(el)=>el.scrollWidth<=el.clientWidth+2'), 'migration inventory overflow'
+                                mig_action('start','running')
+                                expect(migration.get_by_text('2.4MB/s',exact=False)).to_be_visible()
+                                page.reload(wait_until='domcontentloaded')
+                                expect(migration.locator('progress')).to_have_attribute('value','43')
+                                assert 'sample-credential' not in page.url
+                                model['mig_state']='paused';refresh.click();mig_expect('paused')
+                                mig_action('resume','running')
+                                mig_action('stop','cancelled')
+                                mig_action('check','connected')
+                                mig_action('prepare','ready')
+                                mig_action('start','running')
+                                model['mig_state']='partial';refresh.click();mig_expect('partial')
+                                mig_action('retry','running')
+                                model['mig_state']='success';refresh.click();mig_expect('success')
+                                expect(migration.locator('.report')).to_contain_text('192.0.2.2')
+                                page.reload(wait_until='domcontentloaded');mig_expect('success')
+                                expect(migration.locator('.hero')).to_contain_text('Миграция завершена' if locale=='ru' else 'Migration complete')
+                                print(f'MIG-UI lifecycle PASS locale={locale} width={mig_width}',flush=True)
+                                model['mig_state']='idle';page.reload(wait_until='domcontentloaded');mig_expect('idle')
+                            page.set_viewport_size(dict(width=1280,height=900))
                             model.update(unified_fixture=True,unified_actions=[])
                             try:
                                 shell.get_by_role('button',name='Подключения' if locale=='ru' else 'Connections',exact=True).click()

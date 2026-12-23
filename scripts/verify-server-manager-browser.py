@@ -345,17 +345,21 @@ def browser_test(build, chrome, work):
                     if state=='component':
                         phase='prepare';task.update(error='COMPAT_WHEEL / example==1.0');actions=['resume','cancel']
                     summary=dict(hosts=hosts,planned=2048,prepared=phase in ('ready','done'),accepted=state=='success',reportReady=phase=='done',sshChecked=True,restored=['nginx.service'],restoredCount=1) if locked else {}
-                    data=dict(supported=dict(versions=['24.04','26.04']),id='b'*32 if locked else None,phase=phase,active=state=='running',actions=actions,mode='ssh',host='source.test',user='root',port=22,
+                    data=dict(adaptive=True,speed=model.get('mig_speed','auto'),defer=True,supported=dict(versions=['24.04','26.04']),id='b'*32 if locked else None,phase=phase,active=state=='running',actions=actions,mode='ssh',host='source.test',user='root',port=22,
                               sourceState='restored' if phase=='done' else 'unknown',destinationState='verified' if state=='success' else 'unverified',elapsed=42,task=task,summary=summary,
                               steps=[dict(phase='inventory',status='failed' if state=='blocked' else 'success',seconds=3)] if locked else [],log=[phase])
+                    if state=='deferred':data.update(actions=['activate','cancel'],sourceState='restored',destinationState='deferred')
                     if state=='running':
-                        stats=dict(mode='transfer',percent=43,bytes=1000,total=2325,speed='2.4MB/s',average=1234567,files=17,processed=32,entries=51,eta=73,lastActivity=1700000000)
+                        stats=dict(mode='transfer',workers=4,selected=4,percent=43,bytes=1000,total=2325,speed='2.4MB/s',average=1234567,files=17,processed=32,entries=51,eta=73,lastActivity=1700000000)
                         data.update(transfer=stats,events=[dict(stats,at=1700000000)],sourceState='unchanged',destinationState='staging')
                         if model.get('sync_mode'):data['transfer']=dict(mode=model['sync_mode'],age=32)
                     if state not in ('timeout','blocked','component'):data.update(outcome=state)
                 elif action.startswith('migration-'):
                     if action in ('migration-stop','migration-pause'):assert a==dict(action=action,id='b'*32,run='d'*32)
                     else:assert a['host']=='source.test' and a['password']=='sample-credential'
+                    if action in ('migration-resume','migration-prepare','migration-start','migration-retry'):
+                        assert a['defer'] is True
+                        model['mig_speed']=a['speed']
                     assert action=='migration-'+model['mig_action']
                     model['mig_state']=model['mig_next'];data={'running':True}
                 elif action=='capabilities':
@@ -1283,6 +1287,7 @@ def browser_test(build, chrome, work):
                                 expect(live.get_by_text('2.4MB/s',exact=True)).to_be_visible()
                                 expect(live).to_contain_text('00:01:13')
                                 expect(live).to_contain_text('32 / 51')
+                                expect(live.locator('[data-workers]')).to_contain_text('4 / 4')
                                 expect(migration.locator('[data-step=final]')).to_have_attribute('data-result','planned')
                                 assert live.evaluate('(x)=>x.scrollWidth<=x.clientWidth+2')
                                 for mode in ('scan','verify','idle'):
@@ -1299,11 +1304,19 @@ def browser_test(build, chrome, work):
                                 mig_action('pause','paused')
                                 page.reload(wait_until='domcontentloaded');mig_expect('paused')
                                 expect(migration.locator('[data-migration-action=stop]')).to_be_enabled()
+                                expect(migration.locator('[data-defer]')).to_be_checked()
+                                migration.locator('[data-speed]').select_option('single')
+                                migration.locator('[data-speed]').select_option('fast')
                                 mig_action('resume','running')
+                                assert model['mig_speed']=='fast'
                                 mig_action('stop','cancelled')
                                 mig_action('check','connected')
                                 mig_action('prepare','ready')
                                 mig_action('start','running')
+                                model['mig_state']='deferred';refresh.click();mig_expect('deferred')
+                                page.reload(wait_until='domcontentloaded');mig_expect('deferred')
+                                expect(migration.locator('[data-migration-action=activate]')).to_be_visible()
+                                mig_action('activate','running')
                                 model['mig_state']='partial';refresh.click();mig_expect('partial')
                                 mig_action('retry','running')
                                 model['mig_state']='success';refresh.click();mig_expect('success')

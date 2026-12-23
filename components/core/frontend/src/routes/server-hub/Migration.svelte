@@ -9,8 +9,8 @@
   $: sources=targets.filter(t=>t.device!==current?.device);
   $: sshSources=devices.filter(d=>d.enabled&&d.id!==current?.device).flatMap(d=>d.connections.filter(c=>c.enabled&&c.adapterId==='ssh-linux').map(c=>({id:c.id,name:d.name,endpoint:c.endpoints?.[0]})));
   $: locked=!!status?.id&&status.phase!=='cancelled';
-  $: labels={pause:tr('Приостановить','Pause'),check:tr('Проверить связь','Test connection'),prepare:tr('Подготовить','Prepare'),start:tr('Запустить миграцию','Start migration'),resume:tr('Продолжить','Resume'),retry:tr('Повторить','Retry'),cancel:tr('Отменить и очистить','Cancel and clean up'),stop:tr('Отменить после синхронизации','Cancel after sync'),return:tr('Вернуть на источник','Return to source'),source:tr('Запустить источник без остановки назначения','Start source without stopping destination')};
-  $: phases={unchanged:tr('Без изменений','Unchanged'),staging:tr('Подготовка данных','Staging data'),check:labels.check,stopping:tr('Остановка','Stopping'),'legacy-source':labels.source,'restart-source':labels.source,idle:tr('Ожидание','Idle'),inventory:tr('Инвентаризация','Inventory'),initial:tr('Первая синхронизация','Initial sync'),prepare:tr('Подготовка','Preparing'),ready:tr('Готов к переносу','Ready to migrate'),final:tr('Финальная синхронизация','Final sync'),'resume-source':tr('Возврат источника','Restarting source'),publish:tr('Развёртывание','Deploying'),start:tr('Запуск приложений','Starting apps'),retry:tr('Нужен повтор','Retry needed'),done:tr('Итоговая проверка','Final checks'),returned:tr('Возвращено на источник','Returned to source'),returning:tr('Возврат','Returning'),cancelled:tr('Отменено','Cancelled'),undo:tr('Откат','Rolling back'),recovering:tr('Восстановление','Recovering'),unknown:tr('Нет данных','Unknown'),stopped:tr('Остановлен','Stopped'),verified:tr('Проверен','Verified'),unverified:tr('Не проверен','Unverified'),restored:tr('Восстановлен','Restored')};
+  $: labels={activate:tr('Запустить приложения на назначении','Start destination apps'),pause:tr('Приостановить','Pause'),check:tr('Проверить связь','Test connection'),prepare:tr('Подготовить','Prepare'),start:tr('Запустить миграцию','Start migration'),resume:tr('Продолжить','Resume'),retry:tr('Повторить','Retry'),cancel:tr('Отменить и очистить','Cancel and clean up'),stop:tr('Отменить после синхронизации','Cancel after sync'),return:tr('Вернуть на источник','Return to source'),source:tr('Запустить источник без остановки назначения','Start source without stopping destination')};
+  $: phases={deferred:tr('Запуск отложен','Activation deferred'),unchanged:tr('Без изменений','Unchanged'),staging:tr('Подготовка данных','Staging data'),check:labels.check,stopping:tr('Остановка','Stopping'),'legacy-source':labels.source,'restart-source':labels.source,idle:tr('Ожидание','Idle'),inventory:tr('Инвентаризация','Inventory'),initial:tr('Первая синхронизация','Initial sync'),prepare:tr('Подготовка','Preparing'),ready:tr('Готов к переносу','Ready to migrate'),final:tr('Финальная синхронизация','Final sync'),'resume-source':tr('Возврат источника','Restarting source'),publish:tr('Развёртывание','Deploying'),start:tr('Запуск приложений','Starting apps'),retry:tr('Нужен повтор','Retry needed'),done:tr('Итоговая проверка','Final checks'),returned:tr('Возвращено на источник','Returned to source'),returning:tr('Возврат','Returning'),cancelled:tr('Отменено','Cancelled'),undo:tr('Откат','Rolling back'),recovering:tr('Восстановление','Recovering'),unknown:tr('Нет данных','Unknown'),stopped:tr('Остановлен','Stopped'),verified:tr('Проверен','Verified'),unverified:tr('Не проверен','Unverified'),restored:tr('Восстановлен','Restored')};
   $: errors={
     RFS_MANAGEMENT_UPDATE_REQUIRED:tr('Нужна версия RFS с Migration API.','Update RFS to a version with Migration API.'),
     MIGRATION_ACTION:tr('Действие недоступно. Обнови статус.','Action unavailable. Refresh status.'),
@@ -43,6 +43,7 @@
     MIGRATION_UPDATE_REQUIRED:tr('Обнови RFS на обоих серверах.','Update RFS on both servers.'),
     MIGRATION_LISTENER_FAILED:tr('Не удалось запустить временный SSH источника.','Could not start temporary source SSH.'),
     MIGRATION_SSH_FAILED:tr('Не удалось подключиться по SSH. Проверь доступность порта, ключ хоста и данные входа.','SSH failed. Check port reachability, the host key and credentials.'),MIGRATION_ROOT_REQUIRED:tr('Нужен пользователь с UID 0.','A UID 0 account is required.'),RFS_FULL_ACCESS_DISABLED:tr('Включи полный доступ RFS.','Enable RFS full access.'),MIGRATION_INTERRUPTED:tr('Операция прервана. Можно продолжить.','Interrupted. Resume the operation.'),LEASE_EXPIRY_FALLBACK:tr('Источник не подтвердил закрытие временного порта. Срок действия до 12 ч.','Source cleanup unconfirmed. The temporary listener expires within 12 hours.')};
+  let speed='auto',defer=true,optionsEdited=false;
   let edited=false, pending='', copied='', output, first=true,  cancelRequested=false;
   $: summary=status?.summary||{};
   $: task=status?.task||{};
@@ -54,6 +55,7 @@
   $: showState=problem?'offline':operationError?'failed':pending?'submitting':state;
   $: actions=actionsFor(status,state,blocked,edited).filter(a=>labels[a]);
   $: title={
+    deferred:tr('Данные развёрнуты · запуск отложен','Deployed · activation deferred'),
     submitting:tr('Отправка команды','Submitting command'),loading:tr('Получаем состояние','Loading status'),idle:tr('Не начато','Not started'),
     connected:tr('Соединение установлено','Connection verified'),running:tr('Выполняется','Running'),
     ready:tr('Готово к миграции','Ready to migrate'),paused:tr('Приостановлено','Paused'),
@@ -65,6 +67,7 @@
   $: stepStatus={planned:tr('Запланировано','Planned'),running:title.running,paused:title.paused,failed:title.failed,success:tr('Готово','Passed'),cancelled:tr('Отменено','Cancelled')};
   $: sides={source:tr('Источник','Source'),destination:tr('Назначение','Destination')};
   $: instructions={
+    deferred:tr('Источник восстановлен. Перед запуском назначения останови конфликтующие приложения на источнике. Проверка запуска ещё не выполнена.','Source restored. Stop conflicting source workloads before starting the destination. Runtime checks are pending.'),
     idle:tr('Выбери серверы и проверь доступ с назначения к источнику.','Choose the servers and test access from destination to source.'),
     connected:tr('Можно собрать инвентаризацию и подготовить назначение.','Run inventory and prepare the destination.'),
     ready:tr('Сверь ресурсы и службы. Во время финальной синхронизации приложения источника остановятся и запустятся снова.','Review resources and services. Final sync will stop and restart the source applications.'),
@@ -80,10 +83,10 @@
   $: activeName=pending?labels[pending]:task.op==='check'?labels.check:stage==='done'?tr('Формирование отчёта','Preparing report'):phases[stage]||labels[task.op];
   $: failedStep=summary.failedStep||(stage==='idle'||task.op==='check'?'check':stage);
   $: transfer=['running','paused'].includes(state)&&!problem&&(status?.transfer?.mode||status?.transfer?.bytes!=null)&&['initial','final','ready','retry'].includes(stage)&&status.transfer.mode!=='complete'?status.transfer:null;
-  $: modes={scan:tr('Подсчёт файлов','Scanning files'),waiting:tr('Ожидание данных','Waiting for data'),transfer:tr('Синхронизация','Transferring'),
+  $: modes={probe:tr('Измерение пропускной способности','Measuring throughput'),reconcile:tr('Сверка файлов и метаданных','Reconciling files and metadata'),scan:tr('Подсчёт файлов','Scanning files'),waiting:tr('Ожидание данных','Waiting for data'),transfer:tr('Синхронизация','Transferring'),
     idle:tr('Нет активности','No activity'),verify:tr('Проверка контрольных сумм','Checking file checksums'),
     paused:title.paused,cancelled:title.cancelled,interrupted:tr('Передача прервана','Transfer interrupted'),complete:tr('Проход завершён','Pass complete')};
-  $: plan=['inventory','initial','prepare','ready','final','resume-source','publish','start'];
+  $: plan=['inventory','initial','prepare','ready','final','resume-source','publish',status?.adaptive&&defer?'deferred':'start'];
   $: future=!edited&&!blocked&&['connected','running','ready','paused','idle'].includes(state)&&!['done','cancelled','returned','returning','recovering','undo'].includes(stage)
     ?plan.slice(stage==='retry'?3:Math.max(0,plan.indexOf(stage)+(stage==='ready'||steps.some(s=>s.phase===stage)?1:0))).map(phase=>({phase,status:'planned'})):[];
   $: timeline=[...steps,...future];
@@ -111,6 +114,7 @@
   }
   function message(code){
     if(!code)return '';
+    if(code==='MIGRATION_OPTIONS')return tr('Недопустимый режим передачи','Invalid transfer mode');
     if(compatibilityMessage(code,tr))return compatibilityMessage(code,tr);
     if(['MIGRATION_TICKET','MIGRATION_KEY_INVALID','MIGRATION_PUBLIC_KEY','MIGRATION_LEASE_INVALID'].includes(code))return tr('Временный доступ недействителен. Проверь связь снова.','Temporary access invalid. Test the connection again.');
     if(['Source changed','Repeat source changed','MIGRATION_SOURCE_CHANGED'].includes(code))return tr('Изменилась идентификация источника.','Source identity changed.');
@@ -123,6 +127,7 @@
     return errors[code]||tr('Операция не выполнена. Подробности в журнале.','Operation failed. See the log for details.');
   }
   function actionName(action){
+    if(action==='activate')return labels.activate;
     if(action==='stop'&&task.streaming)return labels.cancel;
     if(action==='retry'&&task.paused)return tr('Продолжить с проверкой','Resume with verification');
     if(action==='start')return tr('Начать миграцию','Start migration');
@@ -188,13 +193,20 @@
         const id=status.id||undefined;
         const control=['pause','stop'].includes(op);
         const request=control?{action:'migration-'+op,id,run:task.streaming?task.run:undefined}:mode==='token'?{action:'migration-token',source,operation:op,id}:{action:'migration-'+op,id,host:host.trim(),port,user,[auth]:secret};
-        await rpc(request);edited=false;cancelRequested=control?op:false;
+        if(status.adaptive&&['prepare','resume','retry','start'].includes(op))Object.assign(request,{speed,defer});
+        await rpc(request);
+        if(['prepare','resume','retry','start'].includes(op))optionsEdited=false;
+        edited=false;cancelRequested=control?op:false;
         secret='';
       }
       const next=await rpc({action:'migration-status'});
       if(!Array.isArray(next.actions))throw Error('MIGRATION_STATUS_INVALID');
       const previousRun=status?.task?.run;
       status=next;
+      if(next.adaptive&&!optionsEdited){
+        speed=next.active&&next.task?.speed||next.speed||'auto';
+        defer=(next.active?next.task?.defer:next.defer)??true;
+      }
       if(next.active||next.id&&next.phase!=='cancelled')edited=false;
       if(next.active||next.task?.run!==previousRun)operationError='';
       cancelRequested=next.active?(next.requested||cancelRequested):false;
@@ -224,7 +236,7 @@
     <button class="button" type="button" data-refresh disabled={busy} onclick={()=>update()}>{tr('Обновить','Refresh')}</button>
   </div>
   {#if status}
-    <article class="card hero" class:good={['connected','ready','success','returned'].includes(showState)} class:bad={showState==='failed'} class:warn={['paused','partial','offline'].includes(showState)}>
+    <article class="card hero" class:good={['connected','ready','success','returned'].includes(showState)} class:bad={showState==='failed'} class:warn={['paused','partial','offline','deferred'].includes(showState)}>
       <div class="line">
         <h3 role="status"><i aria-hidden="true"></i>{title[showState]}</h3>
         {#if !edited&&task.op}<span class="time">{tr('Задание','Task')} · {duration(status.elapsed)}</span>{/if}
@@ -267,6 +279,7 @@
       {#if transfer}
         <div class="transfer" data-testid="sync-live">
           <div class="line"><strong>{modes[transfer.mode]||tr('Текущая синхронизация','Current sync')}</strong>
+            {#if transfer.workers!=null}<span data-workers>{tr('Потоки','Workers')} · {transfer.workers}{transfer.selected?' / '+transfer.selected:''}</span>{/if}
             {#if transfer.percent!=null}<b>{transfer.percent}%</b>{/if}
           </div>
           {#if transfer.percent!=null}
@@ -277,7 +290,7 @@
             <span>{tr('Осталось','ETA')} · {duration(transfer.eta)}</span>
           </div>
           <div class="rates">
-            <div><small>{tr('Сейчас','Current')}</small><strong>{state==='paused'?'—':transfer.speed||'—'}</strong></div>
+            <div><small>{tr('Сейчас','Current')}</small><strong>{state==='paused'?'—':transfer.current!=null?bytes(transfer.current,locale)+tr('/с','/s'):transfer.speed||'—'}</strong></div>
             <div><small>{tr('В среднем','Average')}</small><strong>{transfer.average!=null?bytes(transfer.average,locale)+tr('/с','/s'):'—'}</strong></div>
             <div><small>{tr('Передано файлов','Files transferred')}</small><strong>{transfer.files??'—'}</strong></div>
             <div><small>{tr('Последняя активность','Last activity')}</small><strong>{stamp(transfer.lastActivity,locale)}</strong></div>
@@ -313,8 +326,24 @@
         {#if mode==='token'&&!sources.length}<small>{tr('Добавь источник с токеном управления RFS.','Add a source with an RFS management token.')}</small>{/if}
       </div>
     {/if}
+    {#if summary.fallback&&!edited}<small class="warning">{tr('Сбой параллельной передачи. Оставшиеся файлы передаются в один поток.','Parallel transfer failed. Remaining files use a single connection.')}</small>{/if}
     {#if actions.length&&!problem}
       <div class="card command">
+        {#if status.adaptive&&!status.active&&!blocked}
+          {#if ['idle','cancelled','inventory','initial'].includes(stage)}
+            <label class="mode">{tr('Скорость передачи','Transfer speed')}
+              <select data-speed bind:value={speed} onchange={()=>optionsEdited=true} disabled={busy}>
+                <option value="auto">{tr('Автоматически','Auto')}</option>
+                <option value="single">{tr('Обычная','Single')}</option>
+                <option value="fast">{tr('Ускоренная · до 4 потоков','Fast · up to 4 workers')}</option>
+              </select>
+            </label>
+          {/if}
+          {#if ['idle','cancelled','inventory','initial','prepare','ready','retry'].includes(stage)}
+            <label class="defer"><input type="checkbox" data-defer bind:checked={defer} onchange={()=>optionsEdited=true} disabled={busy}/>{tr('Отложить запуск приложений на назначении','Defer destination app activation')}</label>
+            {#if !defer}<small class="warning">{tr('Приложения могут работать на двух серверах одновременно.','Apps may run on both servers simultaneously.')}</small>{/if}
+          {/if}
+        {/if}
         {#if mode==='ssh'&&!status.active}
           <div class="fields">
             <label>{tr('Авторизация','Authentication')}<select bind:value={auth} onchange={()=>secret=''}><option value="password">{tr('Пароль','Password')}</option><option value="privateKey">{tr('Ключ SSH','SSH key')}</option></select></label>
@@ -440,6 +469,10 @@
   .route{grid-template-columns:1fr auto 1fr;align-items:center;border-top:1px solid var(--edge);padding-top:10px}
   .route div,label{gap:4px}.route svg{width:22px;height:22px;fill:none;stroke:var(--muted);stroke-width:2}
   .metrics{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .command .defer,.command .mode{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .command .defer{flex-wrap:nowrap}
+  .defer input{width:17px;height:17px;flex-shrink:0}
+  .mode select{width:auto;flex:1}
   .transfer{border-top:1px solid var(--edge);padding-top:10px;font-variant-numeric:tabular-nums}
   .rates{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr));gap:8px}
   .rates div{display:grid;gap:3px;align-content:start}

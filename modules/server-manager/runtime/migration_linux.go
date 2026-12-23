@@ -12,9 +12,15 @@ import (
 // Only the Server Manager daemon resolves the two independent management
 // credentials. Neither peer nor the browser receives the other server's token.
 func (m *monitor) migrationToken(s contract.State, dst binding, token string, raw []byte, r *http.Request) managementResult {
-	var a struct{ Action, Source, Operation, ID string }
+	var a struct {
+		Action, Source, Operation, ID, Speed string
+		Defer                                *bool
+	}
 	if json.Unmarshal(raw, &a) != nil || !rfsID.MatchString(a.Source) {
 		return managementError("MIGRATION_SOURCE_REQUIRED", false)
+	}
+	if a.Speed != "" && a.Speed != "auto" && a.Speed != "single" && a.Speed != "fast" {
+		return managementError("MIGRATION_OPTIONS", false)
 	}
 	src, ok := managementBinding(s, a.Source)
 	if !ok || src.DeviceID == dst.DeviceID {
@@ -32,6 +38,14 @@ func (m *monitor) migrationToken(s contract.State, dst binding, token string, ra
 		return managementError("MIGRATION_DESTINATION_IP", false)
 	}
 	return migrationExchange(a.Operation, a.ID, src, destination.Unmap().String(), func(source bool, req map[string]any) managementResult {
+		if !source && req["action"] == "migration-"+a.Operation {
+			if a.Speed != "" {
+				req["speed"] = a.Speed
+			}
+			if a.Defer != nil {
+				req["defer"] = *a.Defer
+			}
+		}
 		body, _ := json.Marshal(req)
 		if req["action"] == "migration-revoke" || req["action"] == "migration-discard" {
 			// The browser may already have disconnected. Bound the cleanup RPC independently.
@@ -51,7 +65,7 @@ func (m *monitor) migrationToken(s contract.State, dst binding, token string, ra
 
 func migrationExchange(op, id string, src binding, destination string, send func(bool, map[string]any) managementResult) managementResult {
 	switch op {
-	case "prepare", "check", "start", "resume", "retry", "return", "source", "cancel":
+	case "activate", "prepare", "check", "start", "resume", "retry", "return", "source", "cancel":
 	default:
 		return managementError("MIGRATION_ACTION", false)
 	}

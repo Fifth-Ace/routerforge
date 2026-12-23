@@ -18,13 +18,14 @@ export function outcomeOf(row) {
 export function actionsFor(row, outcome, blocked, edited) {
   if (!row) return [];
   const allowed = row.actions;
-  if (row.active) return allowed.filter(a=>a==='stop');
+  if (row.active) return allowed.filter(a=>a==='stop'||a==='pause');
   if (blocked && !edited) return allowed.filter(a=>a==='check'||a==='cancel');
   if (edited || ['idle','cancelled'].includes(row.phase)) {
     if (!edited && outcome==='connected') return allowed.filter(a=>a==='prepare'||a==='check').sort(a=>a==='prepare'?-1:1);
     return allowed.filter(a=>a==='check');
   }
   return allowed.filter(a=>{
+    if (a==='stop') return row.phase==='initial';
     if (a==='start') return row.phase==='ready' && row.summary?.prepared!==false && !row.reboot;
     if (a==='source') return row.sourceState!=='restored';
     if (a==='check') return !allowed.includes('resume');

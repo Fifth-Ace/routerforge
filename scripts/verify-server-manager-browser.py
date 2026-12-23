@@ -328,11 +328,13 @@ def browser_test(build, chrome, work):
                         r.fulfill(status=200,content_type='application/json',body=json.dumps({'ok':False,'error':'INVALID_RPC_ACTION_OR_FIELDS'}));return
                     data={'version':1,'ssh':True,'token':True}
                 elif action=='migration-status':
+                    if model.get('mig_offline'):
+                        r.fulfill(status=200,content_type='application/json',body=json.dumps({'ok':False,'error':'MIGRATION_UNAVAILABLE'}));return
                     state=model.get('mig_state','idle')
                     locked=state not in ('idle','timeout','connected','cancelled')
                     phase=dict(timeout='idle',connected='idle',blocked='inventory',running='initial',paused='initial',success='done',partial='done').get(state,state)
-                    actions=dict(blocked=['check','cancel','resume'],running=['stop'],paused=['resume','cancel'],ready=['start','cancel'],partial=['retry','return'],success=['return']).get(state,['check','prepare'])
-                    task=dict(op='check' if not locked else 'prepare',connected=state=='connected')
+                    actions=dict(blocked=['check','cancel','resume'],running=['pause','stop'],paused=['resume','stop'],ready=['start','cancel'],partial=['retry','return'],success=['return']).get(state,['check','prepare'])
+                    task=dict(streaming=True,run='d'*32,op='check' if not locked else 'prepare',connected=state=='connected')
                     if state=='timeout':task.update(error='MIGRATION_SSH_TIMEOUT')
                     if state=='blocked':task.update(error='Ubuntu 24.04 x86_64 required')
                     if state=='paused':task.update(error='MIGRATION_INTERRUPTED')
@@ -346,10 +348,14 @@ def browser_test(build, chrome, work):
                     data=dict(supported=dict(versions=['24.04','26.04']),id='b'*32 if locked else None,phase=phase,active=state=='running',actions=actions,mode='ssh',host='source.test',user='root',port=22,
                               sourceState='restored' if phase=='done' else 'unknown',destinationState='verified' if state=='success' else 'unverified',elapsed=42,task=task,summary=summary,
                               steps=[dict(phase='inventory',status='failed' if state=='blocked' else 'success',seconds=3)] if locked else [],log=[phase])
-                    if state=='running':data.update(transfer=dict(percent=43,bytes=1000,speed='2.4MB/s'))
+                    if state=='running':
+                        stats=dict(mode='transfer',percent=43,bytes=1000,total=2325,speed='2.4MB/s',average=1234567,files=17,processed=32,entries=51,eta=73,lastActivity=1700000000)
+                        data.update(transfer=stats,events=[dict(stats,at=1700000000)],sourceState='unchanged',destinationState='staging')
+                        if model.get('sync_mode'):data['transfer']=dict(mode=model['sync_mode'],age=32)
                     if state not in ('timeout','blocked','component'):data.update(outcome=state)
                 elif action.startswith('migration-'):
-                    if action!='migration-stop':assert a['host']=='source.test' and a['password']=='sample-credential'
+                    if action in ('migration-stop','migration-pause'):assert a==dict(action=action,id='b'*32,run='d'*32)
+                    else:assert a['host']=='source.test' and a['password']=='sample-credential'
                     assert action=='migration-'+model['mig_action']
                     model['mig_state']=model['mig_next'];data={'running':True}
                 elif action=='capabilities':
@@ -1238,11 +1244,15 @@ def browser_test(build, chrome, work):
                                 if state not in ('paused','failed'):expect(migration.locator('[data-migration-action=resume]')).to_have_count(0)
                             def mig_action(op,state):
                                 model.update(mig_action=op,mig_next=state)
-                                if op!='stop':migration.locator('input[type=password]').fill('sample-credential')
+                                if op not in ('stop','pause'):migration.locator('input[type=password]').fill('sample-credential')
                                 migration.locator('[data-migration-action='+op+']').click()
                                 expect(refresh).to_be_enabled()
                                 assert model['mig_state']==state, (op,model['mig_state'],state)
                                 mig_expect('failed' if state in ('blocked','timeout','component') else state)
+                            for width in (800,1080,1140):
+                                page.set_viewport_size(dict(width=width,height=900))
+                                labels=shell.locator('nav.rf-workspace-tabs .rf-tab-label')
+                                assert labels.count()>0 and labels.evaluate_all('(xs)=>xs.every(x=>x.scrollWidth<=x.clientWidth+1 && x.clientHeight<=parseFloat(getComputedStyle(x).lineHeight)+2)'), 'broken tab labels'
                             for mig_width in (1280,390):
                                 page.set_viewport_size(dict(width=mig_width,height=900))
                                 mig_expect('idle')
@@ -1269,11 +1279,26 @@ def browser_test(build, chrome, work):
                                 expect(migration.locator('[data-host=source]')).to_contain_text('192.0.2.1')
                                 assert migration.evaluate('(el)=>el.scrollWidth<=el.clientWidth+2'), 'migration inventory overflow'
                                 mig_action('start','running')
-                                expect(migration.get_by_text('2.4MB/s',exact=False)).to_be_visible()
+                                live=migration.get_by_test_id('sync-live')
+                                expect(live.get_by_text('2.4MB/s',exact=True)).to_be_visible()
+                                expect(live).to_contain_text('00:01:13')
+                                expect(live).to_contain_text('32 / 51')
+                                expect(migration.locator('[data-step=final]')).to_have_attribute('data-result','planned')
+                                assert live.evaluate('(x)=>x.scrollWidth<=x.clientWidth+2')
+                                for mode in ('scan','verify','idle'):
+                                    model['sync_mode']=mode
+                                    refresh.click();expect(live.locator('progress')).to_have_count(0)
+                                    expect(refresh).to_be_enabled()
+                                model.pop('sync_mode')
+                                model['mig_offline']=True;refresh.click();mig_expect('offline')
+                                expect(migration.locator('[data-migration-action]')).to_have_count(0)
+                                model['mig_offline']=False;refresh.click();mig_expect('running')
                                 page.reload(wait_until='domcontentloaded')
                                 expect(migration.locator('progress')).to_have_attribute('value','43')
                                 assert 'sample-credential' not in page.url
-                                model['mig_state']='paused';refresh.click();mig_expect('paused')
+                                mig_action('pause','paused')
+                                page.reload(wait_until='domcontentloaded');mig_expect('paused')
+                                expect(migration.locator('[data-migration-action=stop]')).to_be_enabled()
                                 mig_action('resume','running')
                                 mig_action('stop','cancelled')
                                 mig_action('check','connected')

@@ -44,3 +44,23 @@ export function bytes(value,locale) {
   const i=Math.min(4,Math.floor(Math.log2(Math.max(1,value))/10));
   return (value/1024**i).toLocaleString(locale,{maximumFractionDigits:1})+' '+(locale==='ru'?['Б','КиБ','МиБ','ГиБ','ТиБ']:['B','KiB','MiB','GiB','TiB'])[i];
 }
+
+export function compatibilityMessage(code,tr) {
+  const match=/^COMPAT_([A-Z_]+) \/ (.+)$/.exec(code);
+  if (!match) return '';
+  const labels={
+    ARCH:tr('Несовместимая архитектура или платформа','Incompatible architecture or platform'),
+    PACKAGE:tr('В репозиториях назначения нет подходящего пакета','No compatible destination package'),
+    REPO:tr('Проверь выпуск репозитория и доверенный ключ на назначении','Check repository suite and trusted key on the destination'),
+    DKMS:tr('Не удалось собрать или проверить модуль для ядра назначения','Target kernel module build or verification failed'),
+    VENV:tr('Не удалось пересобрать окружение Python','Python environment rebuild failed'),
+    VENV_LOCAL:tr('Локальной зависимости нужен переносимый дистрибутив','Local dependency needs a portable distribution'),
+    WHEEL:tr('Не удалось установить совместимый wheel для Python назначения','Cannot install a compatible wheel for the target Python'),
+    LIBRARY:tr('На назначении отсутствует библиотека','Missing destination library'),
+    GLIBC:tr('Приложению нужна более новая glibc','Application requires a newer glibc'),
+    ELF:tr('Не удалось проверить исполняемый файл','Cannot inspect executable'),
+    SQL:tr('Проверь логический дамп, версию СУБД и отсутствие конфликтующих данных','Check logical dump, database version and conflicting data'),
+    CHANGED:tr('Состав или платформа изменились после подготовки','Platform or inventory changed after preparation')
+  };
+  return match[2]+' · '+(labels[match[1]]||tr('Несовместимый компонент','Incompatible component'));
+}

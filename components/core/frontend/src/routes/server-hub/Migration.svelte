@@ -1,5 +1,5 @@
 <script>
-  import {outcomeOf,actionsFor,duration,bytes,platformError} from './migration-view.js';
+  import {compatibilityMessage,outcomeOf,actionsFor,duration,bytes,platformError} from './migration-view.js';
   import {onMount,onDestroy} from 'svelte';
   export let devices,connectionId,generation,req,locale,choose;
   let status=null,problem='',operationError='',busy=false,mode='ssh',source='',host='',port=22,user='root',auth='password',secret='',timer,closed=false,controller=new AbortController();
@@ -100,6 +100,7 @@
   }
   function message(code){
     if(!code)return '';
+    if(compatibilityMessage(code,tr))return compatibilityMessage(code,tr);
     if(['MIGRATION_TICKET','MIGRATION_KEY_INVALID','MIGRATION_PUBLIC_KEY','MIGRATION_LEASE_INVALID'].includes(code))return tr('Временный доступ недействителен. Проверь связь снова.','Temporary access invalid. Test the connection again.');
     if(['Source changed','Repeat source changed','MIGRATION_SOURCE_CHANGED'].includes(code))return tr('Изменилась идентификация источника.','Source identity changed.');
     if(['Target identity changed','Repeat destination changed'].includes(code))return tr('Изменилась идентификация назначения.','Destination identity changed.');
@@ -130,7 +131,7 @@
     }catch{copied=tr('Выдели журнал и скопируй вручную','Select the log and copy manually');}
   }
   function errorText(error){
-    return error.split(' / ').map(message).join(' · ');
+    return compatibilityMessage(error,tr)||error.split(' / ').map(message).join(' · ');
   }
   function detailRows(h){
     return [
@@ -224,7 +225,7 @@
           {:else}
             <div>{tr('Старое задание не сохранило данные серверов. Проверь обе платформы.','The previous job has no host details. Check both platforms.')}</div>
           {/each}
-          <div>{tr('Оба сервера должны использовать Ubuntu 24.04 x86_64.','Both servers must run Ubuntu 24.04 x86_64.')}</div>
+          <div>{tr('Допустимые платформы','Eligible platforms')} · Ubuntu {status.supported?.versions?.join(' / ')||status.supported?.version||'24.04'} x86_64</div>
         </div>
       {:else}
         {#if !edited&&!operationError&&!problem&&(task.error||task.cleanup)&&showState!=='paused'}
@@ -288,6 +289,12 @@
           <div class="card"><small>{metric[0]}</small><strong>{metric[1]}</strong></div>
         {/each}
       </div>
+    {/if}
+    {#if !edited&&!blocked&&hosts.source?.version&&hosts.destination?.version&&hosts.source.version!==hosts.destination.version}
+      <small>{tr('Проверка приложений между выпусками Ubuntu','Ubuntu cross-release application checks')} · {hosts.source.version} → {hosts.destination.version}</small>
+    {/if}
+    {#if !edited&&summary.logicalDatabases?.length}
+      <div class="warning">{tr('Логический перенос баз без паролей и прав. Проверь доступ приложений перед сменой DNS.','Logical database transfer excludes credentials and grants. Verify application access before switching DNS.')} · {summary.logicalDatabases.join(', ')}</div>
     {/if}
     {#if hasReport}
       <article class="card report">

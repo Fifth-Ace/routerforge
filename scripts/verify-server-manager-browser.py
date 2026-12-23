@@ -339,12 +339,15 @@ def browser_test(build, chrome, work):
                     host=dict(os='ubuntu',arch='x86_64',version='24.04',compatible=True,kernel='6.8.0',memory=dict(MemTotal=4096),applications=['nginx'])
                     hosts=dict(source=dict(host,ipv4=['192.0.2.1']),destination=dict(host,ipv4=['192.0.2.2']))
                     if state=='blocked':hosts['destination'].update(compatible=False,version='22.04')
+                    else:hosts['destination'].update(version='26.04')
+                    if state=='component':
+                        phase='prepare';task.update(error='COMPAT_WHEEL / example==1.0');actions=['resume','cancel']
                     summary=dict(hosts=hosts,planned=2048,prepared=phase in ('ready','done'),accepted=state=='success',reportReady=phase=='done',sshChecked=True,restored=['nginx.service'],restoredCount=1) if locked else {}
-                    data=dict(id='b'*32 if locked else None,phase=phase,active=state=='running',actions=actions,mode='ssh',host='source.test',user='root',port=22,
+                    data=dict(supported=dict(versions=['24.04','26.04']),id='b'*32 if locked else None,phase=phase,active=state=='running',actions=actions,mode='ssh',host='source.test',user='root',port=22,
                               sourceState='restored' if phase=='done' else 'unknown',destinationState='verified' if state=='success' else 'unverified',elapsed=42,task=task,summary=summary,
                               steps=[dict(phase='inventory',status='failed' if state=='blocked' else 'success',seconds=3)] if locked else [],log=[phase])
                     if state=='running':data.update(transfer=dict(percent=43,bytes=1000,speed='2.4MB/s'))
-                    if state not in ('timeout','blocked'):data.update(outcome=state)
+                    if state not in ('timeout','blocked','component'):data.update(outcome=state)
                 elif action.startswith('migration-'):
                     if action!='migration-stop':assert a['host']=='source.test' and a['password']=='sample-credential'
                     assert action=='migration-'+model['mig_action']
@@ -1232,14 +1235,14 @@ def browser_test(build, chrome, work):
                             def mig_expect(state):
                                 expect(migration).to_have_attribute('data-outcome',state)
                                 if state!='ready':expect(migration.locator('[data-migration-action=start]')).to_have_count(0)
-                                if state!='paused':expect(migration.locator('[data-migration-action=resume]')).to_have_count(0)
+                                if state not in ('paused','failed'):expect(migration.locator('[data-migration-action=resume]')).to_have_count(0)
                             def mig_action(op,state):
                                 model.update(mig_action=op,mig_next=state)
                                 if op!='stop':migration.locator('input[type=password]').fill('sample-credential')
                                 migration.locator('[data-migration-action='+op+']').click()
                                 expect(refresh).to_be_enabled()
                                 assert model['mig_state']==state, (op,model['mig_state'],state)
-                                mig_expect('failed' if state in ('blocked','timeout') else state)
+                                mig_expect('failed' if state in ('blocked','timeout','component') else state)
                             for mig_width in (1280,390):
                                 page.set_viewport_size(dict(width=mig_width,height=900))
                                 mig_expect('idle')
@@ -1253,6 +1256,13 @@ def browser_test(build, chrome, work):
                                 mig_action('prepare','blocked')
                                 expect(migration.get_by_role('alert')).to_contain_text('22.04')
                                 expect(migration.locator('[data-step=inventory]')).to_have_attribute('data-result','failed')
+                                expect(migration.get_by_role('alert')).to_contain_text('26.04')
+                                expect(migration.locator('[data-migration-action=resume]')).to_have_count(0)
+                                mig_action('cancel','cancelled')
+                                mig_action('check','connected')
+                                mig_action('prepare','component')
+                                expect(migration.get_by_role('alert')).to_contain_text('example==1.0')
+                                expect(migration.get_by_role('alert')).to_contain_text('wheel')
                                 mig_action('cancel','cancelled')
                                 mig_action('check','connected')
                                 mig_action('prepare','ready')
@@ -1343,7 +1353,7 @@ def browser_test(build, chrome, work):
                             expect(backup.locator('nav.rb-tabs').get_by_role('button',name='Восстановление' if locale=='ru' else 'Recovery',exact=True)).to_have_attribute('aria-pressed','true')
                             result=backup.get_by_test_id('recovery-result');result.locator(':scope > summary').click();expect(result.get_by_text('ubuntu 24.04',exact=True)).to_be_visible(timeout=20000)
                             expect(result.get_by_text('ubuntu 26.04',exact=True)).to_be_visible()
-                            expect(result.get_by_text('Версии ОС различаются. Системные файлы нельзя применять напрямую.' if locale=='ru' else 'OS versions differ. System files cannot be applied directly.',exact=True)).to_be_visible()
+                            expect(result.get_by_text('Совместимость платформы не подтверждена. Проверь ОС и архитектуру.' if locale=='ru' else 'Platform compatibility unconfirmed. Check OS and architecture.',exact=True)).to_be_visible()
                             expect(backup.get_by_role('button',name='Восстановить сервер' if locale=='ru' else 'Restore server',exact=True)).to_have_count(0)
                             expect(prepare).to_be_enabled()
                             expect(active).to_have_count(0,timeout=20000)

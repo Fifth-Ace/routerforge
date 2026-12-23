@@ -48,6 +48,7 @@
   $: summary=status?.summary||{};
   $: task=status?.task||{};
   $: state=edited?'idle':outcomeOf(status);
+  $: apt=edited||state==='cancelled'?null:summary.apt;
   $: hosts=edited||state==='cancelled'?{}:summary.hosts||task.hosts||{};
   $: failedHosts=['source','destination'].filter(side=>hosts[side]?.compatible===false);
   $: blocked=!edited&&(platformError(task.error)||failedHosts.length>0&&state!=='cancelled');
@@ -276,6 +277,16 @@
           {/each}
         </div>
       {/if}
+      {#if apt}
+        <section data-apt class="apt">
+          <strong>{apt.phase==='repositories'?tr('Подготовка репозиториев','Preparing repositories'):apt.phase==='resolve'?tr('Разрешение зависимостей','Resolving dependencies'):tr('Зависимости APT','APT dependencies')}</strong>
+          {#if apt.available!=null}<span>{tr('Доступно пакетов','Available packages')} · {apt.available}</span>{/if}
+          {#if apt.replacements?.length}<div>{tr('Замены','Replacements')} · {apt.replacements.join(', ')}</div>{/if}
+          {#if apt.missing?.length}<div class="issue">{tr('Нерешённые зависимости','Unresolved dependencies')} · {apt.missing.join(', ')}</div>{/if}
+          {#if apt.failed}<div class="issue">{apt.failed==='update'?tr('Не удалось обновить индексы APT','APT index update failed'):tr('Конфликт зависимостей при проверке APT','APT simulation conflict')}</div>{/if}
+          {#if apt.warnings?.length}<div class="warning">{tr('Предупреждения','Warnings')} · {apt.warnings.join(', ')}</div>{/if}
+        </section>
+      {/if}
       {#if transfer}
         <div class="transfer" data-testid="sync-live">
           <div class="line"><strong>{modes[transfer.mode]||tr('Текущая синхронизация','Current sync')}</strong>
@@ -461,6 +472,7 @@
   h3 i{width:9px;height:9px;border-radius:50%;background:var(--tone)}
   small,dt,.time,time{color:var(--muted);font-size:.88em}
   time,.time,.metrics,progress{font-variant-numeric:tabular-nums}
+  .apt{display:grid;gap:6px;overflow-wrap:anywhere;max-height:18rem;overflow:auto}
   .issue,.warning,.dns{padding:9px 12px;border-radius:8px;background:color-mix(in srgb,var(--tone) 9%,transparent)}
   .issue{--tone:#d54a4a}.warning{--tone:#c88a24}
   .positive,[data-result=success]>span{color:var(--rf-success,#19855f)}

@@ -345,6 +345,7 @@ def browser_test(build, chrome, work):
                     if state=='component':
                         phase='prepare';task.update(error='COMPAT_WHEEL / example==1.0');actions=['resume','cancel']
                     summary=dict(hosts=hosts,planned=2048,prepared=phase in ('ready','done'),accepted=state=='success',reportReady=phase=='done',sshChecked=True,restored=['nginx.service'],restoredCount=1) if locked else {}
+                    if state=='paused':summary['apt']=dict(phase='checked',available=12,replacements=['dnsutils → bind9-dnsutils'],warnings=['legacy-meta'],missing=[])
                     data=dict(adaptive=True,speed=model.get('mig_speed','auto'),defer=True,supported=dict(versions=['24.04','26.04']),id='b'*32 if locked else None,phase=phase,active=state=='running',actions=actions,mode='ssh',host='source.test',user='root',port=22,
                               sourceState='restored' if phase=='done' else 'unknown',destinationState='verified' if state=='success' else 'unverified',elapsed=42,task=task,summary=summary,
                               steps=[dict(phase='inventory',status='failed' if state=='blocked' else 'success',seconds=3)] if locked else [],log=[phase])
@@ -1305,6 +1306,7 @@ def browser_test(build, chrome, work):
                                 page.reload(wait_until='domcontentloaded');mig_expect('paused')
                                 expect(migration.locator('[data-migration-action=stop]')).to_be_enabled()
                                 expect(migration.locator('[data-defer]')).to_be_checked()
+                                expect(migration.locator('[data-apt]')).to_contain_text('bind9-dnsutils')
                                 migration.locator('[data-speed]').select_option('single')
                                 migration.locator('[data-speed]').select_option('fast')
                                 mig_action('resume','running')

@@ -40,6 +40,7 @@ native_gateway.go
 core_logging_settings.go
 core_logging_linux.go
 web.go
+dashboard_settings.go
 web_probe.go
 web_discovery.go
 web_discovery_probe.go

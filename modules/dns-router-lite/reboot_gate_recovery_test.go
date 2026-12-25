@@ -102,8 +102,10 @@ func TestP44BootGraceStillRejectsForeignRulesAndExpires(t *testing.T) {
 		t.Fatal(err)
 	}
 	clock.Store(start.Add(bootGateRetryWindow + time.Second).UnixNano())
-	g2.failed(&GateConflict{Evidence: "topology changed while enabling iptables"})
-	if s := g2.Status(); s["state"] != "CONFLICT" || s["recovery_attempts"] != 3 {
+	for i := 0; i < 3; i++ {
+		g2.failed(errGateTopologyChanged)
+	}
+	if s := g2.Status(); s["state"] != "RECOVERY_REQUIRED" || s["recovery_attempts"] != 3 {
 		t.Fatalf("boot deadline must bound retries after initial success: %#v", s)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -480,6 +481,86 @@ func TestP19FirewallReloadMissingJumpWrongOrderAndConflict(t *testing.T) {
 		t.Fatal("foreign firewall changed")
 	}
 }
+func TestP0FirewallReloadDuringLeaseActivation(t *testing.T) {
+	for _, reload := range []string{"reorder", "remove", "competitor"} {
+		t.Run(reload, func(t *testing.T) {
+			ctx := context.Background()
+			g, model, kernel := gateFixture(t)
+			var armed atomic.Bool
+			stock := []string{"-A", "PREROUTING", "-j", "_NDM_DNS_REDIRECT"}
+			foreign := []string{"-A", "PREROUTING", "-i", "br0", "-p", "udp", "--dport", "53", "-j", "REDIRECT", "--to-ports", "5300"}
+			kernel.Tables.Exec = func(ctx context.Context, binary string, args ...string) (string, error) {
+				out, err := model.exec(ctx, binary, args...)
+				if err != nil || binary != "ipset" || len(args) < 3 || args[1] != "add" || args[2] != gateSet6 || !armed.Swap(false) {
+					return out, err
+				}
+				model.mu.Lock()
+				defer model.mu.Unlock()
+				switch reload {
+				case "reorder":
+					rules := model.chains["iptables"]["PREROUTING"]
+					rules[0], rules[1] = rules[1], rules[0]
+				case "remove":
+					for _, binary := range []string{"iptables", "ip6tables"} {
+						delete(model.chains[binary], gateChain)
+						model.chains[binary]["PREROUTING"] = [][]string{stock}
+						model.filters[binary]["INPUT"] = nil
+					}
+					delete(model.sets, gateSet4)
+					delete(model.sets, gateSet6)
+				case "competitor":
+					rules := model.chains["iptables"]["PREROUTING"]
+					model.chains["iptables"]["PREROUTING"] = append([][]string{foreign}, rules...)
+				}
+				return out, nil
+			}
+			if err := g.Enable(ctx, "192.168.10.1:55358"); err != nil {
+				t.Fatal(err)
+			}
+			armed.Store(true)
+			err := g.Reconcile(ctx, false)
+			status := g.Status()
+			if reload == "competitor" {
+				var conflict *GateConflict
+				if !errors.As(err, &conflict) || status["state"] != "CONFLICT" || status["active"] != false {
+					t.Fatalf("competing interceptor was not rejected: %v, %v", err, status)
+				}
+				model.mu.Lock()
+				defer model.mu.Unlock()
+				if ruleString(model.chains["iptables"]["PREROUTING"][0]) != ruleString(foreign) {
+					t.Fatal("foreign rule changed")
+				}
+				return
+			}
+			if !errors.Is(err, errGateTopologyChanged) || status["state"] != "DEGRADED" || status["active"] != false {
+				t.Fatalf("reload did not leave the gate available for retry: %v, %v", err, status)
+			}
+			if err := g.Reconcile(ctx, false); err != nil {
+				t.Fatal("automatic reconcile failed:", err)
+			}
+			if status := g.Status(); status["state"] != "ACTIVE" || status["active"] != true {
+				t.Fatalf("gate did not recover: %v", status)
+			}
+			for _, proto := range []string{"tcp", "udp"} {
+				if got := model.packet("inet", "br0", "192.168.10.55", "9.9.9.9", proto, 53); got != "ROUTERFORGE:55358" {
+					t.Fatalf("IPv4 %s after recovery: %s", proto, got)
+				}
+				if got := model.packet("inet6", "br0", "fd12:3456::55", "2606:4700:4700::1111", proto, 53); got != "ROUTERFORGE:55358" {
+					t.Fatalf("IPv6 %s after recovery: %s", proto, got)
+				}
+			}
+			model.mu.Lock()
+			defer model.mu.Unlock()
+			for _, binary := range []string{"iptables", "ip6tables"} {
+				rules := model.chains[binary]["PREROUTING"]
+				if len(rules) != 2 || ruleString(rules[1]) != ruleString(stock) {
+					t.Fatalf("%s stock rule changed: %v", binary, rules)
+				}
+			}
+		})
+	}
+}
+
 func TestP19GateNeverActivatesWhenReadinessOrIPv6Fails(t *testing.T) {
 	for _, which := range []string{"listener", "ipv6", "partial"} {
 		t.Run(which, func(t *testing.T) {

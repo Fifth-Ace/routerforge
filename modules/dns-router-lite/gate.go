@@ -232,7 +232,10 @@ func (g *GateManager) Enable(ctx context.Context, listen string) error {
 func bootTransientGateError(e error) bool {
 	var c *GateConflict
 	if errors.As(e, &c) {
-		return strings.HasPrefix(c.Evidence, "topology changed while enabling ")
+		return false
+	}
+	if errors.Is(e, errGateTopologyChanged) {
+		return true
 	}
 	msg := strings.ToLower(e.Error())
 	return (strings.Contains(msg, "iptables") || strings.Contains(msg, "ip6tables")) &&

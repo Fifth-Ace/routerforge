@@ -93,7 +93,7 @@ func TestP43BootGraceDeadlineAndSpecificConflict(t *testing.T) {
 	now := time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC)
 	g.now = func() time.Time { return now }
 	g.bootRetryUntil = now.Add(bootGateRetryWindow)
-	g.failed(&GateConflict{Evidence: "topology changed while enabling iptables"})
+	g.failed(errGateTopologyChanged)
 	if s := g.Status(); s["state"] != "DEGRADED" || s["recovery_attempts"] != 1 {
 		t.Fatalf("temporary NDM rule replacement not retried: %#v", s)
 	}

@@ -42,6 +42,8 @@ type LinuxGate struct {
 }
 type GateConflict struct{ Evidence string }
 
+var errGateTopologyChanged = errors.New("owned firewall changed during activation")
+
 func (e *GateConflict) Error() string { return "DNS interception CONFLICT: " + e.Evidence }
 func conflict(format string, a ...any) error {
 	return &GateConflict{Evidence: fmt.Sprintf(format, a...)}
@@ -346,7 +348,7 @@ func (k *LinuxGate) Ensure(ctx context.Context, p GatePlan) (until time.Time, er
 			cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 			if e := k.Deactivate(cleanup, p); e != nil {
-				err = fmt.Errorf("%v; deactivation pending: %w", err, e)
+				err = fmt.Errorf("%w; deactivation pending: %w", err, e)
 			}
 		}
 	}()
@@ -413,8 +415,14 @@ func (k *LinuxGate) Ensure(ctx context.Context, p GatePlan) (until time.Time, er
 			}
 		}
 		if v.Chain && !reflect.DeepEqual(v.Ordered, orderedRules(p, f)) {
-			if _, e := k.Tables.Run(ctx, f.Binary, "-t", "nat", "-F", gateChain); e != nil {
-				return time.Time{}, e
+			// Delete only rules verified by view. A concurrent edit can add an
+			// unowned rule after the snapshot, even inside our chain.
+			for _, rule := range v.Ordered {
+				args := words(rule)
+				args[0] = "-D"
+				if _, e := k.Tables.Run(ctx, f.Binary, append([]string{"-t", "nat"}, args...)...); e != nil {
+					return time.Time{}, e
+				}
 			}
 			v.Rules = map[string]bool{}
 		}
@@ -446,9 +454,8 @@ func (k *LinuxGate) Ensure(ctx context.Context, p GatePlan) (until time.Time, er
 		if e != nil {
 			return time.Time{}, e
 		}
-		if !v.InputOK || v.Jumps != 1 || !v.First || !reflect.DeepEqual(v.Ordered, orderedRules(p, f)) {
-			return time.Time{}, conflict("topology changed while enabling %s (input_ok=%t, jumps=%d, first=%t, ordered_match=%t)",
-				f.Binary, v.InputOK, v.Jumps, v.First, reflect.DeepEqual(v.Ordered, orderedRules(p, f)))
+		if !v.Set || !v.InputOK || v.Jumps != 1 || !v.First || !reflect.DeepEqual(v.Ordered, orderedRules(p, f)) {
+			return time.Time{}, fmt.Errorf("%w: %s before lease activation", errGateTopologyChanged, f.Binary)
 		}
 	}
 	opened = true
@@ -474,8 +481,8 @@ func (k *LinuxGate) Ensure(ctx context.Context, p GatePlan) (until time.Time, er
 		if e != nil {
 			return time.Time{}, e
 		}
-		if !v.InputOK || v.Jumps != 1 || !v.First || !reflect.DeepEqual(v.Ordered, orderedRules(p, f)) {
-			return time.Time{}, conflict("jump or owned rule order changed after activation")
+		if !v.Set || !v.InputOK || v.Jumps != 1 || !v.First || !reflect.DeepEqual(v.Ordered, orderedRules(p, f)) {
+			return time.Time{}, fmt.Errorf("%w: %s after lease activation", errGateTopologyChanged, f.Binary)
 		}
 		for _, prefix := range f.Prefixes {
 			ttl := v.Lease[prefix]

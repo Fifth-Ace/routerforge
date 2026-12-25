@@ -4,6 +4,7 @@
 
 | Выпуск | Основное направление |
 | --- | --- |
+| [Beta 3 1.1.0](docs/RELEASE_NOTES_1.1.0-beta.3.md) | Dashboard 2.0, Live Migrator, серверные резервные копии и мониторинг |
 | [Stable 1.0.0](https://github.com/Fifth-Ace/routerforge/releases/tag/routerforge-v1.0.0) | Первый стабильный релиз платформы: 11 модулей, DNS Router, Storage Doctor, syslog-ng и Svelte 5 |
 | [Stable 0.14.0](https://github.com/Fifth-Ace/routerforge/releases/tag/routerforge-v0.14.0) | Предыдущий стабильный выпуск |
 | [Stable 0.13.0](https://github.com/Fifth-Ace/routerforge/releases/tag/routerforge-v0.13.0) | Port Access Manager, CrowdSec Manager, NFQWS Manager, управление журналами |

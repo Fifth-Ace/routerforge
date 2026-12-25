@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "channel": "beta",
-  "release_version": "1.1.0-beta.2",
+  "release_version": "1.1.0-beta.3",
   "release_notes": {
     "use_canonical": true
   },
@@ -9,7 +9,7 @@
     {
       "id": "routerforge-core",
       "package": "routerforge-core",
-      "version": "1.1.0~beta.2"
+      "version": "1.1.0~beta.3"
     },
     {
       "id": "dns",
@@ -20,19 +20,19 @@
     {
       "id": "admin",
       "package": "routerforge-admin",
-      "version": "1.2.0~beta.1",
+      "version": "1.2.0~beta.2",
       "min_core_version": "1.1.0~beta.2"
     },
     {
       "id": "monitoring",
       "package": "routerforge-monitoring",
-      "version": "1.2.0~beta.1",
+      "version": "1.3.0~beta.1",
       "min_core_version": "1.1.0~beta.2"
     },
     {
       "id": "network-tools",
       "package": "routerforge-network-tools",
-      "version": "1.2.0~beta.1",
+      "version": "1.2.0~beta.2",
       "min_core_version": "1.1.0~beta.2"
     },
     {
@@ -62,7 +62,7 @@
     {
       "id": "dns-router",
       "package": "routerforge-dns-router",
-      "version": "1.2.0~beta.1",
+      "version": "1.2.0~beta.2",
       "min_core_version": "1.1.0~beta.2"
     },
     {
@@ -74,7 +74,7 @@
     {
       "id": "server-manager",
       "package": "routerforge-server-manager",
-      "version": "1.2.0~beta.1",
+      "version": "1.3.0~beta.1",
       "min_core_version": "1.1.0~beta.2"
     }
   ]

@@ -40,6 +40,8 @@ test('restored is terminal only after confirmed status',()=>{
 });
 test('restored_unverified never promises service health or full success',()=>{
   const r=restore({restoreState:'restored_unverified'});assert.equal(r.tone,'warning');assert.equal(r.terminal,true);assert.equal(r.steps[3].status,'warning');assert.equal(r.steps[4].status,'warning');assert.match(r.hint,/не подтверждена/);
+  assert.equal(r.title,'Данные восстановлены, службы требуют проверки');
+  assert.equal(restore({restoreState:'restored_unverified',locale:'en'}).title,'Data restored, services need verification');
 });
 test('rollback is not displayed as successful restoration',()=>{
   for(const restoreState of ['rolled_back','rolled_back_unverified']){const r=restore({restoreState});assert.equal(r.tone,'warning');assert.match(r.title,/Прежняя/);assert.notEqual(r.steps[3].status,'done');}

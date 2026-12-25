@@ -1,5 +1,12 @@
 // Presentation only: never infer a total from an RFF's compressed size.
 const amount = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+export function recoveryResultTitle(state,locale) {
+  const t=(ru,en)=>locale==='ru'?ru:en;
+  if(state==='restored_unverified')return t('Данные восстановлены, службы требуют проверки','Data restored, services need verification');
+  if(state==='restored')return t('Система восстановлена','System restored');
+  if(state==='rolled_back_unverified')return t('Прежняя система возвращена, службы требуют проверки','Previous system recovered, services need verification');
+  return t('Прежняя система возвращена','Previous system recovered');
+}
 export function backupProgress({ locale='ru', mode='job', job={}, uploading=false, uploadLoaded=0, uploadTotal=0, uploadRate=null, restoreState='', statusKnown=true, busy=false }={}) {
   const t=(ru,en)=>locale==='ru'?ru:en;
   const phase=job.phase||'';
@@ -27,7 +34,7 @@ export function backupProgress({ locale='ru', mode='job', job={}, uploading=fals
     } else if(['restored','restored_unverified','rolled_back','rolled_back_unverified'].includes(restoreState)) {
       terminal=true;showMetrics=false;const restored=restoreState.startsWith('restored'); const unverified=restoreState.endsWith('_unverified');
       tone=restored?(unverified?'warning':'success'):'warning';doneThrough=restored?3:2;active=4;
-      title=restored?t('Система восстановлена','System restored'):t('Прежняя система возвращена','Previous system recovered');
+      title=recoveryResultTitle(restoreState,locale);
       hint=unverified?t('Работоспособность всех служб не подтверждена. Проверьте приложения и настройки. Страховочная копия сохранена.','Not all services have a confirmed working status. Check apps and settings. The safety copy is retained.'):t('Проверьте приложения и настройки. Страховочная копия сохранена.','Check your apps and settings. The safety copy is retained.');
     } else {
       showMetrics=false;tone='waiting';active=0;hint=t('Ожидаем состояние восстановления','Waiting for recovery status');

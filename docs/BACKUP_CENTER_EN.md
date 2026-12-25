@@ -33,5 +33,7 @@ Choose a local, computer or external archive and provide the recovery key when r
 
 RFF V1/V2, RFUB and supported TAR.GZ archives follow their respective format contracts. RFOM is a separate operator format for migration from a readable source drive.
 
+If some services still need verification after a restore, the overview and operation history show that result. The safety copy remains available in the recovery details until you remove it.
+
 - [Offline RFF recovery](BACKUP_RECOVERY.md)
 - [Offline Entware migration](ENTWARE_MIGRATION.md)

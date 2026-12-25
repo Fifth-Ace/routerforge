@@ -6,7 +6,7 @@
   import BackupHub from './BackupHub.svelte';
   import BackupIcon from './BackupIcon.svelte';
   import BackupOperationProgress from './BackupOperationProgress.svelte';
-  import { isRecoveryResult, shouldOpenRecovery } from './backup-progress.mjs';
+  import { isRecoveryResult, recoveryResultTitle, shouldOpenRecovery } from './backup-progress.mjs';
   import { libraryRows, archiveSourceResults } from './backup-library.mjs';
   import { getCatalog, getAdminFiles } from '$lib/api.js';
   import { backupPath, detectedApps, mergeBackupPaths } from './backup-catalog.mjs';
@@ -512,7 +512,7 @@
   {:else if view==='overview'}
     {#if restoreStatusKnown&&isRecoveryResult(currentRestoreState)}
       <div class="choice">
-        <div class="head"><div><strong>{tr('Последнее восстановление','Last recovery')}</strong><small>{currentRestoreState.startsWith('restored')?tr('Система восстановлена','System restored'):tr('Прежняя система возвращена','Previous system recovered')}{#if currentRestoreState.endsWith('_unverified')} · {tr('Требует внимания','Needs attention')}{/if}</small></div><button class="button" disabled={loading||busy} onclick={()=>switchView('restore')}>{tr('Подробности','Details')}</button></div>
+        <div class="head"><div><strong>{tr('Последнее восстановление','Last recovery')}</strong><small>{recoveryResultTitle(currentRestoreState,locale)}</small></div><button class="button" disabled={loading||busy} onclick={()=>switchView('restore')}>{tr('Подробности','Details')}</button></div>
       </div>
     {/if}
     <BackupHub {locale} rows={archiveRows} {remoteSources} {remoteCatalogLoading} {remoteProfileError} onRemoteImport={openRemoteImport} {available} storageOK={available&&!storageError&&!fullStorageError} {disabled} uploadDisabled={disabled||archives.length>=16} onCreate={()=>newBackup()} onRestore={()=>openSystemRestore()} onAll={()=>switchView('archives')} onUpload={openImport} onOpen={openBackupRow} onFiles={r=>openFullRestore(r.a)} onDownload={download} onVerify={verifyBackupRow} onExport={r=>{if(r.full){openFullRestore(r.a);fullExporting=true;}else openArchive(r.a,'export');}} onDelete={deleteBackupRow}/>

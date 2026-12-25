@@ -18,10 +18,25 @@ import json,sys
 from pathlib import Path
 cfg=json.loads(Path('release/channels/beta.json').read_text())
 rows=[]
+beta2 = {
+    'routerforge-core': '1.1.0~beta.2',
+    'dns': '1.1.0~beta.1',
+    'admin': '1.2.0~beta.1',
+    'monitoring': '1.2.0~beta.1',
+    'network-tools': '1.2.0~beta.1',
+    'nfqws-manager': '1.1.1~beta.1',
+    'antiscan-manager': '1.0.2~beta.1',
+    'port-access-manager': '1.0.2~beta.1',
+    'crowdsec-manager': '1.0.2~beta.1',
+    'dns-router': '1.2.0~beta.1',
+    'profiling': '1.0.2~beta.1',
+    'server-manager': '1.2.0~beta.1',
+}
 for item in cfg['components']:
     for old in ('1.0.0','1~dev.r1551.66e6c2f3d506'):
         if item['id']=='server-manager' and old=='1.0.0':continue
         rows.append((old,item['version']))
+    rows.append((beta2[item['id']], item['version']))
 Path(sys.argv[1]).write_text(''.join(a+' '+b+'\n' for a,b in rows),encoding='ascii')
 PY
 cat > "$WORK/check.sh" <<'LAB'
@@ -52,13 +67,17 @@ compare_expect 1 1.0.1 '<<' 1.0.0
 compare_expect 1 1.0.0 '<<' 1.0.0
 n=0
 while read -r old new; do
-    compare_expect 0 "$old" '<<' "$new"
-    compare_expect 1 "$new" '<<' "$old"
+    if [ "$old" = "$new" ]; then
+        compare_expect 0 "$old" = "$new"
+    else
+        compare_expect 0 "$old" '<<' "$new"
+        compare_expect 1 "$new" '<<' "$old"
+    fi
     n=$((n+1))
     printf 'OPKG_VERSION_ORDER: PASS / %s -> %s\n' "$old" "$new"
 done </lab/order.tsv
-[ "$n" -eq 23 ]
-echo 'BETA_REAL_OPKG_VERSION_ORDER: PASS / 23 forward comparisons / no install'
+[ "$n" -eq 35 ]
+echo 'BETA_REAL_OPKG_VERSION_ORDER: PASS / 35 version pairs, including 12 published Beta 2 packages'
 LAB
 # The container runs without DAC override capabilities; allow traversal of
 # this disposable fixture directory and reading of the two public fixtures.

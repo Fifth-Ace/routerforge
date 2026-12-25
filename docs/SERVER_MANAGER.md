@@ -28,3 +28,27 @@ See [architecture](ARCHITECTURE.md), [chart contract](CHARTS.md) and [security p
 The Backups tool uses the established root-authorized SSH catalogue connection, host-key trust and credential vault. The module advertises `backup_engine`; the server advertises `backup rpc` schema 1 and `configuration: 1` for the extended management API. The separate backup workspace uses a bounded fixed SSH exec request, not the terminal or a new VPS port. Repository password and S3 credentials are entered through the HTTPS-origin-only credentials endpoint, never returned or stored on the router. SFTP requires an already configured SSH alias, key and verified host key on the server. Local/NAS directories must already exist and NAS must be mounted. Restic is installed explicitly by the administrator.
 
 Tasks, storage registration, scheduler controls, retention preview, exact snapshot selection, isolated restore, and server-side background run monitoring are available in the workspace. Closing the workspace does not cancel a running operation. After an ambiguous transport failure, refresh before retrying. Retention deletion remains an explicit RFS CLI operation; no automatic deletion is performed. A system snapshot is a live file-level copy, not an atomic disk image; restore extracts into a private directory. Full system recovery is not available yet.
+## Dashboard
+
+The main Dashboard can show independent Server, CPU, RAM, Swap and Server Disks
+widgets for configured servers. Each instance has its own source, title and
+size. Customize opens the widget catalogue and per-widget settings. Drag the
+handle to move a widget, or use its arrow keys. The settings menu can duplicate
+the instance or restore a standard workspace template.
+
+All server widgets on the Dashboard read the same Server Manager catalogue and
+cached monitoring history. Metrics and disk choices reflect the capabilities
+of each connection. Current RFS monitoring exposes the root filesystem. A
+stopped connection or missing disk remains selected and is shown as unavailable.
+The layout stores catalogue IDs and disk identifiers. Existing monitoring
+credentials stay in Server Manager. Router settings are saved in
+`/opt/etc/routerforge/dashboard.json` and included in the RouterForge backup
+preset. Existing browser layouts are imported when no router layout exists.
+
+## Карточки серверов
+
+На главной странице через «Настроить» можно добавить отдельные карточки CPU,
+RAM, SWAP, дисков или обзор сервера. У каждой карточки свой источник, название,
+размер и положение. Все карточки используют общий снимок мониторинга Server
+Manager. При недоступности сервера или накопителя выбор сохраняется.
+Конфигурация входит в резервное копирование настроек RouterForge.

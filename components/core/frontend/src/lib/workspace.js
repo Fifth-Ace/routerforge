@@ -9,6 +9,7 @@ const w = (id, owner, ru, en, icon, sizes, size, type, route, source) => Object.
 export const WIDGETS = Object.freeze([
  w('cpu','monitoring','Процессор','Processor','CPU',metric,'1x1','metric','/monitoring?tab=system','overview.cpu'),
  w('ram','monitoring','Память','Memory','RAM',metric,'1x1','metric','/monitoring?tab=system','overview.memory'),
+ w('swap','monitoring','Подкачка','Swap','SWAP',metric,'1x1','metric','/monitoring?tab=system','overview.memory'),
  w('thermal','monitoring','Температура','Temperature','°C',metric,'1x1','metric','/monitoring?tab=thermal','overview.thermal'),
  w('storage','monitoring','Накопитель','Storage','USB',metric,'1x1','metric','/monitoring?tab=storage','overview.platform.opt'),
  w('route','network-tools','Маршрут IPv4','IPv4 route','WAN',metric,'2x1','metric','/network-tools','overview.networkRoutes'),
@@ -21,6 +22,14 @@ export const WIDGETS = Object.freeze([
  w('services','core','Службы','Services','▤',metric,'2x2','metric','/apps?tab=installed','catalog.modules'),
  w('dns-router-status','dns-router','Служба DNS Router','DNS Router service','DNS',metric,'2x1','metric','/routing','catalog.modules'),
  w('nfqws-status','nfqws-manager','Служба NFQWS','NFQWS service','NFQ',metric,'2x1','metric','/apps?tab=installed','catalog.modules'),
+ w('integration','core','Интеграция','Integration','APP',metric,'2x1','metric','/integrations','catalog'),
+ w('backup-center','admin','Центр резервного копирования','Backup Center','RFF',metric,'2x1','metric','/manage','backup.status'),
+ w('nas-manager','admin','Хранилища NAS','NAS Storage','NAS',metric,'2x2','metric','/manage','overview.storage'),
+ w('server','server-manager','Сервер','Server','VPS',metric,'2x2','metric','/server-hub','server.metrics'),
+ w('server-cpu','server-manager','CPU сервера','Server CPU','CPU',metric,'1x1','metric','/server-hub','server.metrics'),
+ w('server-ram','server-manager','Память сервера','Server memory','RAM',metric,'1x1','metric','/server-hub','server.metrics'),
+ w('server-swap','server-manager','Подкачка сервера','Server swap','SWAP',metric,'1x1','metric','/server-hub','server.metrics'),
+ w('server-storage','server-manager','Диски сервера','Server disks','DISK',metric,'2x2','metric','/server-hub','server.metrics'),
  w('attention','core','Предупреждения','Attention','!',panel,'4x2','panel','','home.issues'),
  w('modules','core','Модули и интеграции','Modules and integrations','APP',panel,'4x2','panel','','catalog.installed'),
  w('monitoring','monitoring','Мониторинг','Monitoring','▥',shortcut,'1x1','shortcut','/monitoring',''),
@@ -32,6 +41,15 @@ export const WIDGETS = Object.freeze([
 ]);
 const registry = new Map(WIDGETS.map(x=>[x.id,x]));
 export const getWidget = id => registry.get(id);
+export const kindOf = tile => tile.kind || tile.id;
+export const serverWidget = widget => widget?.source==='server.metrics';
+export const storageWidget = widget => ['storage','server-storage','nas-manager'].includes(widget?.id);
+export const sourceId = value => typeof value==='string' && value.length<=256 && !/[\u0000-\u001f\u007f]/.test(value);
+export function newTile(type, source=''){
+ const widget=getWidget(type);
+ const id='widget-'+globalThis.crypto.getRandomValues(new Uint32Array(2)).join('-');
+ return {id,kind:type,size:widget?.size||'1x1',...(source?{source}:{}),...(storageWidget(widget)?{allVolumes:true}:{})};
+}
 export const ACCENTS=Object.freeze(['auto','green','blue','violet','amber']);
 export const COLS=4, MAX_ROWS=96;
 export const dimensions=size=>size.split('x').map(Number);
@@ -44,7 +62,8 @@ export function safeExternal(raw){
 export function widgetFor(tile){
  if(!tile)return undefined;
  if(linkPattern.test(tile.id)&&typeof tile.url==='string')return w(tile.id,'core','Внешняя ссылка','External link','↗',shortcut,'1x1','external','','');
- return getWidget(tile.id);
+ return getWidget(kindOf(tile)) || (tile.kind
+  ? w(tile.kind,'core',tile.kind,tile.kind,'?',metric,'1x1','metric','','') : undefined);
 }
 export function overlaps(a,b){const [aw,ah]=dimensions(a.size),[bw,bh]=dimensions(b.size);return a.x<b.x+bw&&a.x+aw>b.x&&a.y<b.y+bh&&a.y+ah>b.y;}
 export function validPosition(t){const [width,height]=dimensions(t.size);return Number.isInteger(t.x)&&Number.isInteger(t.y)&&t.x>=0&&t.y>=0&&t.x+width<=COLS&&t.y+height<=MAX_ROWS;}
@@ -69,13 +88,18 @@ export function normalizeLayout(value){
  if (!value || value.schemaVersion!==1 || !Array.isArray(value.spaces) || value.spaces.length<1 || value.spaces.length>8) throw Error('INVALID_LAYOUT');
  const seen=new Set();
  const spaces=value.spaces.map(s=>{
-  if(!s||typeof s.id!=='string'||!/^[-a-zA-Z0-9_]{1,48}$/.test(s.id)||seen.has(s.id)||!validLabel(s.name)||!Array.isArray(s.tiles)||s.tiles.length>64)throw Error('INVALID_SPACE');
+  if(!s||typeof s.id!=='string'||!/^[-a-zA-Z0-9_]{1,48}$/.test(s.id)||seen.has(s.id)||!validLabel(s.name)||!Array.isArray(s.tiles)||s.tiles.length>COLS*MAX_ROWS)throw Error('INVALID_SPACE');
   seen.add(s.id);const ids=new Set(),tiles=[];let links=0;
   for(const tile of s.tiles){
-   if(!tile||typeof tile.id!=='string'||typeof tile.size!=='string')throw Error('INVALID_TILE');
-   let external=linkPattern.test(tile.id);const widget=external?widgetFor({...tile,url:safeExternal(tile.url)}):getWidget(tile.id);if(!widget)continue;
+   if(!tile||typeof tile.id!=='string'||!/^[-a-zA-Z0-9_]{1,48}$/.test(tile.id)||typeof tile.size!=='string')throw Error('INVALID_TILE');
+   if(tile.kind!==undefined&&(typeof tile.kind!=='string'||!/^[-a-zA-Z0-9_]{1,48}$/.test(tile.kind)))throw Error('INVALID_WIDGET_TYPE');
+   const external=linkPattern.test(tile.id);const widget=external?widgetFor({...tile,url:safeExternal(tile.url)}):widgetFor(tile);if(!widget)continue;
    if(ids.has(tile.id)||!widget.sizes.includes(tile.size)||external&&++links>12)throw Error('INVALID_TILE');ids.add(tile.id);
    const t={id:tile.id,size:tile.size};if(external)t.url=safeExternal(tile.url);
+   if(tile.kind!==undefined)t.kind=tile.kind;
+   if(tile.source!==undefined){if(!sourceId(tile.source))throw Error('INVALID_SOURCE');t.source=tile.source;}
+   if(tile.allVolumes!==undefined){if(typeof tile.allVolumes!=='boolean')throw Error('INVALID_STORAGE_SELECTION');t.allVolumes=tile.allVolumes;}
+   if(tile.volumes!==undefined){if(!Array.isArray(tile.volumes)||!tile.volumes.every(sourceId))throw Error('INVALID_STORAGE_SELECTION');t.volumes=[...new Set(tile.volumes)];}
    if(tile.title!==undefined){if(!validLabel(tile.title))throw Error('INVALID_TITLE');if(tile.title.trim())t.title=tile.title.trim();}
    if(tile.accent!==undefined){if(!ACCENTS.includes(tile.accent))throw Error('INVALID_ACCENT');if(tile.accent!=='auto')t.accent=tile.accent;}
    if(tile.expandedWidth!==undefined){if(!canExpand(widget)||![1,2,4].includes(tile.expandedWidth))throw Error('INVALID_EXPANDED_WIDTH');t.expandedWidth=tile.expandedWidth;}
@@ -159,7 +183,7 @@ export function columnsForWidth(width){return width>=1800?8:width>=1250?6:width>
 export function compactTiles(tiles){return spatialOrder(packTiles(tiles.map(t=>({...t}))));}
 export function compactReorder(tiles,id,target){return spatialOrder(reorder(tiles,id,target));}
 export function compactLayout(value){const d=normalizeLayout(value);return normalizeLayout({...d,spaces:d.spaces.map(s=>({...s,tiles:s.autoAlign===false?s.tiles:compactTiles(spatialOrder(s.tiles))}))});}
-export function canExpand(widget){return !!widget&&(widget.type==='panel'||['cpu','ram','thermal','storage','traffic','dns','updates','interfaces','services','route','core'].includes(widget.id));}
+export function canExpand(widget){return !!widget&&(serverWidget(widget)||storageWidget(widget)||widget.type==='panel'||['cpu','ram','swap','thermal','traffic','dns','updates','interfaces','services','route','core'].includes(widget.id));}
 export function projectTiles(tiles,cols,panelRows=null){
  if(![1,2,4,6,8].includes(cols))throw Error('INVALID_COLUMNS');
  const out=[],used=new Set();

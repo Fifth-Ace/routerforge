@@ -18,6 +18,8 @@
     RFS_MANAGEMENT_TOKEN_REQUIRED:tr('Проверь токен управления источника.','Check the source management token.'),
     MIGRATION_STALE:tr('Состояние изменилось. Обнови статус.','Operation changed. Refresh status.'),
     MIGRATION_BUSY:tr('На назначении уже выполняется операция.','Another operation is running on the destination.'),
+    SWAP_INSUFFICIENT_SPACE:tr('На назначении не хватает места для SWAP.','The destination has insufficient space for swap.'),
+    SWAPOFF_INSUFFICIENT_MEMORY:tr('На назначении недостаточно памяти для отключения SWAP.','The destination has insufficient memory to disable swap.'),
     MIGRATION_HOST:tr('Проверь адрес источника.','Check the source address.'),
     MIGRATION_LOGIN:tr('Проверь порт и имя пользователя SSH.','Check the SSH port and username.'),
     MIGRATION_CREDENTIAL:tr('Проверь пароль или закрытый ключ.','Check the password or private key.'),
@@ -61,7 +63,7 @@
     connected:tr('Соединение установлено','Connection verified'),running:tr('Выполняется','Running'),
     ready:tr('Готово к миграции','Ready to migrate'),paused:tr('Приостановлено','Paused'),
     failed:tr('Ошибка','Failed'),partial:tr('Завершено частично','Partially completed'),
-    success:tr('Миграция завершена','Migration complete'),cancelled:tr('Миграция отменена','Cancelled'),
+    success:summary.verification==='warnings'?tr('Миграция завершена с предупреждениями','Migration complete with warnings'):tr('Миграция завершена','Migration complete'),cancelled:tr('Миграция отменена','Cancelled'),
     returned:tr('Работа возвращена на источник','Workloads returned to source'),
     offline:tr('Состояние недоступно','Status unavailable')
   };
@@ -101,6 +103,7 @@
     [tr('Приложения и сеть','Applications and network'),summary.accepted],
     [tr('Источник запущен','Source running'),status?.sourceState==='restored'],
     [tr('SSH назначения','Destination SSH'),summary.sshChecked],
+    ...(summary.swap?.active>0?[[tr('SWAP назначения','Destination swap'),true]]:[]),
     ...(summary.dockerChecked?[['Docker',true]]:[])
   ];
   $: logText=edited?'':[

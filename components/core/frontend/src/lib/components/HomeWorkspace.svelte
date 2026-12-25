@@ -1,11 +1,18 @@
 <script>
   import { onMount } from 'svelte';
   import { animateChartPath } from '$lib/chart-primitives.js';
+  import { getDashboardLayout, putDashboardLayout, getDashboardDevices, getDashboardChecks, getDashboardBackup } from '$lib/api.js';
+  import { startSerialPolling } from '$lib/polling.js';
+  import { dashboardServers, tileMetric } from '$lib/dashboard-metrics.js';
+  import { bytes } from '$lib/utils.js';
+  import { kindOf, newTile, serverWidget, storageWidget } from '$lib/workspace.js';
   import { WIDGETS, STORAGE_KEY, getWidget, defaultLayout, profileTiles, parseLayout, normalizeLayout, updateSpace, compactReorder, boundedPercent, widgetFor, ACCENTS, spatialOrder, safeExternal, recordHistory, HISTORY_STORAGE_KEY, workspaceHistoryCache, restoreWorkspaceHistory, sameWorkspaceBoot, columnsForWidth, compactTiles, compactLayout, compactResize, moveToCell, metricStats, widgetCategory, panelTrackCount, canExpand, chartDomain, chartGeometry, nearestChartPoint, visualLayout, seedAnchors, moveFree, fitSize, resizeChoice, chartReady, corePreview } from '$lib/workspace.js';
   export let locale='ru';
   export let metrics={};
   export let sampleKeys={};
   export let platform=null;
+  export let volumes=[];
+  export let catalog=[];
   export let ready=false;
   export let online=false;
   export let issueCount=0;
@@ -15,13 +22,29 @@
   let layout=compactLayout(defaultLayout()), editing=false, adding=false, transfer=false, transferText='', error='', persisted=true, loaded=false, dragId='', profile='default', name='';
   let grid, gridWidth=0, gesture=null, preview=null, selected='', tileTitle='', tileAccent='auto', tileDetail=true, linkTitle='', linkURL='', history={}, historyKeys={};
   let manageOpen=false, search='', category='all', past=[], future=[], previewTiles=null, fullPanel='', panelRows={}, panelPixels={}, chartHover=null;
+  let servers=[], stopServers, serverController, tileSource='', allVolumes=true, tileVolumes=[], tileSize='1x1';
+  let remoteReady=false, localOnly=false, saving=false, queuedSave, saveFailed=false;
+  let stopBackup, backupController, backupSummary=null;
   export let alerts=[];
   export let installed=[];
   export let catalogKnown=false;
   $: columns=columnsForWidth(gridWidth);
   $: panelRows=Object.fromEntries(Object.entries(panelPixels).map(([id,height])=>[id,panelTrackCount(height,active.density==='compact'?50:active.density==='large'?72:56)]));
   $: ordered=visualLayout(active.tiles,columns,panelRows,active.autoAlign!==false);
-  $: available=WIDGETS.filter(w=>!active.tiles.some(t=>t.id===w.id)&&(category==='all'||widgetCategory(w)===category)&&`${w.ru} ${w.en} ${w.id}`.toLowerCase().includes(search.trim().toLowerCase()));
+  $: available=WIDGETS.filter(w=>(category==='all'||widgetCategory(w)===category)&&`${w.ru} ${w.en} ${w.id}`.toLowerCase().includes(search.trim().toLowerCase()));
+  $: useServers(loaded && catalog.some(x=>x.id==='server-manager'&&x.installed) &&
+    (adding || active.tiles.some(t=>serverWidget(widgetFor(t)))));
+  $: useBackup(loaded && catalog.some(x=>x.id==='admin'&&x.installed) &&
+    active.tiles.some(t=>kindOf(t)==='backup-center'));
+  $: currentMetrics=backupSummary ? {...metrics,'backup-center':{
+    value:backupSummary.busy?tr('Выполняется','Running',en):tr('Готов','Ready',en),
+    detail:Number.isInteger(backupSummary.archives)?`${tr('Архивы','Archives',en)} · ${backupSummary.archives}`:'',
+    state:backupSummary.busy?'warning':'normal'
+  }} : metrics;
+  $: editableVolumes=kindOf(selectedTile || {})==='server-storage'
+    ? servers.find(row=>row.id===tileSource)?.volumes || [] :
+    kindOf(selectedTile || {})==='nas-manager' ? volumes.filter(row=>row.network) : volumes;
+  $: volumeChoices=[...(editableVolumes || []),...tileVolumes.filter(id=>!editableVolumes?.some(row=>row.id===id)).map(id=>({id,name:id,unavailable:true}))];
   const categories=['all','system','network','dns','management','events','shortcuts'];
   const categoryName=(c,en)=>({all:tr('Все','All',en),system:tr('Система','System',en),network:tr('Сеть','Network',en),dns:'DNS',management:tr('Управление','Management',en),events:tr('События','Events',en),shortcuts:tr('Ярлыки','Shortcuts',en)})[c];
   $: sampleHistory(metrics,sampleKeys,online,ready,loaded,platform);
@@ -55,8 +78,17 @@
   const profileLabel=(id,isEn)=>id==='network'?tr('Сеть','Network',isEn):id==='admin'?tr('Обслуживание','Maintenance',isEn):tr('Главная','Home',isEn);
   const title=(w,isEn)=>isEn?w.en:w.ru;
   onMount(()=>{
-    try{const raw=localStorage.getItem(STORAGE_KEY);if(raw)layout=compactLayout(parseLayout(raw));}catch{error='restore';}
+    let imported=false;
+    try{const raw=localStorage.getItem(STORAGE_KEY);if(raw){layout=compactLayout(parseLayout(raw));imported=true;}}catch{error='restore';}
     loaded=true;
+    const initial=layout;
+    const controller=new AbortController();
+    getDashboardLayout(controller.signal).then(result=>{
+      if(controller.signal.aborted)return;
+      remoteReady=true;
+      if(layout!==initial || !result.layout&&imported)queueSave(layout);
+      else if(result.layout){layout=compactLayout(result.layout);saveLocal();error='';}
+    }).catch(()=>{if(!controller.signal.aborted)localOnly=true;});
     const observer=typeof ResizeObserver==='undefined'?null:new ResizeObserver(entries=>{gridWidth=entries[0].contentRect.width;});
     gridWidth=grid?.clientWidth||0;
     if(grid&&observer)observer.observe(grid);
@@ -65,9 +97,49 @@
     const handlers=[['pointermove',updatePointer],['pointerup',endPointer],['pointercancel',abortPointer],['blur',blurPointer],['keydown',escapePointer]];
     for(const [type,handler] of handlers)window.addEventListener(type,handler,true);
     document.addEventListener('visibilitychange',visibilityPointer);
-    return ()=>{cancelPointer();observer?.disconnect();for(const [type,handler] of handlers)window.removeEventListener(type,handler,true);document.removeEventListener('visibilitychange',visibilityPointer);};
+    return ()=>{controller.abort();useServers(false);useBackup(false);cancelPointer();observer?.disconnect();for(const [type,handler] of handlers)window.removeEventListener(type,handler,true);document.removeEventListener('visibilitychange',visibilityPointer);};
   });
-  function persist(next){if(gesture)cancelPointer();layout=normalizeLayout(next);if(loaded){try{localStorage.setItem(STORAGE_KEY,JSON.stringify(layout));persisted=true;}catch{persisted=false;}}}
+  function useServers(enabled){
+    if(!enabled){
+      stopServers?.();stopServers=null;serverController?.abort();serverController=null;servers=[];return;
+    }
+    if(stopServers)return;
+    serverController=new AbortController();
+    const signal=serverController.signal;
+    stopServers=startSerialPolling(async()=>{
+      if(document.hidden)return;
+      const [devices,checks]=await Promise.allSettled([getDashboardDevices(signal),getDashboardChecks(signal)]);
+      if(!signal.aborted)servers=dashboardServers(devices.value,checks.value);
+    },15000);
+  }
+  function useBackup(enabled){
+    if(!enabled){stopBackup?.();stopBackup=null;backupController?.abort();backupSummary=null;return;}
+    if(stopBackup)return;
+    backupController=new AbortController();
+    const signal=backupController.signal;
+    stopBackup=startSerialPolling(async()=>{
+      if(document.hidden)return;
+      try{
+        const row=await getDashboardBackup(signal);
+        if(!signal.aborted)backupSummary=typeof row.busy==='boolean'?{
+          busy:row.busy,archives:Array.isArray(row.archives)?row.archives.length:null
+        }:null;
+      }catch{if(!signal.aborted)backupSummary=null;}
+    },30000);
+  }
+  function saveLocal(){try{localStorage.setItem(STORAGE_KEY,JSON.stringify(layout));persisted=true;}catch{persisted=false;}}
+  async function queueSave(next){
+    queuedSave=next;
+    if(!remoteReady||saving)return;
+    saving=true;
+    while(queuedSave){
+      const current=queuedSave;
+      queuedSave=null;
+      try{await putDashboardLayout(current);saveFailed=false;}catch{saveFailed=true;}
+    }
+    saving=false;
+  }
+  function persist(next){if(gesture)cancelPointer();layout=normalizeLayout(next);if(loaded){saveLocal();void queueSave(layout);}}
   function commit(next,record=true){const normalized=normalizeLayout(next);if(JSON.stringify(normalized)===JSON.stringify(layout))return;if(record){past=[...past,layout].slice(-24);future=[];}persist(normalized);}
   function undo(){if(!past.length)return;const next=past.at(-1);past=past.slice(0,-1);future=[...future,layout].slice(-24);selected='';persist(next);}
   function redo(){if(!future.length)return;const next=future.at(-1);future=future.slice(0,-1);past=[...past,layout].slice(-24);selected='';persist(next);}
@@ -75,7 +147,7 @@
   function showCatalog(){adding=!adding;manageOpen=false;transfer=false;selected='';search='';category='all';}
   function showManage(){manageOpen=!manageOpen;adding=false;transfer=false;selected='';}
   function closeSettings(){selected='';}
-  function showFull(id,force=false){chartHover=null;const t=active.tiles.find(t=>t.id===id);if(t){fullPanel='';commit(updateSpace(layout,active.id,s=>({...s,tiles:s.tiles.map(x=>x.id===id?{...x,expanded:force||!x.expanded}:x)})),false);if(force)requestAnimationFrame(()=>grid?.querySelector('[data-widget="'+id+'"]')?.scrollIntoView({block:'nearest'}));}else{fullPanel=fullPanel===id?'':id;if(fullPanel)requestAnimationFrame(()=>document.getElementById('rf-workspace-details')?.scrollIntoView({block:'nearest'}));}}
+  function showFull(id,force=false){chartHover=null;const t=active.tiles.find(t=>t.id===id||force&&kindOf(t)===id);if(t){fullPanel='';commit(updateSpace(layout,active.id,s=>({...s,tiles:s.tiles.map(x=>x.id===t.id?{...x,expanded:force||!x.expanded}:x)})),false);if(force)requestAnimationFrame(()=>grid?.querySelector('[data-widget="'+t.id+'"]')?.scrollIntoView({block:'nearest'}));}else{fullPanel=fullPanel===id?'':id;if(fullPanel)requestAnimationFrame(()=>document.getElementById('rf-workspace-details')?.scrollIntoView({block:'nearest'}));}}
   function measurePanel(node,id){let current=id;const update=()=>{const height=node.getBoundingClientRect().height;if(panelPixels[current]!==height)panelPixels={...panelPixels,[current]:height};};const ro=typeof ResizeObserver==='undefined'?null:new ResizeObserver(update);ro?.observe(node);update();return {update(id){current=id;update();},destroy(){ro?.disconnect();const next={...panelPixels};delete next[current];panelPixels=next;}};}
   function hover(e,id,parts){const rect=e.currentTarget.getBoundingClientRect();const x=(e.clientX-rect.left)/Math.max(1,rect.width)*240;const values=parts.map(part=>nearestChartPoint(part,x));chartHover={id,values};}
   function chartTime(ms){return new Date(ms).toLocaleTimeString(locale==='en'?'en-GB':'ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit'});}
@@ -90,10 +162,28 @@
   function addSpace(copy=false){if(layout.spaces.length>=8)return;const id='space-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8);const label=name.trim().slice(0,64);try{commit({...layout,active:id,spaces:[...layout.spaces,{id,name:label,profile,autoAlign:copy?active.autoAlign:undefined,density:copy?active.density:undefined,tiles:copy?active.tiles.map(x=>({...x})):compactTiles(profileTiles(profile))}]});name='';selected='';error='';}catch{error='invalid';}}
   function deleteSpace(){if(layout.spaces.length<=1||!confirm(tr('Удалить рабочее пространство?','Delete workspace?',en)))return;selected='';const spaces=layout.spaces.filter(s=>s.id!==active.id);commit({...layout,spaces,active:spaces[0].id});}
   function rename(){try{change(s=>({...s,name:name.trim().slice(0,64)}));name='';error='';}catch{error='invalid';}}
-  function add(id){const w=getWidget(id);if(!w||active.tiles.some(t=>t.id===id))return;change(s=>({...s,tiles:s.autoAlign===false?[...s.tiles,{id,size:w.size}]:compactTiles([...spatialOrder(s.tiles),{id,size:w.size}])}));}
+  function insert(tile){change(s=>({...s,tiles:s.autoAlign===false?[...s.tiles,tile]:compactTiles([...spatialOrder(s.tiles),tile])}));}
+  function add(id){const w=getWidget(id);if(!w)return;const tile=newTile(id,serverWidget(w)&&servers.length===1?servers[0].id:'');insert(tile);if(serverWidget(w)||storageWidget(w)||id==='integration')selectTile(tile);}
+  function duplicate(){
+    const {x,y,anchors,...copy}=selectedTile;
+    const id=copy.url?'link-'+globalThis.crypto.getRandomValues(new Uint32Array(2)).join(''):newTile(kindOf(copy)).id;
+    const legacyStorage=!copy.kind&&kindOf(copy)==='storage'?{allVolumes:false,volumes:['mount:/opt']}: {};
+    const tile={...legacyStorage,...copy,id,...(copy.url?{}:{kind:kindOf(copy)})};
+    insert(tile);selectTile(tile);
+  }
   function remove(id){change(s=>({...s,tiles:s.autoAlign===false?s.tiles.filter(t=>t.id!==id):compactTiles(spatialOrder(s.tiles).filter(t=>t.id!==id))}));}
-  function selectTile(tile){adding=false;manageOpen=false;transfer=false;selected=tile.id;tileTitle=tile.title||'';tileAccent=tile.accent||'auto';tileDetail=tile.showDetail!==false;}
-  function saveTile(){if(!selectedTile)return;change(s=>({...s,tiles:s.tiles.map(t=>t.id===selected?{...t,title:tileTitle,accent:tileAccent,showDetail:tileDetail}:t)}));}
+  function selectTile(tile){adding=false;manageOpen=false;transfer=false;selected=tile.id;tileTitle=tile.title||'';tileAccent=tile.accent||'auto';tileDetail=tile.showDetail!==false;tileSize=tile.size;tileSource=tile.source||'';allVolumes=tile.allVolumes??!!tile.kind;tileVolumes=tile.volumes||(!tile.kind&&kindOf(tile)==='storage'?['mount:/opt']:[]);}
+  function saveTile(){
+    if(!selectedTile)return;
+    const widget=widgetFor(selectedTile);
+    change(s=>{
+      let tiles=s.tiles.map(t=>t.id===selected?{...t,title:tileTitle,accent:tileAccent,showDetail:tileDetail,
+        ...(serverWidget(widget)||widget.id==='integration'?{source:tileSource}:{}),
+        ...(storageWidget(widget)?{allVolumes,volumes:tileVolumes}: {})}:t);
+      if(tileSize!==selectedTile.size)tiles=s.autoAlign===false?fitSize(tiles,selected,tileSize):compactResize(tiles,selected,tileSize);
+      return {...s,tiles};
+    });
+  }
   function addLink(){try{const url=safeExternal(linkURL);if(active.tiles.filter(t=>widgetFor(t).type==='external').length>=12)throw Error('LINK_LIMIT');const id='link-'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);commit(updateSpace(layout,active.id,s=>({...s,tiles:compactTiles([...spatialOrder(s.tiles),{id,size:'1x1',url,title:linkTitle.trim()||new URL(url).hostname.slice(0,64)}])})));linkTitle='';linkURL='';error='';}catch{error='invalid';}}
   function positionStyle(tile){return `grid-column:${tile.x+1}/span ${tile.w};grid-row:${tile.y+1}/span ${tile.h};`;}
   function nudge(e,tile){const delta={ArrowLeft:-1,ArrowRight:1,ArrowUp:-columns,ArrowDown:columns}[e.key];if(delta===undefined||tile.locked)return;e.preventDefault();if(active.autoAlign===false){const x=tile.x+({ArrowLeft:-1,ArrowRight:1}[e.key]||0),y=tile.y+({ArrowUp:-1,ArrowDown:1}[e.key]||0);change(s=>({...s,tiles:moveFree(s.tiles,columns,tile.id,x,y)}));return;}const i=ordered.findIndex(t=>t.id===tile.id),target=ordered[Math.max(0,Math.min(ordered.length-1,i+delta))];if(target&&target.id!==tile.id)change(s=>({...s,tiles:compactReorder(s.tiles,tile.id,target.id)}));}
@@ -171,25 +261,39 @@
     {:else}<path d="M13 3h8v8m0-8-11 11M10 5H4v15h15v-6"/>{/if}
   </svg>
 {/snippet}
-{#snippet plot(id,series,large)}
+{#snippet plot(id,series,large,instance=id)}
   {@const domain=chartDomain(series,id)}
   {@const parts=series.map(samples=>chartGeometry(samples,domain))}
   {@const unit=id==='traffic'?tr('Мбит/с','Mbps',en):id==='thermal'?'°C':'%'}
   {#if chartReady(series)}
     <div class="rf-ws-plot" class:large>
       {#if large}<div class="rf-ws-plot-axis"><span>{domain.hi.toLocaleString(en?'en':'ru',{maximumFractionDigits:4})} {unit}</span><span>{((domain.hi+domain.lo)/2).toLocaleString(en?'en':'ru',{maximumFractionDigits:4})}</span><span>{domain.lo}</span></div>{/if}
-      <svg class="rf-ws-chart" viewBox="0 0 240 60" preserveAspectRatio="none" role="img" aria-label={tr('График за текущий сеанс','Current session chart',en)} onpointermove={e=>hover(e,id,parts)} onpointerleave={()=>chartHover=null}>
-        <defs>{#each parts as part,i}<linearGradient id={'rf-fill-'+id+'-'+i} x1="0" x2="0" y1="0" y2="1" gradientUnits="objectBoundingBox"><stop offset="0%" stop-color={i?'var(--rf-chart-tx,#a78bfa)':'var(--tile-accent)'} stop-opacity=".26"/><stop offset="100%" stop-color={i?'var(--rf-chart-tx,#a78bfa)':'var(--tile-accent)'} stop-opacity=".025"/></linearGradient>{/each}</defs>
+      <svg class="rf-ws-chart" viewBox="0 0 240 60" preserveAspectRatio="none" role="img" aria-label={tr('График за текущий сеанс','Current session chart',en)} onpointermove={e=>hover(e,instance,parts)} onpointerleave={()=>chartHover=null}>
+        <defs>{#each parts as part,i}<linearGradient id={'rf-fill-'+instance+'-'+i} x1="0" x2="0" y1="0" y2="1" gradientUnits="objectBoundingBox"><stop offset="0%" stop-color={i?'var(--rf-chart-tx,#a78bfa)':'var(--tile-accent)'} stop-opacity=".26"/><stop offset="100%" stop-color={i?'var(--rf-chart-tx,#a78bfa)':'var(--tile-accent)'} stop-opacity=".025"/></linearGradient>{/each}</defs>
         {#each [2,30,58] as y}<line x1="0" x2="240" y1={y} y2={y} stroke="var(--border)" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"/>{/each}
-        {#each parts as part,i}{#each part as segment}{#if segment.area}<path use:animateChartPath={{segment,bottom:60,area:true}} fill={'url(#rf-fill-'+id+'-'+i+')'}/>{/if}{#if segment.points.length>1}<path use:animateChartPath={{segment,bottom:60,area:false}} fill="none" stroke={i?'var(--rf-chart-tx,#a78bfa)':'var(--tile-accent)'} stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>{:else}<circle cx={segment.points[0].x} cy={segment.points[0].y} r="2" fill={i?'var(--rf-chart-tx,#a78bfa)':'var(--tile-accent)'}/>{/if}{/each}{/each}
-        {#if chartHover?.id===id}{@const cursor=chartHover.values.find(Boolean)}{#if cursor}<line x1={cursor.x} x2={cursor.x} y1="0" y2="60" stroke="var(--muted)" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/>{/if}{/if}
+        {#each parts as part,i}{#each part as segment}{#if segment.area}<path use:animateChartPath={{segment,bottom:60,area:true}} fill={'url(#rf-fill-'+instance+'-'+i+')'}/>{/if}{#if segment.points.length>1}<path use:animateChartPath={{segment,bottom:60,area:false}} fill="none" stroke={i?'var(--rf-chart-tx,#a78bfa)':'var(--tile-accent)'} stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>{:else}<circle cx={segment.points[0].x} cy={segment.points[0].y} r="2" fill={i?'var(--rf-chart-tx,#a78bfa)':'var(--tile-accent)'}/>{/if}{/each}{/each}
+        {#if chartHover?.id===instance}{@const cursor=chartHover.values.find(Boolean)}{#if cursor}<line x1={cursor.x} x2={cursor.x} y1="0" y2="60" stroke="var(--muted)" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/>{/if}{/if}
       </svg>
       {#if large}<div class="rf-ws-plot-time"><span>{chartTime(domain.start)}</span><span>{chartTime(domain.end)}</span></div>{/if}
-      {#if chartHover?.id===id}<div class="rf-ws-plot-tooltip">{#each chartHover.values as value,i}{#if value}<span>{id==='traffic'?(i?'TX ':'RX '):''}{value.value.toFixed(id==='traffic'?2:1)} {unit} · {chartTime(value.time)}</span>{/if}{/each}</div>{/if}
+      {#if chartHover?.id===instance}<div class="rf-ws-plot-tooltip">{#each chartHover.values as value,i}{#if value}<span>{id==='traffic'?(i?'TX ':'RX '):''}{value.value.toFixed(id==='traffic'?2:1)} {unit} · {chartTime(value.time)}</span>{/if}{/each}</div>{/if}
     </div>
   {:else}
     <div class="rf-ws-chart-wait" class:large role="status">{tr('Накопление данных','Collecting data',en)}</div>
   {/if}
+{/snippet}
+{#snippet disks(rows)}
+  <div class="rf-ws-disks">
+    {#each rows as row (row.id)}
+      <div class="rf-ws-disk">
+        <strong title={row.name}>{row.name}</strong>
+        {#if row.unavailable}<small>{tr('Недоступен','Unavailable',en)}</small>
+        {:else}
+          <div class="rf-ws-meter" role="meter" aria-label={row.name} aria-valuenow={Math.round(100*row.used/row.total)} aria-valuemin={0} aria-valuemax={100}><span style:width={`${100*row.used/row.total}%`}></span></div>
+          <small>{bytes(row.used)} / {bytes(row.total)} · {tr('Свободно','Free',en)} {bytes(row.free??row.total-row.used)}</small>
+        {/if}
+      </div>
+    {:else}<small>{tr('Нет доступных накопителей','No available volumes',en)}</small>{/each}
+  </div>
 {/snippet}
 <section class="rf-workspace" aria-label={tr('Рабочее пространство','Workspace',en)}>
   <div class="rf-ws-toolbar">
@@ -202,7 +306,8 @@
     {#if !editing}<button type="button" class="button rf-ws-module-nav" onclick={()=>showFull('modules',true)}>{tr('Модули и интеграции','Modules and integrations',en)}</button>{/if}
   </div>
   {#if !ready || !online}<div class="rf-ws-message" role="status">{!ready?tr('Получение данных Core…','Loading Core data…',en):tr('Core недоступен; значения могут быть устаревшими.','Core unavailable; values may be stale.',en)}</div>{/if}
-  {#if issueCount>0}<div class="rf-ws-message" class:critical={criticalCount>0} role="status"><strong>{tr('Требует внимания','Needs attention',en)}: {issueCount}</strong>{#if !active.tiles.some(t=>t.id==='attention')}<button class="button" type="button" onclick={()=>add('attention')}>{tr('Показать предупреждения','Show warnings',en)}</button>{/if}</div>{/if}
+  {#if issueCount>0}<div class="rf-ws-message" class:critical={criticalCount>0} role="status"><strong>{tr('Требует внимания','Needs attention',en)}: {issueCount}</strong>{#if !active.tiles.some(t=>kindOf(t)==='attention')}<button class="button" type="button" onclick={()=>add('attention')}>{tr('Показать предупреждения','Show warnings',en)}</button>{/if}</div>{/if}
+  {#if editing && (localOnly||saveFailed)}<div class="rf-ws-message" role="status">{tr('Компоновка сохранена в браузере. Сохранение на роутере недоступно.','Layout saved in the browser. Router settings are unavailable.',en)}</div>{/if}
   {#if error || !persisted}<div class="rf-ws-message" role="alert">{!persisted?tr('Браузер не сохранил компоновку.','Browser could not save layout.',en):error==='restore'?tr('Сохранённая компоновка повреждена; загружен стандартный профиль.','Saved layout is invalid; default profile loaded.',en):tr('Некорректная компоновка или имя.','Invalid layout or name.',en)}</div>{/if}
   {#if editing}
     <div class="rf-ws-editbar">
@@ -239,7 +344,29 @@
         <div class="rf-ws-catalog">{#each available as w (w.id)}<button type="button" class="rf-ws-catalog-card" data-widget-choice={w.id} onclick={()=>add(w.id)}><span class="rf-ws-icon">{w.icon}</span><strong>＋ {title(w,en)}</strong><small>{categoryName(widgetCategory(w),en)} · {w.size}</small><span class="rf-ws-catalog-value">{w.type==='metric'?(online||w.id==='core'?valueFor(w.id,metrics).value:'—'):'↗'}</span></button>{:else}<small>{tr('Нет подходящих виджетов','No matching widgets',en)}</small>{/each}</div>
         {#if category==='all'||category==='shortcuts'}<div class="rf-ws-actions"><input aria-label={tr('Название ярлыка','Shortcut title',en)} placeholder={tr('Название ярлыка','Shortcut title',en)} maxlength="64" bind:value={linkTitle}/><input aria-label={tr('Адрес HTTP(S)','HTTP(S) address',en)} placeholder="https://example.net/" maxlength="512" bind:value={linkURL}/><button class="button" type="button" onclick={addLink}>{tr('Добавить внешний ярлык','Add external shortcut',en)}</button><small>{tr('Без логинов, токенов и секретных путей.','No credentials, tokens or secret paths.',en)}</small></div>{/if}
       {:else if selectedTile}
+        {@const selectedWidget=widgetFor(selectedTile)}
         <div class="rf-ws-actions rf-ws-tile-settings"><strong>{title(widgetFor(selectedTile),en)}</strong><input aria-label={tr('Заголовок плитки','Tile title',en)} maxlength="64" placeholder={tr('Заголовок плитки','Tile title',en)} bind:value={tileTitle}/><select aria-label={tr('Акцент плитки','Tile accent',en)} bind:value={tileAccent}>{#each ACCENTS as color}<option value={color}>{({auto:tr('Тема','Theme',en),green:tr('Зелёный','Green',en),blue:tr('Синий','Blue',en),violet:tr('Фиолетовый','Violet',en),amber:tr('Янтарный','Amber',en)})[color]}</option>{/each}</select><small class="rf-ws-size-hint">{tr('Размер — за угол карточки','Resize by the card corner',en)}</small>
+        <select aria-label={tr('Размер плитки','Tile size',en)} bind:value={tileSize}>{#each selectedWidget.sizes as size}<option value={size}>{size}</option>{/each}</select>
+        {#if serverWidget(selectedWidget)||selectedWidget.id==='integration'}
+          {@const sources=serverWidget(selectedWidget)?servers:catalog.filter(item=>item.installed)}
+          <label>{tr('Источник','Source',en)}
+            <select value={tileSource} onchange={event=>{tileSource=event.currentTarget.value;tileVolumes=[];}}>
+              <option value="">{tr('Выбрать','Choose',en)}</option>
+              {#if tileSource&&!sources.some(row=>row.id===tileSource)}<option value={tileSource}>{tileSource} · {tr('Недоступен','Unavailable',en)}</option>{/if}
+              {#each sources as source}<option value={source.id}>{source.name||source.id}</option>{/each}
+            </select>
+          </label>
+        {/if}
+        {#if storageWidget(selectedWidget)}
+          <label><input type="checkbox" bind:checked={allVolumes}/> {tr('Все накопители','All volumes',en)}</label>
+          {#if !allVolumes}
+            <div class="rf-ws-volume-options" aria-label={tr('Выбранные накопители','Selected volumes',en)}>
+              {#each volumeChoices as row (row.id)}<label><input type="checkbox" bind:group={tileVolumes} value={row.id}/> {row.name}{row.unavailable?' · '+tr('Недоступен','Unavailable',en):''}</label>
+              {:else}<small>{tr('Нет доступных накопителей','No available volumes',en)}</small>{/each}
+            </div>
+          {/if}
+        {/if}
+        <button class="button" type="button" onclick={duplicate}>{tr('Дублировать плитку','Duplicate tile',en)}</button>
         <label><input type="checkbox" checked={!!selectedTile.locked} onchange={e=>change(s=>({...s,tiles:s.tiles.map(t=>t.id===selectedTile.id?{...t,locked:e.currentTarget.checked}:t)}))}/> {tr('Закрепить от ручного перемещения','Lock manual movement',en)}</label><label><input type="checkbox" bind:checked={tileDetail} data-detail-toggle/> {tr('Подробности','Details',en)}</label><button class="button primary" type="button" onclick={saveTile}>{tr('Сохранить плитку','Save tile',en)}</button><button class="button" type="button" onclick={()=>{const id=selected;selected='';remove(id);}}>{tr('Удалить плитку','Remove tile',en)}</button><button class="button" type="button" onclick={closeSettings}>{tr('Закрыть','Close',en)}</button></div>
       {/if}
     </div>
@@ -254,9 +381,10 @@
   <div class="rf-ws-grid" class:editing bind:this={grid} style={`--ws-cols:${columns}`} class:compact={columns<4} data-density={active.density||"normal"}>
     {#each ordered as tile,i (tile.id)}
       {@const w=widgetFor(tile)}
-      {@const data=valueFor(tile.id,metrics)}
+      {@const data=tileMetric(tile,currentMetrics,volumes,servers,catalog,en,bytes)}
       {@const label=tile.title||title(w,en)}
-      <article class="rf-ws-tile" class:dragging={dragId===tile.id} class:shortcut={w.type==='shortcut'||w.type==='external'} class:info-tile={w.type==='panel'} class:expanded-tile={!!tile.expanded} class:uniform-metric={!!tile.expanded&&['cpu','ram','thermal','traffic'].includes(tile.id)} class:expandable={canExpand(w)&&w.type==='metric'} data-widget={tile.id} data-accent={tile.accent||'auto'} class:selected={selected===tile.id&&editing} data-size={tile.size} style={positionStyle(tile)}>
+      {@const target=serverWidget(w)&&tile.source?`/server-hub?server=${encodeURIComponent(tile.source)}`:w.route||'#'}
+      <article class="rf-ws-tile" class:dragging={dragId===tile.id} class:shortcut={w.type==='shortcut'||w.type==='external'} class:info-tile={w.type==='panel'} class:expanded-tile={!!tile.expanded} class:uniform-metric={!!tile.expanded&&['cpu','ram','thermal','traffic'].includes(w.id)} class:expandable={canExpand(w)&&w.type==='metric'} data-widget={tile.id} data-accent={tile.accent||'auto'} class:selected={selected===tile.id&&editing} data-size={tile.size} style={positionStyle(tile)}>
         {#if editing}
           <button type="button" class="rf-ws-handle rf-ws-controls" aria-label={tr('Настройки плитки','Tile settings',en)+' '+label} title={tr('Нажми для настройки, перетащи для перемещения','Click to configure, drag to move',en)} onpointerdown={e=>beginPointer(e,tile,'move')} onkeydown={e=>nudge(e,tile)} onclick={e=>{if(e.detail===0)selectTile(tile);}}><span aria-hidden="true">{tile.locked?'◆':'⠿'}</span></button>
         {/if}
@@ -264,7 +392,7 @@
           <div class="rf-ws-panel-content" use:measurePanel={tile.id}>
             <button type="button" class="rf-ws-panel-head rf-ws-more" aria-label={label} aria-expanded={!!tile.expanded} onclick={()=>showFull(tile.id)}><strong>{label}</strong><span>{w.id==='attention'?issueCount:catalogKnown?installed.length:'—'}</span><span class="rf-ws-chevron" aria-hidden="true">{tile.expanded?'⌃':'⌄'}</span></button>
             {#if tile.expanded}
-              <div class="rf-ws-inline-details" inert={editing} data-expanded={tile.id}>{#if tile.id==='attention'}{@render attention()}{:else}{@render modules()}{/if}</div>
+              <div class="rf-ws-inline-details" inert={editing} data-expanded={tile.id}>{#if w.id==='attention'}{@render attention()}{:else}{@render modules()}{/if}</div>
             {:else if w.id==='attention'}
               {#if alerts.length}<div class="rf-ws-summary-list">{#each alerts.slice(0,2) as item}<a href={item.href||'/apps'} tabindex={editing?-1:0} onclick={e=>{if(editing)e.preventDefault();}}><span class="rf-ws-dot" data-state={item.severity}></span><span>{item.title}</span><span aria-hidden="true">›</span></a>{/each}</div>{#if alerts.length>2}<small>+{alerts.length-2} {tr('событий','events',en)}</small>{/if}
               {:else}<small>{ready&&online&&catalogKnown?tr('Нет активных предупреждений','No active warnings',en):tr('Ожидание данных','Waiting for data',en)}</small>{/if}
@@ -279,18 +407,20 @@
           <a class="rf-ws-link" tabindex={editing?-1:0} href={w.route} onclick={e=>{if(editing)e.preventDefault();}}><span class="rf-ws-shortcut-icon" aria-hidden="true">{@render shortcutIcon(w.id)}</span><strong>{label}</strong><span class="rf-ws-arrow">↗</span></a>
         {:else}
           <div class="rf-ws-metric-shell" use:measurePanel={tile.id}>
-          <a class="rf-ws-link" tabindex={editing?-1:0} href={w.route} onclick={e=>{if(editing)e.preventDefault();}} data-state={data.state||'unknown'}>
+          <a class="rf-ws-link" tabindex={editing?-1:0} href={target} onclick={e=>{if(editing)e.preventDefault();}} data-state={data.state||'unknown'}>
             <span class="rf-ws-label"><span class="rf-ws-icon">{w.icon}</span>{label}</span>
             <div class="rf-ws-metric-body">
-            {#if tile.id==='traffic'&&online&&Number.isFinite(data.rx)&&Number.isFinite(data.tx)}
+            {#if storageWidget(w)}
+              {#if !tile.expanded}{@render disks(data.volumes || [])}{/if}
+            {:else if w.id==='traffic'&&online&&Number.isFinite(data.rx)&&Number.isFinite(data.tx)}
               <div class="rf-ws-traffic-values"><strong class="rf-ws-value">↓ {data.rx.toFixed(2)}</strong><strong class="rf-ws-tx">↑ {data.tx.toFixed(2)}</strong><small>{tr('Мбит/с','Mbps',en)}</small></div>
-            {:else}<strong class="rf-ws-value">{online||tile.id==='core'?data.value:'—'}</strong>{/if}
-            {#if online && !tile.expanded && tile.showDetail!==false && data.detail && (tile.size!=='1x1'||['ram','storage','core','dns','updates','route'].includes(tile.id))}<small class="rf-ws-metric-detail">{tile.id==='traffic'?(data.interfaceName||data.detail):data.detail}</small>{/if}
-            {#if online && !tile.expanded && tile.showDetail!==false && boundedPercent(data.percent)!==null && (tile.size!=='1x1'||!['cpu','ram'].includes(tile.id)||!(history[tile.id]||[]).some(x=>Number.isFinite(x.value)))}<div class="rf-ws-meter" aria-hidden="true"><span style:width={`${data.percent}%`}></span></div>{/if}
-            {#if online && !tile.expanded && tile.showDetail!==false && tile.id==='traffic' && tile.size!=='1x1'}{@render plot('traffic',[history['traffic-rx']||[],history['traffic-tx']||[]],tile.h>=4)}{/if}
-            {#if online && !tile.expanded && tile.showDetail!==false && ['cpu','ram','thermal'].includes(tile.id)}{@render plot(tile.id,[history[tile.id]||[]],tile.h>=4)}{/if}
-            {#if online && !tile.expanded && tile.showDetail!==false && tile.h>=4 && ['cpu','ram','thermal'].includes(tile.id)&&chartReady([history[tile.id]||[]])&&metricStats(history[tile.id])}{@const stats=metricStats(history[tile.id])}<small>{tr('Среднее','Mean',en)}: {stats.mean.toFixed(1)}{tile.id==='thermal'?'°C':'%'} · {tr('Пик','Peak',en)}: {stats.peak.toFixed(1)}{tile.id==='thermal'?'°C':'%'}</small>{/if}
-            {#if online && !tile.expanded && tile.showDetail!==false && tile.h>=4 && tile.id!=='traffic' && Array.isArray(data.rows)}<div class="rf-ws-rows">{#each data.rows.slice(0,3) as row}<span>{row}</span>{/each}</div>{/if}
+            {:else}<strong class="rf-ws-value">{online||w.id==='core'?data.value:'—'}</strong>{/if}
+            {#if online && !tile.expanded && tile.showDetail!==false && data.detail && (tile.size!=='1x1'||['ram','storage','core','dns','updates','route'].includes(w.id))}<small class="rf-ws-metric-detail">{w.id==='traffic'?(data.interfaceName||data.detail):data.detail}</small>{/if}
+            {#if online && !tile.expanded && tile.showDetail!==false && boundedPercent(data.percent)!==null && (tile.size!=='1x1'||!['cpu','ram'].includes(w.id)||!(history[w.id]||[]).some(x=>Number.isFinite(x.value)))}<div class="rf-ws-meter" aria-hidden="true"><span style:width={`${data.percent}%`}></span></div>{/if}
+            {#if online && !tile.expanded && tile.showDetail!==false && w.id==='traffic' && tile.size!=='1x1'}{@render plot('traffic',[history['traffic-rx']||[],history['traffic-tx']||[]],tile.h>=4,tile.id)}{/if}
+            {#if online && !tile.expanded && tile.showDetail!==false && ['cpu','ram','thermal'].includes(w.id)}{@render plot(w.id,[history[w.id]||[]],tile.h>=4,tile.id)}{/if}
+            {#if online && !tile.expanded && tile.showDetail!==false && tile.h>=4 && ['cpu','ram','thermal'].includes(w.id)&&chartReady([history[w.id]||[]])&&metricStats(history[w.id])}{@const stats=metricStats(history[w.id])}<small>{tr('Среднее','Mean',en)}: {stats.mean.toFixed(1)}{w.id==='thermal'?'°C':'%'} · {tr('Пик','Peak',en)}: {stats.peak.toFixed(1)}{w.id==='thermal'?'°C':'%'}</small>{/if}
+            {#if online && !tile.expanded && tile.showDetail!==false && tile.h>=4 && w.id!=='traffic' && Array.isArray(data.rows)}<div class="rf-ws-rows">{#each data.rows.slice(0,3) as row}<span>{row}</span>{/each}</div>{/if}
             {#if !online}<small>{tr('Нет актуальных данных','No current data',en)}</small>{/if}
             </div>
           </a>
@@ -298,55 +428,57 @@
           <button type="button" class="rf-ws-metric-expand" aria-label={tr('Подробности','Details',en)+' '+label} title={tr('Подробности','Details',en)} aria-expanded={!!tile.expanded} onclick={()=>showFull(tile.id)}>{tile.expanded?'⌃':'⌄'}</button>
           {#if tile.expanded}
             <div class="rf-ws-expanded-metric">
-              {#if ['cpu','ram','thermal','traffic'].includes(tile.id)}
+              {#if storageWidget(w)}
+                {@render disks(data.volumes || [])}
+              {:else if ['cpu','ram','thermal','traffic'].includes(w.id)}
                 {@const valid=online&&data.value!=='—'}
-                {@const series=tile.id==='traffic'?[history['traffic-rx']||[],history['traffic-tx']||[]]:[history[tile.id]||[]]}
+                {@const series=w.id==='traffic'?[history['traffic-rx']||[],history['traffic-tx']||[]]:[history[w.id]||[]]}
                 {@const cores=corePreview(data.rows)}
-                <div class="rf-ws-metric-facts" class:core-facts={tile.id==='cpu'}>
+                <div class="rf-ws-metric-facts" class:core-facts={w.id==='cpu'}>
                   {#if valid}
-                    {#if tile.id==='cpu'}
+                    {#if w.id==='cpu'}
                       <small title={data.detail}>{data.detail}</small>
                       {#each cores.rows as row}
                         <div class="rf-ws-core-row"><span title={row.label}>{row.label}</span><div class="rf-ws-meter" aria-hidden="true"><span style:width={`${row.percent}%`}></span></div><b>{row.percent}%</b></div>
                       {/each}
                       {#if cores.more}<small class="rf-ws-core-more">+{cores.more} {tr('ядер в модуле','cores in module',en)}</small>{/if}
-                    {:else if tile.id==='traffic'}
+                    {:else if w.id==='traffic'}
                       <small>{data.interfaceName||data.detail?.split(' · ').at(-1)||'—'}</small>
                       {#each (Array.isArray(data.rows)?data.rows:[]).slice(0,2) as row}<span class="rf-ws-fact-line" title={row}>{row}</span>{/each}
                     {:else}
                       <small title={data.detail}>{data.detail||'—'}</small>
-                      {#if tile.id==='ram'&&boundedPercent(data.percent)!==null}<div class="rf-ws-meter" aria-hidden="true"><span style:width={`${data.percent}%`}></span></div>{/if}
+                      {#if w.id==='ram'&&boundedPercent(data.percent)!==null}<div class="rf-ws-meter" aria-hidden="true"><span style:width={`${data.percent}%`}></span></div>{/if}
                       {#each (Array.isArray(data.rows)?data.rows:[]).slice(0,2) as row}<span class="rf-ws-fact-line" title={row}>{row}</span>{/each}
                     {/if}
                   {:else}<small>{tr('Нет актуальных данных','No current data',en)}</small>{/if}
                 </div>
                 <div class="rf-ws-metric-chart-slot">
-                  {#if valid}{@render plot(tile.id,series,true)}{:else}<div class="rf-ws-chart-wait large" role="status">{tr('Нет актуальных данных','No current data',en)}</div>{/if}
+                  {#if valid}{@render plot(w.id,series,true,tile.id)}{:else}<div class="rf-ws-chart-wait large" role="status">{tr('Нет актуальных данных','No current data',en)}</div>{/if}
                 </div>
                 <div class="rf-ws-metric-stat-slot">
                   {#if valid&&chartReady(series)}
-                    {#if tile.id==='traffic'}
+                    {#if w.id==='traffic'}
                       {#each ['RX','TX'] as direction,i}{@const stats=metricStats(series[i])}<small>{direction} {tr('пик','peak',en)}: {stats?stats.peak.toFixed(2):'—'} {tr('Мбит/с','Mbps',en)}</small>{/each}
                     {:else}
                       {@const stats=metricStats(series[0])}
-                      {#if stats}<small>{tr('Среднее','Mean',en)}: {stats.mean.toFixed(1)}{tile.id==='thermal'?'°C':'%'}</small><small>{tr('Пик','Peak',en)}: {stats.peak.toFixed(1)}{tile.id==='thermal'?'°C':'%'}</small>{/if}
+                      {#if stats}<small>{tr('Среднее','Mean',en)}: {stats.mean.toFixed(1)}{w.id==='thermal'?'°C':'%'}</small><small>{tr('Пик','Peak',en)}: {stats.peak.toFixed(1)}{w.id==='thermal'?'°C':'%'}</small>{/if}
                     {/if}
                   {:else}<small>{valid?tr('История за текущий сеанс','Current session history',en):tr('Нет статистики','No statistics',en)}</small>{/if}
                 </div>
               {:else if online&&data.value!=='—'}
-                {#if data.detail&&!(tile.id==='updates'&&data.rows?.length)}<small>{tile.id==='traffic'?(data.interfaceName||data.detail.split(' · ').at(-1)):data.detail}</small>{/if}
+                {#if data.detail&&!(w.id==='updates'&&data.rows?.length)}<small>{w.id==='traffic'?(data.interfaceName||data.detail.split(' · ').at(-1)):data.detail}</small>{/if}
                 {#if boundedPercent(data.percent)!==null}<div class="rf-ws-meter" aria-hidden="true"><span style:width={`${data.percent}%`}></span></div>{/if}
                 {#if Array.isArray(data.rows)&&data.rows.length}<div class="rf-ws-expanded-rows">{#each data.rows as row}
                   {@const parts=String(row).split(' · ')}
                   {@const tail=parts.at(-1)}
-                  {#if tile.id==='cpu'&&/^\d+(?:\.\d+)?%$/.test(tail||'')&&boundedPercent(Number(tail.slice(0,-1)))!==null}
+                  {#if w.id==='cpu'&&/^\d+(?:\.\d+)?%$/.test(tail||'')&&boundedPercent(Number(tail.slice(0,-1)))!==null}
                     <div class="rf-ws-detail-row"><span>{parts.slice(0,-1).join(' · ')}</span><div class="rf-ws-meter" aria-hidden="true"><span style:width={tail}></span></div><b>{tail}</b></div>
-                  {:else if tile.id==='dns'&&['UP','OK','HEALTHY','DOWN','DEGRADED'].includes(tail||'')}
+                  {:else if w.id==='dns'&&['UP','OK','HEALTHY','DOWN','DEGRADED'].includes(tail||'')}
                     <div class="rf-ws-detail-row"><span>{parts.slice(0,-1).join(' · ')}</span><b class="rf-ws-status-dot" data-state={tail}>{tail}</b></div>
                   {:else}<span>{row}</span>{/if}
                 {/each}</div>{/if}
               {:else}<small>{tr('Нет актуальных данных','No current data',en)}</small>{/if}
-              <a class="rf-ws-more" href={w.route} tabindex={editing?-1:0} onclick={e=>{if(editing)e.preventDefault();}}>{tr('Открыть модуль','Open module',en)} ↗</a>
+              <a class="rf-ws-more" href={target} tabindex={editing?-1:0} onclick={e=>{if(editing)e.preventDefault();}}>{tr('Открыть модуль','Open module',en)} ↗</a>
             </div>
           {/if}
         {/if}
@@ -360,6 +492,10 @@
 </section>
 <style>
   .rf-workspace{display:grid;gap:10px;min-width:0;color:var(--text)}
+  .rf-ws-disks{display:grid;gap:7px;min-width:0;max-height:100%;overflow:auto}
+  .rf-ws-disk{display:grid;gap:4px;min-width:0}
+  .rf-ws-disk strong,.rf-ws-disk small{overflow-wrap:anywhere}
+  .rf-ws-volume-options{display:flex;flex-wrap:wrap;gap:6px 12px;width:100%;max-height:10rem;overflow:auto}
   .rf-ws-toolbar,.rf-ws-editbar,.rf-ws-actions{display:flex;align-items:center;flex-wrap:wrap;gap:7px;min-width:0}
   .rf-ws-heading{display:grid;gap:2px;flex:1;min-width:140px}.rf-ws-heading strong{font-size:17px}
   small,.rf-ws-message{color:var(--muted);font-size:12px}.rf-ws-editbar small{flex:1;min-width:160px}

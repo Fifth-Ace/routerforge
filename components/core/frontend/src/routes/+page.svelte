@@ -13,6 +13,7 @@
   import { catalogItemServiceNeedsAttention, railInstalledIntegrations } from '$lib/integrations.js';
   import ExternalWebWorkspace from '$lib/components/ExternalWebWorkspace.svelte';
   import HomeWorkspace from '$lib/components/HomeWorkspace.svelte';
+  import { localVolumes } from '$lib/dashboard-metrics.js';
 
 
   let webWorkspace = null;
@@ -52,6 +53,8 @@
   $: cpuTemp = cpuTemperature(telem.thermal);
   $: cpuTempWarning = Number($settings.cpuTempWarning || 75);
   $: opt = telem.platform?.opt || {};
+  $: volumes = localVolumes(telem.storage,opt);
+  $: widgetCatalog = $catalogReady&&$catalogOnline ? [...new Map([...modules,...integrations].map(x=>[x.id,x])).values()] : [];
   $: updates = [...modules, ...installedIntegrations].filter((item) => item.installed && item.update_available);
   $: issueInputs = {
     locale,
@@ -88,6 +91,9 @@
     const total=numeric(memory?.total_kb),used=numeric(memory?.used_kb);
     const ram=pct(memory?.used_pct)??(total>0&&used!==null?pct(used/total*100):null);
     result.ram=percent(ram,total>0&&used!==null?`${bytes(used*1024)} / ${bytes(total*1024)}`:'',total>0&&used!==null&&used>=0&&used<=total?[`${tr('Свободно','Available')} · ${bytes((total-used)*1024)}`]:[]);
+    const swapTotal=numeric(memory?.swap_total_kb), swapFree=numeric(memory?.swap_free_kb);
+    result.swap=swapTotal>0&&swapFree!==null?percent((swapTotal-swapFree)/swapTotal*100,
+      `${bytes((swapTotal-swapFree)*1024)} / ${bytes(swapTotal*1024)}`):swapTotal===0?make('0 B',tr('Подкачка отключена','No swap configured')):unknown();
     const sensors=(telem.thermal?.sensors||telem.thermal?.thermal?.sensors||[]).filter(x=>['soc','cpu'].includes(String(x.role||'').toLowerCase())&&numeric(x.temp_c)!==null);
     const temp=sensors.length?Math.max(...sensors.map(x=>x.temp_c)):null;
     result.thermal=temp===null?unknown():make(`${temp.toFixed(0)}°C`,tr('CPU / SoC','CPU / SoC'),null,sensors.map(x=>`${String(x.name||x.role)} · ${x.temp_c.toFixed(0)}°C`));
@@ -496,7 +502,7 @@
   </section>
   {/snippet}
 
-  <HomeWorkspace {locale} platform={telem.platform} metrics={workspaceMetrics} sampleKeys={{cpu:telem.cpu,ram:memory,thermal:telem.thermal,'traffic-rx':workspaceMetrics.traffic?.sampleKey,'traffic-tx':workspaceMetrics.traffic?.sampleKey}} ready={$backendReady} online={$backendOnline} issueCount={actionableIssues.length} criticalCount={actionableIssues.filter(x=>x.severity==='critical').length} alerts={issues} installed={($catalogReady&&$catalogOnline)?[...installedModules.map(item=>({name:moduleDisplayName(item,locale),state:$backendOnline?stateClass(item):'neutral',href:hrefFor(item)})),...installedIntegrations.map(item=>({name:moduleDisplayName(item,locale),state:stateClass(item),href:'/apps?tab=integrations'}))]:[]} catalogKnown={$catalogReady&&$catalogOnline} {attention} modules={installedPanel} />
+  <HomeWorkspace {locale} {volumes} catalog={widgetCatalog} platform={telem.platform} metrics={workspaceMetrics} sampleKeys={{cpu:telem.cpu,ram:memory,thermal:telem.thermal,'traffic-rx':workspaceMetrics.traffic?.sampleKey,'traffic-tx':workspaceMetrics.traffic?.sampleKey}} ready={$backendReady} online={$backendOnline} issueCount={actionableIssues.length} criticalCount={actionableIssues.filter(x=>x.severity==='critical').length} alerts={issues} installed={($catalogReady&&$catalogOnline)?[...installedModules.map(item=>({name:moduleDisplayName(item,locale),state:$backendOnline?stateClass(item):'neutral',href:hrefFor(item)})),...installedIntegrations.map(item=>({name:moduleDisplayName(item,locale),state:stateClass(item),href:'/apps?tab=integrations'}))]:[]} catalogKnown={$catalogReady&&$catalogOnline} {attention} modules={installedPanel} />
 </div>
 
 {#if webWorkspace}

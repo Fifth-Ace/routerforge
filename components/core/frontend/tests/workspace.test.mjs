@@ -77,3 +77,41 @@ test('workspace history remains bounded and does not connect outages or differen
  r=recordHistory(restored.history,restored.keys,{traffic:{rx:4,tx:5}},{'traffic-rx':'wg0|next','traffic-tx':'wg0|next'},true,now+2000);
  assert.deepEqual(r.history['traffic-rx'].map(p=>p.value),[4]);assert.deepEqual(r.history['traffic-tx'].map(p=>p.value),[5]);
 });
+import { localVolumes, selectVolumes, dashboardServers, tileMetric } from '../src/lib/dashboard-metrics.js';
+import { newTile } from '../src/lib/workspace.js';
+
+test('independent widgets round trip across existing layout and keep disconnected choices', () => {
+  const layout=defaultLayout();
+  const first={...newTile('storage'),title:'One disk',allVolumes:false,volumes:['uuid:usb']};
+  const second={...newTile('storage'),title:'Two disks',allVolumes:false,volumes:['uuid:usb','share://nas/data']};
+  assert.notEqual(first.id,second.id);
+  layout.spaces[0].tiles.push(first,second);
+  const parsed=parseLayout(JSON.stringify(normalizeLayout(layout)));
+  assert.deepEqual(parsed.spaces[0].tiles.find(tile=>tile.id===second.id).volumes,second.volumes);
+  const volumes=localVolumes({
+    mounts:[
+      {device:'/dev/sda1',uuid:'usb',mount:'/tmp/mnt/drive',total_bytes:100,used_bytes:20},
+      {device:'/dev/sda1',uuid:'usb',mount:'/opt',total_bytes:100,used_bytes:20}
+    ]
+  });
+  assert.deepEqual(volumes.map(row=>row.id),['uuid:usb']);
+  assert.equal(selectVolumes(first,volumes).length,1);
+  assert.deepEqual(selectVolumes(second,volumes).map(row=>!!row.unavailable),[false,true]);
+});
+
+test('missing server leaves matching devices live and installed integration status visible',()=>{
+  const now=Date.now(),at=new Date(now).toISOString();
+  const devices={schemaVersion:1,generation:2,devices:[
+    {id:'a',name:'A',enabled:true,connections:[{id:'one',enabled:true}]},
+    {id:'b',name:'B',enabled:true,connections:[{id:'two',enabled:true}]}
+  ]};
+  const rows=dashboardServers(devices,{schemaVersion:1,generation:2,checks:[
+    {connectionId:'one',history:[{status:'down',at}]},
+    {connectionId:'two',history:[{status:'up',at,metrics:{cpuPercent:54,swap:{usedBytes:3,totalBytes:8}}}]}
+  ]},now);
+  const metric=(type,source)=>tileMetric({id:'i',kind:type,source},{},[],rows,
+    [{id:'nfqws-manager',name:'NFQWS',installed:true,service_running:false}],true,String);
+  assert.equal(metric('server-cpu','a').value,'—');
+  assert.equal(metric('server-cpu','b').value,'54%');
+  assert.equal(metric('integration','nfqws-manager').value,'Stopped');
+});

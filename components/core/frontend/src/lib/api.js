@@ -164,6 +164,11 @@ export const getAdminPorts = () => request('/api/admin/ports');
 export const getAdminServices = () => request('/api/admin/services');
 export const getAdminPackages = () => request('/api/admin/packages');
 export const getAdminStorage = () => request('/api/admin/storage');
+export const getDashboardLayout = signal => request('/api/settings/dashboard',READ_TIMEOUT_MS,signal);
+export const putDashboardLayout = layout => postJSON('/api/settings/dashboard',layout);
+export const getDashboardDevices = signal => request('/api/modules/server-manager/devices',READ_TIMEOUT_MS,signal);
+export const getDashboardChecks = signal => request('/api/modules/server-manager/checks',READ_TIMEOUT_MS,signal);
+export const getDashboardBackup = signal => request('/api/modules/admin/files/universal-backup/status',READ_TIMEOUT_MS,signal);
 export const getAdminThermal = () => request('/api/admin/thermal');
 
 export const getPlainDNS = (limit = 100) =>

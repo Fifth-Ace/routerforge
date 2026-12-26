@@ -153,7 +153,7 @@ func managementCall(ctx context.Context, b binding, token string, raw []byte) ma
 		return managementResult{OK: true, Result: out.Result}
 	}
 	if !*out.OK && out.Result == nil && out.Error != "" {
-		return managementError(out.Error, res.StatusCode >= 500 && out.Error != "MANAGEMENT_UNAVAILABLE")
+		return managementError(out.Error, out.Error == "MANAGEMENT_OUTCOME_UNKNOWN" || out.Error != "MANAGEMENT_UNAVAILABLE" && res.StatusCode >= 500)
 	}
 	return managementError("RFS_MANAGEMENT_OUTCOME_UNKNOWN", true)
 }

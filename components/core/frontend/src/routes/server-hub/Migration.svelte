@@ -3,6 +3,7 @@
   import {onMount,onDestroy} from 'svelte';
   export let devices,connectionId,generation,req,locale,choose;
   let status=null,problem='',operationError='',busy=false,mode='ssh',source='',host='',port=22,user='root',auth='password',secret='',timer,closed=false,controller=new AbortController();
+  let awaiting=null;
   $: tr=locale==='en'?(ru,en)=>en:(ru,en)=>ru;
   $: targets=devices.filter(d=>d.enabled).flatMap(d=>d.connections.filter(c=>c.enabled&&c.managementConfigured&&c.adapterId==='rfs-api').map(c=>({id:c.id,device:d.id,name:d.name})));
   $: current=targets.find(t=>t.id===connectionId);
@@ -153,6 +154,7 @@
     }catch{copied=tr('Выдели журнал и скопируй вручную','Select the log and copy manually');}
   }
   function errorText(error){
+    if(error==='MIGRATION_REQUEST_NOT_CONFIRMED')return tr('Сервер доступен, но запуск задания не подтверждён. Показано текущее состояние.','The server is reachable, but job submission was not confirmed. The current state is shown.');
     return compatibilityMessage(error,tr)||error.split(' / ').map(message).join(' · ');
   }
   function detailRows(h){
@@ -180,11 +182,11 @@
     const cat=await req('/api/platform/foundation/catalog',{signal});
     if(cat.current.generation!==undefined&&cat.current.generation!==generation)throw Error('CATALOG_CHANGED');
     const reply=await req('/api/modules/server-manager/management-backup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({connectionId,etag:cat.current.etag,request}),signal});
-    if(!reply.ok)throw Error(reply.error||'MIGRATION_UNAVAILABLE');
+    if(!reply.ok)throw Object.assign(Error(reply.error||'MIGRATION_UNAVAILABLE'),{uncertain:reply.uncertain});
     return reply.result;
   }
   async function update(op=''){
-    if(closed||busy)return;
+    if(closed||busy||op&&awaiting)return;
     clearTimeout(timer);
     busy=true;problem='';pending=op;
     try{
@@ -196,9 +198,15 @@
         operationError='';
         const id=status.id||undefined;
         const control=['pause','stop'].includes(op);
-        const request=control?{action:'migration-'+op,id,run:task.streaming?task.run:undefined}:mode==='token'?{action:'migration-token',source,operation:op,id}:{action:'migration-'+op,id,host:host.trim(),port,user,[auth]:secret};
+        const requestId=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
+        const request=control?{action:'migration-'+op,id,run:task.streaming?task.run:undefined}:mode==='token'?{action:'migration-token',source,operation:op,id,requestId}:{action:'migration-'+op,id,host:host.trim(),port,user,[auth]:secret,requestId};
         if(status.adaptive&&['prepare','resume','retry','start'].includes(op))Object.assign(request,{speed,defer});
-        await rpc(request);
+        const sent=Date.now();
+        try{await rpc(request);}
+        catch(e){
+          if(!e.uncertain&&!(e instanceof TypeError)&&!['RFS_MANAGEMENT_OUTCOME_UNKNOWN','MANAGEMENT_OUTCOME_UNKNOWN','MANAGEMENT_RPC_FAILED'].includes(e.message))throw e;
+          awaiting={requestId,op,run:task.run,phase:status.phase,sent,control};
+        }
         if(['prepare','resume','retry','start'].includes(op))optionsEdited=false;
         edited=false;cancelRequested=control?op:false;
         secret='';
@@ -207,12 +215,22 @@
       if(!Array.isArray(next.actions))throw Error('MIGRATION_STATUS_INVALID');
       const previousRun=status?.task?.run;
       status=next;
+      if(awaiting){
+        const observed=next.task?.requestId===awaiting.requestId||
+          !next.task?.requestId&&next.task?.run!==awaiting.run&&next.task?.op===awaiting.op||
+          awaiting.control&&(next.requested===awaiting.op||next.phase!==awaiting.phase||!next.active);
+        if(observed)awaiting=null;
+        else if(!next.active&&Date.now()-awaiting.sent>105000){
+          awaiting=null;
+          operationError='MIGRATION_REQUEST_NOT_CONFIRMED';
+        }
+      }
       if(next.adaptive&&!optionsEdited){
         speed=next.active&&next.task?.speed||next.speed||'auto';
         defer=(next.active?next.task?.defer:next.defer)??true;
       }
       if(next.active||next.id&&next.phase!=='cancelled')edited=false;
-      if(next.active||next.task?.run!==previousRun)operationError='';
+      if(next.active||next.task?.run!==previousRun&&operationError!=='MIGRATION_REQUEST_NOT_CONFIRMED')operationError='';
       cancelRequested=next.active?(next.requested||cancelRequested):false;
       if((first||(!edited&&!op&&next.task?.op==='check'&&!next.active))&&next.task?.host){
         const t=next.task;
@@ -227,7 +245,7 @@
       if(op){operationError=problem;problem='';}
     }finally{
       pending='';busy=false;
-      if(!closed&&(status||problem))timer=setTimeout(()=>update(),problem?2500:status.active?1400:10000);
+      if(!closed&&(status||problem))timer=setTimeout(()=>update(),problem?2500:awaiting||status.active?1400:10000);
     }
   }
   onMount(()=>{void update();});
@@ -267,6 +285,7 @@
         {#if instructions[showState]}<small>{instructions[showState]}</small>{/if}
       {/if}
       {#if operationError}<div class="issue" role="alert">{errorText(operationError)}</div>{/if}
+      {#if awaiting}<p role="status">{tr('Ответ потерян. Проверяем состояние задания на сервере.','Response lost. Checking the job on the server.')}</p>{/if}
       {#if !edited&&(locked||endpointName)&&!problem}
         <div class="route">
           {#each ['source','destination'] as side}
@@ -367,7 +386,7 @@
         {/if}
         <div class="rf-actions">
           {#each actions as action,i}
-            <button type="button" class="button" class:primary={i===0&&!['stop','cancel','return'].includes(action)} data-migration-action={action} disabled={busy||cancelRequested||(!['stop','pause'].includes(action)&&(mode==='token'?!source:!host.trim()||!user||!port||!secret))} onclick={()=>update(action)}>{actionName(action)}</button>
+            <button type="button" class="button" class:primary={i===0&&!['stop','cancel','return'].includes(action)} data-migration-action={action} disabled={busy||!!awaiting||cancelRequested||(!['stop','pause'].includes(action)&&(mode==='token'?!source:!host.trim()||!user||!port||!secret))} onclick={()=>update(action)}>{actionName(action)}</button>
           {/each}
           {#if cancelRequested}<small>{cancelRequested==='pause'?tr('Запрошена пауза','Pause requested'):tr('Отмена запрошена','Cancellation requested')}</small>{/if}
         </div>

@@ -13,8 +13,8 @@ import (
 // credentials. Neither peer nor the browser receives the other server's token.
 func (m *monitor) migrationToken(s contract.State, dst binding, token string, raw []byte, r *http.Request) managementResult {
 	var a struct {
-		Action, Source, Operation, ID, Speed string
-		Defer                                *bool
+		Action, Source, Operation, ID, Speed, RequestID string
+		Defer                                           *bool
 	}
 	if json.Unmarshal(raw, &a) != nil || !rfsID.MatchString(a.Source) {
 		return managementError("MIGRATION_SOURCE_REQUIRED", false)
@@ -44,6 +44,9 @@ func (m *monitor) migrationToken(s contract.State, dst binding, token string, ra
 			}
 			if a.Defer != nil {
 				req["defer"] = *a.Defer
+			}
+			if a.RequestID != "" {
+				req["requestId"] = a.RequestID
 			}
 		}
 		body, _ := json.Marshal(req)

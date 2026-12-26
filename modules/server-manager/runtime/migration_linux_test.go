@@ -6,7 +6,7 @@ import (
 )
 
 func TestMigrationExchange(t *testing.T) {
-	for _, scenario := range []int{0, 1, 2, 3} {
+	for _, scenario := range []int{0, 1, 2, 3, 4} {
 		fail := scenario > 0
 		calls := 0
 		discarded := false
@@ -46,6 +46,9 @@ func TestMigrationExchange(t *testing.T) {
 				if source || req["action"] != "migration-resume" || req["id"] != "job" || req["host"] != "source.example" || req["ticket"] != "t" {
 					t.Fatal(req)
 				}
+				if scenario == 4 {
+					return managementError("MANAGEMENT_OUTCOME_UNKNOWN", true)
+				}
 				if fail {
 					return managementError("MIGRATION_SSH_TIMEOUT", false)
 				}
@@ -61,6 +64,12 @@ func TestMigrationExchange(t *testing.T) {
 		})
 		if scenario == 2 && result.Error != "MIGRATION_SSH_TIMEOUT / MIGRATION_CLEANUP_FAILED" {
 			t.Fatal(result)
+		}
+		if scenario == 4 {
+			if discarded || calls != 3 || !result.Uncertain || result.Error != "MANAGEMENT_OUTCOME_UNKNOWN" {
+				t.Fatal(result, calls, discarded)
+			}
+			continue
 		}
 		if discarded != fail {
 			t.Fatal("unexpected ticket cleanup")

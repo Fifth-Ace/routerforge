@@ -12,6 +12,7 @@
   import RemoteProxy from './RemoteProxy.svelte';
   import RemoteSoftware from './RemoteSoftware.svelte';
   import Migration from './Migration.svelte';
+  import ManagementAccess from './ManagementAccess.svelte';
   import RemoteBackup from './RemoteBackup.svelte';
   import ServerTransfer from './ServerTransfer.svelte';
   import { metricValues, latestMetrics, preferredInterface, historySeries, serverAvailability, evidenceFresh, chartWindow, chartCeiling } from '$lib/server-dashboard.js';
@@ -396,6 +397,9 @@
             {#if !active||detailTab==='overview'}
               {#if primary}<div class="rf-card-head rf-meta"><strong>{adapterLabel(primary.adapterId)}</strong>{#if last}<span class="rf-check-result" class:good={last.status==='up'&&lastFresh}>{#if !lastFresh}{tr('Последняя проверка: ','Last check: ')}{/if}{checkLabel(last.status)} · {last.latencyMs} ms {#if !lastFresh}· {tr('Устарело','Stale')}{/if} {last.httpStatus?'· HTTP '+last.httpStatus:''}</span>{/if}</div>{/if}
               {#if !d.connections.some(c=>byConnection[c.id]?.length)}<small>{tr('Доступность не проверялась','Availability not checked')}</small>{/if}
+              {#if active&&apiAllowed(d,api,secureCredentialUI)}
+                {#key api.id+':'+data.generation}<ManagementAccess connectionId={api.id} generation={data.generation} {req} {locale}/>{/key}
+              {/if}
               {#if m}
                 <div class="rf-metrics">{#each [{label:'CPU',value:values.cpu},{label:'RAM',value:values.ram},{label:tr('Диск /','Disk /'),value:values.disk}] as item}<div class="rf-gauge"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="39" fill="none" stroke="currentColor" stroke-opacity=".14" stroke-width="8"/>{#if item.value!=null}<circle class="rf-gauge-fill" cx="50" cy="50" r="39" fill="none" stroke={gaugeColor(item.value)} stroke-width="8" stroke-linecap="round" stroke-dasharray={`${item.value*2.450442} 245.0442`} transform="rotate(-90 50 50)"/>{/if}<text x="50" y="55" text-anchor="middle" fill="currentColor" font-size="17" font-weight="650">{numberPercent(item.value)}</text></svg><small>{item.label}</small></div>{/each}</div>
                 {#if reading.stale||checksError}<small class="rf-stale">{tr('Последний успешный снимок — данные могут быть устаревшими','Last successful snapshot — data may be stale')}</small>{/if}

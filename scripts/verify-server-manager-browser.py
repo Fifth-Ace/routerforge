@@ -319,6 +319,9 @@ def browser_test(build, chrome, work):
             # This route is complete: do not fall through to the generic POST rejection.
             r.fulfill(status=200,content_type='application/json',body=json.dumps({'ok':True}));return
         elif path.startswith('/api/modules/server-manager/management-'):
+            if path.endswith('management-backup') and json.loads(r.request.post_data)['request']['action']=='management-status':
+                data={'fullAccess':model.get('full_access',True)}
+                r.fulfill(status=200,content_type='application/json',body=json.dumps({'ok':True,'result':data}));return
             assert model.get('native_management') and model.get('secure') and method=='POST',path
             if path.endswith('management-backup'):
                 request=json.loads(r.request.post_data);assert request['connectionId']=='fixture-http' and request['etag']=='fixture-etag',request
@@ -335,6 +338,7 @@ def browser_test(build, chrome, work):
                     phase=dict(timeout='idle',connected='idle',blocked='inventory',running='initial',paused='initial',success='done',partial='done').get(state,state)
                     actions=dict(blocked=['check','cancel','resume'],running=['pause','stop'],paused=['resume','stop'],ready=['start','cancel'],partial=['retry','return'],success=['return']).get(state,['check','prepare'])
                     task=dict(streaming=True,run='d'*32,op='check' if not locked else 'prepare',connected=state=='connected')
+                    if model.get('mig_request_id'):task['requestId']=model['mig_request_id']
                     if state=='timeout':task.update(error='MIGRATION_SSH_TIMEOUT')
                     if state=='blocked':task.update(error='Ubuntu 24.04 x86_64 required')
                     if state=='paused':task.update(error='MIGRATION_INTERRUPTED')
@@ -357,12 +361,17 @@ def browser_test(build, chrome, work):
                     if state not in ('timeout','blocked','component'):data.update(outcome=state)
                 elif action.startswith('migration-'):
                     if action in ('migration-stop','migration-pause'):assert a==dict(action=action,id='b'*32,run='d'*32)
-                    else:assert a['host']=='source.test' and a['password']=='sample-credential'
+                    else:
+                        assert a['host']=='source.test' and a['password']=='sample-credential'
+                        ident=a['requestId'];assert len(ident)==32 and all(ch in 'abcdef0123456789' for ch in ident)
+                        model['mig_request_id']=ident
                     if action in ('migration-resume','migration-prepare','migration-start','migration-retry'):
                         assert a['defer'] is True
                         model['mig_speed']=a['speed']
                     assert action=='migration-'+model['mig_action']
                     model['mig_state']=model['mig_next'];data={'running':True}
+                    if model.pop('mig_drop_reply',False):
+                        r.fulfill(status=200,content_type='application/json',body=json.dumps({'ok':False,'uncertain':True,'error':'RFS_MANAGEMENT_OUTCOME_UNKNOWN'}));return
                 elif action=='capabilities':
                     data={'schema':1,'configuration':1,'restic_available':bool(model.get('native_restic',False)),'direct_rff':1,'portable_rff':2,'portable_storage':1,'portable_ready':True,'sftp_management':1,'backup_lifecycle':int(model.get('native_lifecycle',True)),'full_server_capture':1,'recovery_jobs':int(model.get('native_recovery',False))}
                     if model.get('native_deploy'):data.update(recovery_deploy=1,recovery_environment=1,recovery_cleanup=1)
@@ -1227,13 +1236,14 @@ def browser_test(build, chrome, work):
                         # W4.12B: native API only, no SSH profile and no connection tab.
                         model.update(secure=True,local_http=False,mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7,native_management=True,native_calls=[],portable_wire=b'RFRFF-native-fixture')
                         model.pop('native_profiles',None);model.pop('native_tasks',None)
-                        model.update(native_run=None,native_hold_poll=False,native_held_route=None,native_recovery=False)
+                        model.update(native_run=None,native_hold_poll=False,native_held_route=None,native_recovery=False,full_access=True)
                         model['foundation']['connections'][0].update(adapterId='rfs-api',managementConfigured=True)
                         model.update(native_tools=True,native_connection=model['foundation']['connections'][0]['id'],native_tool_calls=[],terminal_calls=[],terminal_input=bytearray(),sftp_calls=[],sftp_ops=[],sftp_requests=[],sftp_fs={'/root':{'native.txt':b'native fixture'}},proxy_requests=[],proxy_profiles=[],proxy_reject=False,software_update_job=None,software_package_job=None)
                         origin=BASE_URL
                         try:
                             page.goto(origin+'/server-hub',wait_until='domcontentloaded');pane=page.locator('.rf-server-hub-page');expect(pane.get_by_role('heading',name='Fixture NAS')).to_be_visible(timeout=15000)
                             nas=pane.locator('.rf-device').filter(has=page.get_by_role('heading',name='Fixture NAS',exact=True));nas.get_by_role('button',name='Подробнее' if locale=='ru' else 'Details',exact=True).click()
+                            expect(nas.get_by_text('Полный доступ · Включён' if locale=='ru' else 'Full access · Enabled',exact=True)).to_be_visible()
                             shell=nas.locator('.rf-tool-shell');expect(shell).to_be_visible();expect(nas.locator('.rf-connection')).to_have_count(0)
                             expect(shell.locator('nav.rf-workspace-tabs')).to_have_count(1);expect(nas.locator('.rf-tool-card,.rf-detail-tabs')).to_have_count(0)
                             model['migration_legacy']=True
@@ -1283,7 +1293,10 @@ def browser_test(build, chrome, work):
                                 mig_action('prepare','ready')
                                 expect(migration.locator('[data-host=source]')).to_contain_text('192.0.2.1')
                                 assert migration.evaluate('(el)=>el.scrollWidth<=el.clientWidth+2'), 'migration inventory overflow'
+                                calls=model['native_calls'].count('migration-start')
+                                model['mig_drop_reply']=True
                                 mig_action('start','running')
+                                assert model['native_calls'].count('migration-start')==calls+1
                                 live=migration.get_by_test_id('sync-live')
                                 expect(live.get_by_text('2.4MB/s',exact=True)).to_be_visible()
                                 expect(live).to_contain_text('00:01:13')

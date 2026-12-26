@@ -343,13 +343,13 @@
       <div class="rf-server-grid" class:rf-detail-grid={!!selectedDevice}>
         {#each visibleDevices as d (d.id)}
           {@const active=selectedId===d.id}
+          {@const api=d.connections.find(c=>c.adapterId==='rfs-api'&&c.enabled&&c.managementConfigured)||d.connections.find(c=>c.adapterId==='rfs-api'&&c.enabled)}
           {@const primary=d.connections.find(c=>c.adapterId==='rfs-api'&&latestMetrics(byConnection[c.id]||[]))||d.connections.find(c=>c.adapterId==='rfs-api')||d.connections[0]}
           {@const history=primary?byConnection[primary.id]||[]:[]}
           {@const last=history.at(-1)}{@const lastFresh=!!health?.polling_enabled&&!checksError&&evidenceFresh(last,clockNow,freshness[primary?.id])}{@const reading=latestMetrics(history,clockNow,freshness[primary?.id])}{@const m=reading?.sample.metrics}{@const values=metricValues(m)}{@const net=preferredInterface(m,primary?interfaces[primary.id]:undefined)}{@const series=historySeries(history,net?.interface||'')}{@const windowSeries=chartWindow(series,historyMinutes)}
           <article class="rf-device" class:rf-device-detail={active}>
             <div class="rf-card-head rf-device-head"><div class="rf-device-identity"><span class="rf-server-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M6 6.5h.01M6 17.5h.01M10 6.5h7M10 17.5h7" stroke-linecap="round"/></svg></span><div><h3>{d.name}</h3><small>{m?.system?.os||names[d.kind]?.[locale==='ru'?0:1]||d.kind}{#if d.tags.length} · {d.tags.join(' · ')}{/if}</small></div></div><span class="rf-status" class:good={deviceStates[d.id]==='online'} class:bad={['offline','attention','mixed'].includes(deviceStates[d.id])}><span class="rf-dot"></span>{statusLabel(deviceStates[d.id])}</span>{#if active}{@render serverHeaderActions()}{/if}</div>
 {#if active}
-  {@const api=d.connections.find(c=>c.adapterId==='rfs-api'&&c.enabled&&c.managementConfigured)||d.connections.find(c=>c.adapterId==='rfs-api'&&c.enabled)}
   {@const usableSSH=d.connections.find(c=>terminalAllowed(d,c,secureCredentialUI,manualResults[c.id]))}
   {@const ssh=d.connections.find(c=>[terminalId,filesId,proxyId,softwareId].includes(c.id)&&c.protocol==='ssh')||usableSSH||d.connections.find(c=>c.protocol==='ssh'&&c.adapterId==='ssh-linux')}
   {@const backupConnection=d.connections.find(c=>c.id===backupId)}

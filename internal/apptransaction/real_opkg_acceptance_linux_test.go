@@ -207,6 +207,7 @@ printf '%s\n' "$!" > /opt/var/rf-acceptance/"${0##*/}".pid
 `), 0700)
 	}
 	dir := filepath.Join(labRoot, "core-transaction")
+	labMust(t, os.Mkdir(dir, 0700))
 	lease, err := AcquireMutationLease(dir)
 	labMust(t, err)
 	defer lease.Close()

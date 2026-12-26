@@ -44,6 +44,9 @@ printf '%s\n' "$!" > "$RF_TEST_PIDS/${0##*/}"
 	}
 
 	lockDir := filepath.Join(dir, "transactions")
+	if err := os.Mkdir(lockDir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	lease, err := AcquireMutationLease(lockDir)
 	if err != nil {
 		t.Fatal(err)

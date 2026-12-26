@@ -39,18 +39,24 @@ type NDMCExecutorM interface {
 type realNDMCM struct{}
 
 func (realNDMCM) Command(parent context.Context, command string) (string, error) {
+	return runNDMC(parent, command, 65536)
+}
+
+func runNDMC(parent context.Context, command string, maxOutput int) (string, error) {
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
-	out, err := safety.RunCommand(ctx, 65537, "ndmc", "-c", command)
-	if len(out) > 65536 {
+	out, err := safety.RunCommand(ctx, maxOutput+1, "ndmc", "-c", command)
+	if len(out) > maxOutput {
 		return "", errors.New("ndmc output too large")
+	}
+	// Keenetic can encode a command error in output while exiting zero.
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if strings.Contains(strings.ToLower(line), "error:") {
+			return "", fmt.Errorf("ndmc returned error: %.300s", strings.TrimSpace(line))
+		}
 	}
 	if err != nil {
 		return "", fmt.Errorf("ndmc command failed: %w", err)
-	}
-	// Keenetic can encode a command error in output while exiting zero.
-	if strings.Contains(strings.ToLower(string(out)), "error:") {
-		return "", errors.New("ndmc returned error")
 	}
 	return string(out), nil
 }
@@ -371,8 +377,12 @@ func parseNDMCTextInventoryM(raw string) (map[string]any, error) {
 }
 
 func canonicalNDMCSnapshotM(raw string) (string, error) {
-	if len(raw) > 65536 {
-		return "", errors.New("ndmc inventory exceeds 64 KiB")
+	return canonicalNDMCSnapshot(raw, 65536)
+}
+
+func canonicalNDMCSnapshot(raw string, maxOutput int) (string, error) {
+	if len(raw) > maxOutput {
+		return "", fmt.Errorf("ndmc inventory exceeds %d bytes", maxOutput)
 	}
 	clean := strings.TrimSpace(ndmcCSISequenceM.ReplaceAllString(raw, ""))
 	if strings.ContainsRune(clean, 0x1b) {

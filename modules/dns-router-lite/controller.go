@@ -46,7 +46,7 @@ func (m *Manager) controllerTick(ctx context.Context) (err error) {
 		}
 		if failure == nil {
 			if retryNative {
-				_ = m.reconcileNativeContext(ctx, eng.cfg)
+				_ = m.reconcileNative(eng.cfg)
 			}
 			return nil
 		}
@@ -54,7 +54,7 @@ func (m *Manager) controllerTick(ctx context.Context) (err error) {
 		failure = errors.New("applied listener is not running")
 	}
 	if nativeEnabled {
-		if err := m.reconcileNativeContext(ctx, dr.Config{}); err != nil {
+		if err := m.reconcileNative(dr.Config{}); err != nil {
 			return err
 		}
 	} else if m.Gate != nil {
@@ -79,7 +79,7 @@ func (m *Manager) controllerTick(ctx context.Context) (err error) {
 		}
 	}
 	if nativeEnabled {
-		_ = m.reconcileNativeContext(ctx, c)
+		_ = m.reconcileNative(c)
 	}
 	m.mu.Lock()
 	m.recoveryAttempts = 0

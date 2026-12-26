@@ -118,6 +118,10 @@ func BuildDomainSplitPlanLWithLimit(cfg Config, limit int) DomainSplitPlanL {
 	if limit < 1 || limit > 63 {
 		limit = 32
 	}
+	return buildDomainSplitPlan(cfg, limit)
+}
+
+func buildDomainSplitPlan(cfg Config, limit int) DomainSplitPlanL {
 	result := DomainSplitPlanL{Mode: "preview-only", Zones: []DomainSplitZoneL{}, Warnings: []string{}, RequiresExplicitTransaction: true}
 	if _, err := Compile(cfg); err != nil {
 		result.Warnings = append(result.Warnings, "invalid saved configuration: "+err.Error())
@@ -176,11 +180,16 @@ func BuildDomainSplitPlanLWithLimit(cfg Config, limit int) DomainSplitPlanL {
 			return result
 		}
 		subsumed := false
-		for _, z := range result.Zones {
-			if d == z.Domain || strings.HasSuffix(d, "."+z.Domain) {
+		for suffix := d; ; {
+			_, parent, ok := strings.Cut(suffix, ".")
+			if !ok {
+				break
+			}
+			if domains[parent] {
 				subsumed = true
 				break
 			}
+			suffix = parent
 		}
 		if subsumed {
 			continue
@@ -190,10 +199,10 @@ func BuildDomainSplitPlanLWithLimit(cfg Config, limit int) DomainSplitPlanL {
 	if len(result.Zones) == 0 {
 		result.Warnings = append(result.Warnings, "no suffix rules to map")
 	}
-	if len(result.Zones) > limit {
+	if limit > 0 && len(result.Zones) > limit {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("more than %d mapped zones are not allowed for managed activation", limit))
 	}
-	result.Ready = len(result.Zones) > 0 && len(result.Zones) <= limit
+	result.Ready = len(result.Zones) > 0 && (limit == 0 || len(result.Zones) <= limit)
 	// Even Ready=true permits preview ONLY; no router changes at this stage.
 	return result
 }

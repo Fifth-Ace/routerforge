@@ -22,9 +22,14 @@ type nativeZone struct {
 }
 
 type nativeMode struct {
-	Enabled bool         `json:"enabled"`
-	Owned   []nativeZone `json:"owned"`
-	Pending *nativeZone  `json:"pending,omitempty"`
+	Enabled      bool         `json:"enabled"`
+	Owned        []nativeZone `json:"owned"`
+	PendingBatch []nativeZone `json:"pending_batch,omitempty"`
+	Pending      *nativeZone  `json:"pending,omitempty"`
+}
+
+func (s nativeMode) configured() bool {
+	return s.Enabled || len(s.Owned) != 0 || s.Pending != nil || len(s.PendingBatch) != 0
 }
 
 type nativeServer struct {
@@ -44,15 +49,20 @@ func validNativeZone(zone nativeZone) bool {
 
 func (m *Manager) loadNativeMode() (nativeMode, error) {
 	var state nativeMode
-	err := readState(m.Path+".native-mode.json", &state, 256<<10)
+	err := readState(m.Path+".native-mode.json", &state, nativeStateBytes)
 	if os.IsNotExist(err) {
 		return state, nil
 	}
 	if err != nil {
 		return state, err
 	}
-	if len(state.Owned) > 126 || (state.Pending != nil && !validNativeZone(*state.Pending)) {
+	if state.Pending != nil && !validNativeZone(*state.Pending) {
 		return state, errors.New("invalid Keenetic DNS ownership state")
+	}
+	for _, zone := range state.PendingBatch {
+		if !validNativeZone(zone) || zone.Proof != "" {
+			return state, errors.New("invalid pending Keenetic DNS record")
+		}
 	}
 	for _, zone := range state.Owned {
 		if !validNativeZone(zone) || zone.Proof == "" {
@@ -67,19 +77,23 @@ func (m *Manager) saveNativeMode(state nativeMode) error {
 	if err != nil {
 		return err
 	}
+	if len(data) > nativeStateBytes {
+		return errors.New("Keenetic DNS ownership state exceeds byte budget")
+	}
 	if err = atomicFile(m.Path+".native-mode.json", data); err != nil {
 		return err
 	}
 	m.mu.Lock()
 	snapshot := state
 	snapshot.Owned = slices.Clone(state.Owned)
+	snapshot.PendingBatch = slices.Clone(state.PendingBatch)
 	if state.Pending != nil {
 		pending := *state.Pending
 		snapshot.Pending = &pending
 	}
 	m.native = snapshot
 	if m.engine != nil {
-		m.engine.nativeIngress.Store(state.Enabled || len(state.Owned) != 0 || state.Pending != nil)
+		m.engine.nativeIngress.Store(state.configured())
 	}
 	m.mu.Unlock()
 	return nil
@@ -165,128 +179,246 @@ func readNativeServers(ctx context.Context, executor dr.NDMCExecutorM) ([]native
 	return servers, nil
 }
 
-func nativeMatch(servers []nativeServer, zone nativeZone) []nativeServer {
-	var matches []nativeServer
+const nativeBatchSize = 128
+const nativeStateBytes = 32 << 20
+
+func nativeKey(zone nativeZone) string { return zone.Listen + " " + zone.Domain }
+
+func nativeInventoryIndex(servers []nativeServer) map[string][]nativeServer {
+	index := make(map[string][]nativeServer, len(servers))
 	for _, row := range servers {
-		if row.Endpoint == zone.Listen && row.Domain == zone.Domain {
-			matches = append(matches, row)
-		}
+		key := nativeKey(nativeZone{Listen: row.Endpoint, Domain: row.Domain})
+		index[key] = append(index[key], row)
 	}
-	return matches
+	return index
 }
 
-func (m *Manager) syncNative(ctx context.Context, wanted []nativeZone) error {
-	m.mu.Lock()
-	state := m.native
-	state.Owned = slices.Clone(state.Owned)
-	executor := m.nativeExecutor
-	m.mu.Unlock()
-	if !state.Enabled && len(state.Owned) == 0 && state.Pending == nil && len(wanted) == 0 {
-		return nil
+func checkNativeConflicts(servers []nativeServer, owned []nativeZone, wanted []nativeZone) error {
+	proofs := make(map[string]int, len(owned))
+	for _, zone := range owned {
+		proofs[zone.Proof]++
 	}
-	if executor == nil {
-		executor = dr.NewRealNDMCM()
-	}
-	servers, err := readNativeServers(ctx, executor)
-	if err != nil {
-		return err
-	}
-	if state.Pending != nil {
-		if len(nativeMatch(servers, *state.Pending)) != 0 {
-			return fmt.Errorf("ownership uncertain after interrupted registration: %s", state.Pending.Domain)
+	domains, parents, global := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for _, row := range servers {
+		if proofs[row.Proof] > 0 {
+			proofs[row.Proof]--
+			continue
 		}
-		state.Pending = nil
-		if err = m.saveNativeMode(state); err != nil {
-			return err
+		if row.Domain == "" {
+			global[row.Endpoint] = true
+			continue
 		}
-	}
-	owned := map[string]bool{}
-	for _, zone := range state.Owned {
-		matches := nativeMatch(servers, zone)
-		if len(matches) > 1 || (len(matches) == 1 && matches[0].Proof != zone.Proof) {
-			return fmt.Errorf("Keenetic DNS entry changed outside RouterForge: %s", zone.Domain)
-		}
-		if len(matches) == 1 {
-			owned[zone.Proof] = true
+		domains[row.Domain] = true
+		for domain := row.Domain; ; {
+			_, parent, ok := strings.Cut(domain, ".")
+			if !ok {
+				break
+			}
+			parents[parent] = true
+			domain = parent
 		}
 	}
 	for _, zone := range wanted {
-		for _, row := range servers {
-			if owned[row.Proof] {
-				continue
-			}
-			if (row.Domain == "" && row.Endpoint == zone.Listen) || (row.Domain != "" &&
-				(row.Domain == zone.Domain || strings.HasSuffix(row.Domain, "."+zone.Domain) || strings.HasSuffix(zone.Domain, "."+row.Domain))) {
-				return fmt.Errorf("Keenetic DNS entry conflicts with %s", zone.Domain)
-			}
+		conflict := global[zone.Listen] || parents[zone.Domain]
+		for domain := zone.Domain; domain != ""; {
+			conflict = conflict || domains[domain]
+			_, domain, _ = strings.Cut(domain, ".")
 		}
-	}
-	for i := len(state.Owned) - 1; i >= 0; i-- {
-		zone := state.Owned[i]
-		if owned[zone.Proof] && slices.ContainsFunc(wanted, func(next nativeZone) bool { return next.Listen == zone.Listen && next.Domain == zone.Domain }) {
-			continue
-		}
-		if owned[zone.Proof] {
-			servers, err = readNativeServers(ctx, executor)
-			if err != nil {
-				return err
-			}
-			matches := nativeMatch(servers, zone)
-			if len(matches) > 1 || (len(matches) == 1 && matches[0].Proof != zone.Proof) {
-				return fmt.Errorf("ownership changed before removing %s", zone.Domain)
-			}
-			if len(matches) == 1 {
-				if _, err = executor.Command(ctx, "no ip name-server "+zone.Listen+" "+zone.Domain); err != nil {
-					return err
-				}
-				servers, err = readNativeServers(ctx, executor)
-				if err != nil || len(nativeMatch(servers, zone)) != 0 {
-					return fmt.Errorf("could not verify removal of %s: %v", zone.Domain, err)
-				}
-			}
-		}
-		state.Owned = slices.Delete(state.Owned, i, i+1)
-		if err = m.saveNativeMode(state); err != nil {
-			return err
-		}
-	}
-	for _, zone := range wanted {
-		if slices.ContainsFunc(state.Owned, func(entry nativeZone) bool { return entry.Listen == zone.Listen && entry.Domain == zone.Domain }) {
-			continue
-		}
-		servers, err = readNativeServers(ctx, executor)
-		if err != nil {
-			return err
-		}
-		if len(nativeMatch(servers, zone)) != 0 {
-			return fmt.Errorf("Keenetic DNS entry appeared before registering %s", zone.Domain)
-		}
-		state.Pending = &zone
-		if err = m.saveNativeMode(state); err != nil {
-			return err
-		}
-		if _, err = executor.Command(ctx, "ip name-server "+zone.Listen+" "+zone.Domain); err != nil {
-			return err
-		}
-		servers, err = readNativeServers(ctx, executor)
-		matches := nativeMatch(servers, zone)
-		if err != nil || len(matches) != 1 {
-			return fmt.Errorf("could not verify registration of %s: %v", zone.Domain, err)
-		}
-		zone.Proof = matches[0].Proof
-		state.Owned = append(state.Owned, zone)
-		state.Pending = nil
-		if err = m.saveNativeMode(state); err != nil {
-			return err
+		if conflict {
+			return fmt.Errorf("Keenetic DNS entry conflicts with %s", zone.Domain)
 		}
 	}
 	return nil
 }
 
+// Remove only entries with the exact recorded inventory proof. Verify the
+// resulting inventory before dropping any ownership records.
+func (m *Manager) removeNative(ctx context.Context, executor dr.NDMCExecutorM, state *nativeMode, zones []nativeZone) error {
+	var failures error
+	for batch := range slices.Chunk(zones, nativeBatchSize) {
+		servers, err := readNativeServers(ctx, executor)
+		if err != nil {
+			return errors.Join(failures, err)
+		}
+		index := nativeInventoryIndex(servers)
+		var failure error
+		for i := len(batch) - 1; i >= 0; i-- {
+			zone := batch[i]
+			matches := index[nativeKey(zone)]
+			if len(matches) == 0 {
+				continue
+			}
+			if len(matches) != 1 || matches[0].Proof != zone.Proof {
+				failure = errors.Join(failure, fmt.Errorf("ownership changed before removing %s", zone.Domain))
+				continue
+			}
+			if _, err = executor.Command(ctx, "no ip name-server "+nativeKey(zone)); err != nil {
+				failure = errors.Join(failure, fmt.Errorf("remove %s: %w", zone.Domain, err))
+			}
+		}
+		servers, err = readNativeServers(ctx, executor)
+		if err != nil {
+			return errors.Join(failures, failure, err)
+		}
+		index = nativeInventoryIndex(servers)
+		removed := make(map[string]bool, len(batch))
+		for _, zone := range batch {
+			key := nativeKey(zone)
+			if len(index[key]) == 0 {
+				removed[key] = true
+			} else if failure == nil {
+				failure = fmt.Errorf("could not verify removal of %s", zone.Domain)
+			}
+		}
+		state.Owned = slices.DeleteFunc(state.Owned, func(zone nativeZone) bool { return removed[nativeKey(zone)] })
+		if err = m.saveNativeMode(*state); err != nil {
+			return errors.Join(failures, failure, err)
+		}
+		failures = errors.Join(failures, failure)
+	}
+	return failures
+}
+
+func (m *Manager) syncNative(ctx context.Context, wanted []nativeZone) (result error) {
+	m.mu.Lock()
+	state := m.native
+	state.Owned = slices.Clone(state.Owned)
+	executor := m.nativeExecutor
+	m.mu.Unlock()
+	if !state.Enabled && len(state.Owned) == 0 && state.Pending == nil && len(state.PendingBatch) == 0 && len(wanted) == 0 {
+		return nil
+	}
+	if executor == nil {
+		executor = dr.NewScopedNDMC()
+	}
+	servers, err := readNativeServers(ctx, executor)
+	if err != nil {
+		return err
+	}
+	index := nativeInventoryIndex(servers)
+	if state.Pending != nil {
+		state.PendingBatch = append(slices.Clone(state.PendingBatch), *state.Pending)
+	}
+	for _, zone := range state.PendingBatch {
+		if len(index[nativeKey(zone)]) != 0 {
+			return fmt.Errorf("ownership uncertain after interrupted registration: %s", zone.Domain)
+		}
+	}
+	if state.Pending != nil || len(state.PendingBatch) != 0 {
+		state.Pending, state.PendingBatch = nil, nil
+		if err = m.saveNativeMode(state); err != nil {
+			return err
+		}
+	}
+	existing := make(map[string]bool, len(state.Owned))
+	for _, zone := range state.Owned {
+		key := nativeKey(zone)
+		matches := index[key]
+		if len(wanted) > 0 && (len(matches) > 1 || (len(matches) == 1 && matches[0].Proof != zone.Proof)) {
+			return fmt.Errorf("Keenetic DNS entry changed outside RouterForge: %s", zone.Domain)
+		}
+		existing[key] = len(matches) == 1
+	}
+	if err = checkNativeConflicts(servers, state.Owned, wanted); err != nil {
+		return err
+	}
+	desired := make(map[string]bool, len(wanted))
+	var missing, stale []nativeZone
+	for _, zone := range wanted {
+		key := nativeKey(zone)
+		desired[key] = true
+		if !existing[key] {
+			missing = append(missing, zone)
+		}
+	}
+	for _, zone := range state.Owned {
+		if !desired[nativeKey(zone)] {
+			stale = append(stale, zone)
+		}
+	}
+	// A persisted owned entry missing from the router will be registered again.
+	state.Owned = slices.DeleteFunc(state.Owned, func(zone nativeZone) bool {
+		key := nativeKey(zone)
+		return desired[key] && !existing[key]
+	})
+	var added []nativeZone
+	registering := true
+	defer func() {
+		if result != nil && registering && len(added) > 0 {
+			// A rejected command or a canceled HTTP request must not cancel rollback.
+			rollback, cancel := context.WithTimeout(context.Background(), nativeOperationBudget(len(added)))
+			defer cancel()
+			result = errors.Join(result, m.removeNative(rollback, executor, &state, added))
+		}
+	}()
+	for batch := range slices.Chunk(missing, nativeBatchSize) {
+		servers, err = readNativeServers(ctx, executor)
+		if err != nil {
+			return err
+		}
+		if err = checkNativeConflicts(servers, state.Owned, batch); err != nil {
+			return err
+		}
+		state.PendingBatch = batch
+		if err = m.saveNativeMode(state); err != nil {
+			return err
+		}
+		accepted := 0
+		var failure error
+		for _, zone := range batch {
+			if _, err = executor.Command(ctx, "ip name-server "+nativeKey(zone)); err != nil {
+				failure = fmt.Errorf("register %s: %w", zone.Domain, err)
+				break
+			}
+			accepted++
+		}
+		// Read even after request cancellation so a confirmed prefix can be rolled back.
+		verify, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		servers, err = readNativeServers(verify, executor)
+		cancel()
+		if err != nil {
+			return errors.Join(failure, err)
+		}
+		index = nativeInventoryIndex(servers)
+		var uncertain []nativeZone
+		for i, zone := range batch {
+			matches := index[nativeKey(zone)]
+			switch {
+			case i < accepted && len(matches) == 1:
+				zone.Proof = matches[0].Proof
+				added = append(added, zone)
+				state.Owned = append(state.Owned, zone)
+			case len(matches) != 0:
+				uncertain = append(uncertain, zone)
+				if failure == nil {
+					failure = fmt.Errorf("ownership uncertain after registration: %s", zone.Domain)
+				}
+			case i < accepted && failure == nil:
+				failure = fmt.Errorf("Keenetic did not register %s", zone.Domain)
+			}
+		}
+		state.PendingBatch = uncertain
+		if err = m.saveNativeMode(state); err != nil {
+			return errors.Join(failure, err)
+		}
+		if failure != nil {
+			return failure
+		}
+	}
+	registering = false
+	return m.removeNative(ctx, executor, &state, stale)
+}
 func (m *Manager) reconcileNative(cfg dr.Config) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	m.mu.Lock()
+	count := len(m.native.Owned)
+	m.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), nativeOperationBudget(count+len(cfg.Rules)))
 	defer cancel()
 	return m.reconcileNativeContext(ctx, cfg)
+}
+
+func nativeOperationBudget(count int) time.Duration {
+	return 25*time.Second + time.Duration(count)*2*time.Second
 }
 
 func (m *Manager) reconcileNativeContext(ctx context.Context, cfg dr.Config) (result error) {
@@ -328,7 +460,7 @@ func (m *Manager) setNativeMode(enabled bool, cfg dr.Config) error {
 	m.mu.Lock()
 	state := m.native
 	m.mu.Unlock()
-	if !enabled && !state.Enabled && len(state.Owned) == 0 && state.Pending == nil {
+	if !enabled && !state.configured() {
 		return nil
 	}
 	if enabled {
@@ -340,9 +472,5 @@ func (m *Manager) setNativeMode(enabled bool, cfg dr.Config) error {
 	if err := m.saveNativeMode(state); err != nil {
 		return err
 	}
-	err := m.reconcileNative(cfg)
-	if err != nil && enabled {
-		return errors.Join(err, m.reconcileNative(dr.Config{}))
-	}
-	return err
+	return m.reconcileNative(cfg)
 }

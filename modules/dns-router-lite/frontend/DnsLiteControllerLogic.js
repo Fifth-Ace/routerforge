@@ -427,7 +427,22 @@ if(page==='logs')refreshLogs().catch(e=>show('Журнал: '+e.message,'bad'));
           render();
         } finally { saving=false; }
       }
-      async function serviceCommand(path,body){return api('service/'+path,opts('service-control',body,true));}
+      async function serviceCommand(path,body){
+        const options=opts('service-control',body,true);
+        if(path==='control'||path==='gate/control')options.headers['X-RouterForge-Async']='1';
+        const response=await api('service/'+path,options);
+        if(!response.native_job)return response;
+        show(rfUi('Синхронизация DNS KeeneticOS…','Synchronizing KeeneticOS DNS…'));
+        while(!disposed){
+          const job=await api('service/native-job');
+          if(job.id!==response.native_job)throw Error(rfUi('Статус операции изменился. Обновите состояние DNS.','Operation status changed. Refresh DNS status.'));
+          if(!job.running){
+            if(job.error)throw Error(job.error);
+            return {ok:true};
+          }
+          await new Promise(resolve=>setTimeout(resolve,1500));
+        }
+      }
       function hasUsedNative(){return state.config.upstreams.some(u=>u.transport==='native'&&(used(u.id).length||state.config.service?.default_upstream===u.id));}
       async function apply(){
         // Unsaved editor content blocks every save/start path before prefs or API.
@@ -586,7 +601,7 @@ if(page==='logs')refreshLogs().catch(e=>show('Журнал: '+e.message,'bad'));
         'gate-enable':()=>task(async()=>{
           if(state.dirty || editorPending())throw Error(rfUi('Сначала сохрани и примени все изменения DNS.',"Save and apply all DNS changes first."));
           if(!confirm(rfUi('Включить RouterForge для обычных DNS-запросов ВСЕХ устройств LAN (UDP/TCP 53)? Приватные DoH/DoT приложений не перехватываются. Штатные настройки Keenetic останутся без изменений. Подключать отдельное тестовое устройство не нужно.',"Enable RouterForge for standard DNS queries from ALL LAN devices (UDP/TCP 53)? Private app DoH/DoT will not be intercepted. Keenetic system settings stay unchanged. No separate test device is needed.")))return;
-          await api('service/gate/control',opts('service-control',{operation:'enable'},true));
+          await serviceCommand('gate/control',{operation:'enable'});
           await refreshStatus();show(rfUi('Основной DNS для LAN включён. Проверь запросы устройств в журнале.',"Default DNS for LAN enabled. Check device queries in the log."),'good');
         }),
         'gate-disable':()=>task(async()=>{
@@ -595,12 +610,12 @@ if(page==='logs')refreshLogs().catch(e=>show('Журнал: '+e.message,'bad'));
           await refreshStatus();show(rfUi('Перехват RouterForge отключён. Действуют обычные DNS-правила роутера.',"RouterForge interception disabled. Normal router DNS rules apply."),'good');
         }),
         'native-enable':()=>task(async()=>{
-          try{await api('service/gate/control',opts('service-control',{operation:'native-enable'},true));}
+          try{await serviceCommand('gate/control',{operation:'native-enable'});}
           finally{await refreshStatus();}
           show(rfUi('Зоны зарегистрированы: ','Registered zones: ')+(state.status?.native_zone_registrations||0),'good');
         }),
         'native-disable':()=>task(async()=>{
-          try{await api('service/gate/control',opts('service-control',{operation:'native-disable'},true));}
+          try{await serviceCommand('gate/control',{operation:'native-disable'});}
           finally{await refreshStatus();}
           show(rfUi('Интеграция отключена.','Integration disabled.'),'good');
         }),

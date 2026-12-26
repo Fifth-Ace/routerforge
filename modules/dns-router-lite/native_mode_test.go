@@ -15,6 +15,7 @@ import (
 type nativeFixture struct {
 	rows   []map[string]any
 	writes []string
+	reject string
 }
 
 func (f *nativeFixture) Command(_ context.Context, command string) (string, error) {
@@ -30,9 +31,90 @@ func (f *nativeFixture) Command(_ context.Context, command string) (string, erro
 	if strings.HasPrefix(command, "no ") {
 		f.rows = slices.DeleteFunc(f.rows, func(row map[string]any) bool { return row["domain"] == fields[3] && row["address"] == "192.168.10.1" })
 	} else {
+		if fields[3] == f.reject {
+			return "", fmt.Errorf("Keenetic registration refused for %s", f.reject)
+		}
 		f.rows = append(f.rows, map[string]any{"address": "192.168.10.1", "port": 55358, "domain": fields[3], "service": "manual", "interface": ""})
 	}
 	return "OK", nil
+}
+
+func TestKeeneticScopedCapacity(t *testing.T) {
+	for _, count := range []int{63, 64, 175, 1000, 10000} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			cfg := fixtureConfig(t)
+			cfg.Service.Listen = "192.168.10.1:55358"
+			cfg.Service.AllowedNetworks = []string{"192.168.10.0/24", "127.0.0.0/8"}
+			cfg.Rules = make([]dr.Rule, count)
+			for i := range cfg.Rules {
+				cfg.Rules[i] = dr.Rule{ID: fmt.Sprintf("cap-%d", i), Domain: fmt.Sprintf("d-%05d.cap.example", i), Match: "suffix", Upstream: cfg.Upstreams[0].ID}
+			}
+			zones, err := nativeZonesForConfig(cfg)
+			if err != nil || len(zones) != count {
+				t.Fatalf("plan: %d / %d: %v", len(zones), count, err)
+			}
+			f := &nativeFixture{rows: []map[string]any{{"address": "9.9.9.9", "port": 53, "domain": "", "service": "ISP"}}}
+			m := &Manager{Path: filepath.Join(t.TempDir(), "dns.json"), nativeExecutor: f}
+			if err = m.syncNative(context.Background(), zones); err != nil {
+				t.Fatal(err)
+			}
+			state, err := m.loadNativeMode()
+			if err != nil || len(f.rows) != count+1 || len(state.Owned) != count || len(state.PendingBatch) != 0 {
+				t.Fatalf("registered=%d owned=%d pending=%d err=%v", len(f.rows)-1, len(state.Owned), len(state.PendingBatch), err)
+			}
+			m = &Manager{Path: m.Path, nativeExecutor: f, native: state}
+			if err = m.syncNative(context.Background(), zones); err != nil || len(f.writes) != count {
+				t.Fatalf("restart rewrote registration: writes=%d %v", len(f.writes), err)
+			}
+			if err = m.syncNative(context.Background(), nil); err != nil || len(f.rows) != 1 || f.rows[0]["service"] != "ISP" {
+				t.Fatalf("rollback: rows=%d %v", len(f.rows), err)
+			}
+		})
+	}
+}
+
+func TestKeeneticScopedRollbackOnFirmwareRejection(t *testing.T) {
+	ctx := context.Background()
+	f := &nativeFixture{rows: []map[string]any{{"address": "8.8.8.8", "port": 53, "domain": "user.example", "interface": "VPN"}}}
+	m := &Manager{Path: filepath.Join(t.TempDir(), "dns.json"), nativeExecutor: f}
+	prior := nativeZone{Listen: "192.168.10.1:55358", Domain: "prior.example"}
+	if err := m.syncNative(ctx, []nativeZone{prior}); err != nil {
+		t.Fatal(err)
+	}
+	wanted := make([]nativeZone, 175)
+	for i := range wanted {
+		wanted[i] = nativeZone{Listen: prior.Listen, Domain: fmt.Sprintf("d-%03d.cap.example", i)}
+	}
+	f.reject = wanted[158].Domain
+	if err := m.syncNative(ctx, wanted); err == nil || !strings.Contains(err.Error(), f.reject) {
+		t.Fatalf("missing firmware refusal: %v", err)
+	}
+	if len(f.rows) != 2 || f.rows[0]["interface"] != "VPN" || f.rows[1]["domain"] != prior.Domain || len(m.native.Owned) != 1 || len(m.native.PendingBatch) != 0 {
+		t.Fatalf("failed registration left partial or damaged state: %v %+v", f.rows, m.native)
+	}
+}
+
+func TestKeeneticScopedCombinesOnlyExistingAncestor(t *testing.T) {
+	cfg := fixtureConfig(t)
+	cfg.Service.Listen = "192.168.10.1:55358"
+	cfg.Service.AllowedNetworks = []string{"192.168.10.0/24", "127.0.0.0/8"}
+	cfg.Rules = nil
+	for i, domain := range []string{"parent.example", "child.parent.example", "x.siblings.example", "y.siblings.example", "notparent.example"} {
+		cfg.Rules = append(cfg.Rules, dr.Rule{ID: fmt.Sprint(i), Domain: domain, Match: "suffix", Upstream: cfg.Upstreams[0].ID})
+	}
+	zones, err := nativeZonesForConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var actual []string
+	for _, zone := range zones {
+		actual = append(actual, zone.Domain)
+	}
+	slices.Sort(actual)
+	expected := []string{"notparent.example", "parent.example", "x.siblings.example", "y.siblings.example"}
+	if !slices.Equal(actual, expected) {
+		t.Fatalf("scope changed: %v", actual)
+	}
 }
 
 func TestKeeneticScopedSyncRestartAndRollback(t *testing.T) {

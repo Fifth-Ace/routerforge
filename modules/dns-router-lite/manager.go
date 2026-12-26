@@ -43,6 +43,7 @@ type Manager struct {
 	nativeExecutor   dr.NDMCExecutorM
 	nativeError      string
 	nativeRetries    int
+	nativeJob        nativeOperation
 }
 
 func atomicFile(path string, data []byte) error {
@@ -97,8 +98,9 @@ func (m *Manager) statusLocked() map[string]any {
 	s := map[string]any{"desired": m.intent, "maintenance": m.maintenance, "mode": "independent-dns", "active": m.engine != nil, "applied_revision": m.revision, "last_error": m.lastError, "interception": false, "native_zone_registrations": 0, "heap_bytes": mem.HeapAlloc, "trace_limit": 128, "backend": "AdGuard DNSProxy v0.86.0"}
 	s["native_enabled"] = m.native.Enabled
 	s["native_zone_registrations"] = len(m.native.Owned)
-	s["native_ownership_pending"] = m.native.Pending != nil
+	s["native_ownership_pending"] = m.native.Pending != nil || len(m.native.PendingBatch) != 0
 	s["native_error"] = m.nativeError
+	s["native_sync_in_progress"] = m.nativeJob.Running
 	if m.engine != nil {
 		s["listen"] = m.applied.Service.Listen
 		s["default_upstream"] = m.applied.Service.DefaultUpstream
@@ -164,12 +166,37 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var err error
 	switch r.URL.Path {
+	case "/v1/service/native-job":
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		m.mu.Lock()
+		job := m.nativeJob
+		m.mu.Unlock()
+		jsonResponse(w, http.StatusOK, job)
+		return
 	case "/v1/service/gate/control":
 		var body struct {
 			Operation string `json:"operation"`
 		}
 		err = mutation(r, &body)
 		if err == nil {
+			if r.Header.Get("X-RouterForge-Async") == "1" {
+				m.mu.Lock()
+				async := m.native.configured() || body.Operation == "native-enable" || body.Operation == "native-disable"
+				m.mu.Unlock()
+				if async {
+					revision := strings.Trim(r.Header.Get("If-Match"), "\"")
+					id, ok := m.beginNativeOperation(func() error { return m.gateControl(context.Background(), body.Operation, revision) })
+					if !ok {
+						jsonResponse(w, http.StatusConflict, map[string]string{"error": "Keenetic DNS synchronization already running"})
+					} else {
+						jsonResponse(w, http.StatusAccepted, map[string]uint64{"native_job": id})
+					}
+					return
+				}
+			}
 			err = m.gateControl(r.Context(), body.Operation, strings.Trim(r.Header.Get("If-Match"), "\""))
 		}
 	case "/v1/service/upstreams/inspect":
@@ -370,6 +397,19 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		err = mutation(r, &body)
 		if err == nil {
+			m.mu.Lock()
+			async := m.native.configured() && r.Header.Get("X-RouterForge-Async") == "1"
+			m.mu.Unlock()
+			if async {
+				revision := strings.Trim(r.Header.Get("If-Match"), "\"")
+				id, ok := m.beginNativeOperation(func() error { return m.control(body.Operation, revision) })
+				if !ok {
+					jsonResponse(w, http.StatusConflict, map[string]string{"error": "Keenetic DNS synchronization already running"})
+				} else {
+					jsonResponse(w, http.StatusAccepted, map[string]uint64{"native_job": id})
+				}
+				return
+			}
 			err = m.control(body.Operation, strings.Trim(r.Header.Get("If-Match"), "\""))
 		}
 	case "/v1/service/verify":
@@ -412,7 +452,7 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if err == nil && m.Profile == nil {
 				err = errors.New("Keenetic connection is unavailable")
 			}
-			if err == nil && (m.native.Enabled || len(m.native.Owned) != 0 || m.native.Pending != nil) {
+			if err == nil && m.native.configured() {
 				err = errors.New("disable Keenetic DNS integration before connecting a client")
 			}
 			if err == nil {

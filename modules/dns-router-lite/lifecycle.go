@@ -90,8 +90,15 @@ func (m *Manager) Resume() (err error) {
 	if s.InterceptionEnabled && m.native.Enabled {
 		return errors.New("conflicting saved DNS modes; choose one mode explicitly")
 	}
-	if err = m.reconcileNative(c); err != nil {
-		return err
+	if m.native.configured() {
+		m.beginNativeOperation(func() error {
+			m.operations.Lock()
+			defer m.operations.Unlock()
+			m.mu.Lock()
+			applied := m.applied
+			m.mu.Unlock()
+			return m.reconcileNative(applied)
+		})
 	}
 	if m.Gate != nil {
 		if s.InterceptionEnabled {
@@ -125,7 +132,7 @@ func (m *Manager) start(c dr.Config, rev string, persist bool) error {
 	}
 	eng.traceDepth = journalDepth(depth)
 	m.mu.Lock()
-	eng.nativeIngress.Store(m.native.Enabled || len(m.native.Owned) != 0 || m.native.Pending != nil)
+	eng.nativeIngress.Store(m.native.configured())
 	m.mu.Unlock()
 	m.mu.Lock()
 	directory := m.Devices
@@ -227,6 +234,7 @@ func (m *Manager) control(op, expected string) error {
 	oldRev := m.revision
 	running := m.engine != nil
 	nativeEnabled := m.native.Enabled
+	nativeConfigured := m.native.configured()
 	m.mu.Unlock()
 	switch op {
 	case "start":
@@ -235,7 +243,7 @@ func (m *Manager) control(op, expected string) error {
 		}
 		return m.reconcileNative(c)
 	case "stop":
-		if nativeEnabled || m.native.Pending != nil || len(m.native.Owned) != 0 {
+		if nativeConfigured {
 			if err = m.setNativeMode(false, dr.Config{}); err != nil {
 				return err
 			}
@@ -313,8 +321,10 @@ func (m *Manager) control(op, expected string) error {
 				return e
 			}
 		}
-		if e = m.reconcileNative(dr.Config{}); e != nil {
-			return e
+		if !nativeEnabled || old.Service == nil || c.Service == nil || old.Service.Listen != c.Service.Listen {
+			if e = m.reconcileNative(dr.Config{}); e != nil {
+				return e
+			}
 		}
 		if m.Gate != nil {
 			if e = m.Gate.Close(); e != nil {
@@ -348,7 +358,16 @@ func (m *Manager) control(op, expected string) error {
 				return fmt.Errorf("DNS applied; Gate recovery pending: %w", err)
 			}
 		}
-		return m.reconcileNative(c)
+		if e = m.reconcileNative(c); e != nil && nativeEnabled {
+			if closeErr := m.closeEngine(); closeErr != nil {
+				return errors.Join(e, closeErr)
+			}
+			if restore := m.start(old, oldRev, true); restore != nil {
+				return errors.Join(e, restore)
+			}
+			return errors.Join(e, m.reconcileNative(old))
+		}
+		return e
 	default:
 		return errors.New("unknown service operation")
 	}

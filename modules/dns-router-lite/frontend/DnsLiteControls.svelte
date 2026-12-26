@@ -38,14 +38,26 @@
 <div use:portal={'rf-lite-gate-actions-slot'} class="gate-actions">
   <button type="button" class="button primary" id="applyButton" disabled={busy} onclick={() => send('apply')}>{dirty ? '✓ Сохранить и запустить DNS' : '▶ Запустить DNS'}</button>
   <button type="button" class="button" id="gatePreflight" disabled={busy || controls.preflightDisabled} onclick={() => send('gate-preflight')}>{controls.preflightLabel || 'Проверить готовность'}</button>
-  <button type="button" class="button primary" id="gateEnable" disabled={busy || controls.gateEnableDisabled} onclick={() => send('gate-enable')}>{rfUi("Включить для LAN","Enable for LAN")}</button>
+  <button type="button" class="button primary" id="gateEnable" disabled={busy || controls.gateEnableDisabled} onclick={() => send('gate-enable')}>{rfUi("Прямой перехват LAN","Direct LAN interception")}</button>
   <button type="button" class="button danger" id="gateDisable" disabled={busy || controls.gateDisableDisabled} onclick={() => send('gate-disable')}>{rfUi("Вернуть штатный DNS","Restore Keenetic DNS")}</button>
   <button type="button" class="button" disabled={busy || controls.nativeEnableDisabled} onclick={() => send('native-enable')}>{controls.nativeEnabled ? rfUi("Синхронизировать списки","Sync domain lists") : rfUi("Интеграция KeeneticOS","KeeneticOS integration")}</button>
   {#if controls.nativeEnabled || controls.nativeOwned}
     <button type="button" class="button" disabled={busy} onclick={() => send('native-disable')}>{rfUi("Отключить интеграцию","Disable integration")}</button>
   {/if}
   {#if controls.nativeError}<small role="status">{controls.nativeError}</small>{/if}
-  <small class="muted">{rfUi("Интеграция передаёт RouterForge только домены из списков. Остальные запросы обслуживает Keenetic. Прямой перехват LAN может нарушить доменные VPN-маршруты.","Integration forwards listed domains to RouterForge. Keenetic handles all other queries. Direct LAN interception can disrupt domain-based VPN routes.")}</small>
+  {#if ['active','partial'].includes(controls.nativeState)}
+    <small role="status">{rfUi("Подтверждённые зоны KeeneticOS","Verified KeeneticOS zones")} · {controls.nativeZones}</small>
+  {:else if controls.nativeState === 'no-zones'}
+    <small role="status">{rfUi("Нет зон, совместимых с KeeneticOS","No zones compatible with KeeneticOS")}</small>
+  {:else if ['syncing','degraded','unverified'].includes(controls.nativeState)}
+    <small role="status">{rfUi("Регистрация зон KeeneticOS не подтверждена","KeeneticOS zone registration is unverified")}</small>
+  {/if}
+  {#if controls.nativeUncovered}
+    <small>{rfUi("Правила вне зарегистрированных зон остаются в DNS Router","Rules outside registered zones remain in DNS Router")} · {controls.nativeUncovered}
+      {#if controls.nativeExamples?.length} ({controls.nativeExamples.join(', ')}){/if}
+    </small>
+  {/if}
+  <small class="muted">{rfUi("За пределами зарегистрированных зон действует штатный DNS Keenetic. Глобальный upstream через RouterForge не подтверждён. Прямой перехват может нарушить доменные VPN-маршруты.","Keenetic system DNS handles queries outside registered zones. A global RouterForge upstream is unverified. Direct interception can disrupt domain-based VPN routes.")}</small>
 </div>
 <div use:portal={'rf-lite-service-actions-slot'} class="actions">
   <button type="button" class="button" id="verifyButton" disabled={busy} onclick={() => send('verify')}>{rfUi("Проверить DNS","Test DNS")}</button>

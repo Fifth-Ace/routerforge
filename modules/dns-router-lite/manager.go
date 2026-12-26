@@ -43,6 +43,9 @@ type Manager struct {
 	nativeExecutor   dr.NDMCExecutorM
 	nativeError      string
 	nativeRetries    int
+	nativeVerifiedAt time.Time
+	nativeUncovered  int
+	nativeExamples   []string
 	nativeJob        nativeOperation
 }
 
@@ -101,6 +104,34 @@ func (m *Manager) statusLocked() map[string]any {
 	s["native_ownership_pending"] = m.native.Pending != nil || len(m.native.PendingBatch) != 0
 	s["native_error"] = m.nativeError
 	s["native_sync_in_progress"] = m.nativeJob.Running
+	s["native_uncovered_rules"] = m.nativeUncovered
+	s["native_uncovered_examples"] = m.nativeExamples
+	s["native_default_dns"] = "keenetic"
+	if !m.nativeVerifiedAt.IsZero() {
+		s["native_verified_at"] = m.nativeVerifiedAt.UTC().Format(time.RFC3339)
+	}
+	nativeState := "disabled"
+	switch {
+	case m.nativeJob.Running:
+		nativeState = "syncing"
+	case m.nativeError != "" || m.native.Pending != nil || len(m.native.PendingBatch) != 0 ||
+		!m.native.Enabled && m.native.hasRegistrations():
+		nativeState = "degraded"
+	case m.native.Enabled && (m.engine == nil || m.nativeVerifiedAt.IsZero()):
+		nativeState = "unverified"
+	case m.native.Enabled && len(m.native.Owned) == 0:
+		nativeState = "no-zones"
+	case m.native.Enabled && time.Since(m.nativeVerifiedAt) >= 2*time.Minute:
+		nativeState = "unverified"
+	case m.native.Enabled && m.nativeUncovered != 0:
+		nativeState = "partial"
+	case m.native.Enabled:
+		nativeState = "active"
+	}
+	mode := "listener-only"
+	if m.engine == nil {
+		mode = "stopped"
+	}
 	if m.engine != nil {
 		s["listen"] = m.applied.Service.Listen
 		s["default_upstream"] = m.applied.Service.DefaultUpstream
@@ -119,12 +150,32 @@ func (m *Manager) statusLocked() map[string]any {
 		s["rules"] = len(m.applied.Rules)
 	}
 	if m.Profile != nil {
-		s["connection"] = m.Profile.Status()
+		profile := m.Profile.Status()
+		s["connection"] = profile
+		if m.engine != nil && profile["state"] == "connected" {
+			mode = "client-profile"
+		}
 	}
 	if m.Gate != nil {
-		s["system_gate"] = m.Gate.Status()
-		s["interception"] = m.Gate.Status()["active"]
+		gate := m.Gate.Status()
+		s["system_gate"] = gate
+		s["interception"] = gate["active"]
+		switch {
+		case gate["state"] != "STOCK" && m.native.configured():
+			nativeState = "degraded"
+			mode = "unverified"
+		case gate["active"] == true:
+			mode = "direct-lan"
+		case gate["state"] != "STOCK" || gate["desired"] == true:
+			mode = "unverified"
+		}
 	}
+	if nativeState == "active" || nativeState == "partial" {
+		mode = "keenetic-scoped"
+	} else if nativeState == "degraded" || nativeState == "syncing" || nativeState == "unverified" {
+		mode = "unverified"
+	}
+	s["native_state"], s["effective_mode"] = nativeState, mode
 	return s
 }
 func jsonResponse(w http.ResponseWriter, code int, value any) {

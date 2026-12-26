@@ -22,7 +22,8 @@ func (m *Manager) controllerTick(ctx context.Context) (err error) {
 	maintenance := m.maintenance
 	attempts := m.recoveryAttempts
 	nativeEnabled := m.native.Enabled
-	retryNative := nativeEnabled && m.nativeError != "" && m.nativeRetries < 4
+	retryNative := nativeEnabled && m.nativeRetries < 4 && (m.nativeError != "" || m.nativeVerifiedAt.IsZero())
+	checkNative := nativeEnabled && len(m.native.Owned) > 0 && !m.nativeVerifiedAt.IsZero() && time.Since(m.nativeVerifiedAt) >= time.Minute
 	m.mu.Unlock()
 	if !s.ServiceEnabled || maintenance || attempts >= 3 {
 		return nil
@@ -47,6 +48,8 @@ func (m *Manager) controllerTick(ctx context.Context) (err error) {
 		if failure == nil {
 			if retryNative {
 				_ = m.reconcileNative(eng.cfg)
+			} else if checkNative {
+				m.checkNativeInventory(ctx)
 			}
 			return nil
 		}

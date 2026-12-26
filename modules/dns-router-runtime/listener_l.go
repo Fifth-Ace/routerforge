@@ -104,6 +104,8 @@ type DomainSplitPlanL struct {
 	Warnings                    []string           `json:"warnings"`
 	ChangesApplied              bool               `json:"changes_applied"`
 	RequiresExplicitTransaction bool               `json:"requires_explicit_transaction"`
+	UncoveredRules              int                `json:"uncovered_rules,omitempty"`
+	UncoveredExamples           []string           `json:"uncovered_examples,omitempty"`
 }
 
 // BuildDomainSplitPlanL reports exact domain-scoped ndmc operations without
@@ -118,10 +120,10 @@ func BuildDomainSplitPlanLWithLimit(cfg Config, limit int) DomainSplitPlanL {
 	if limit < 1 || limit > 63 {
 		limit = 32
 	}
-	return buildDomainSplitPlan(cfg, limit)
+	return buildDomainSplitPlan(cfg, limit, false)
 }
 
-func buildDomainSplitPlan(cfg Config, limit int) DomainSplitPlanL {
+func buildDomainSplitPlan(cfg Config, limit int, scoped bool) DomainSplitPlanL {
 	result := DomainSplitPlanL{Mode: "preview-only", Zones: []DomainSplitZoneL{}, Warnings: []string{}, RequiresExplicitTransaction: true}
 	if _, err := Compile(cfg); err != nil {
 		result.Warnings = append(result.Warnings, "invalid saved configuration: "+err.Error())
@@ -151,18 +153,23 @@ func buildDomainSplitPlan(cfg Config, limit int) DomainSplitPlanL {
 		result.Warnings = append(result.Warnings, "include exact LAN address and 127.0.0.1 in source ACL for confirmed authorized laboratory integration")
 		return result
 	}
-	domains := map[string]bool{}
-	unsupported := 0
-	for _, r := range cfg.Rules {
-		if r.Match != "suffix" {
-			unsupported++
-			continue
+	var domains map[string]bool
+	if scoped {
+		domains, result.UncoveredRules, result.UncoveredExamples = scopedNativeDomains(cfg.Rules)
+	} else {
+		domains = map[string]bool{}
+		unsupported := 0
+		for _, r := range cfg.Rules {
+			if r.Match != "suffix" {
+				unsupported++
+				continue
+			}
+			domain, _ := normalizedDomain(r.Domain)
+			domains[domain] = true
 		}
-		domain, _ := normalizedDomain(r.Domain)
-		domains[domain] = true
-	}
-	if unsupported > 0 {
-		result.Warnings = append(result.Warnings, fmt.Sprintf("%d exact/subdomain-only rules are not automatically mapped into DNS Proxy zones", unsupported))
+		if unsupported > 0 {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("%d exact/subdomain-only rules are not automatically mapped into DNS Proxy zones", unsupported))
+		}
 	}
 	ordered := make([]string, 0, len(domains))
 	for d := range domains {
@@ -179,30 +186,19 @@ func buildDomainSplitPlan(cfg Config, limit int) DomainSplitPlanL {
 			result.Warnings = append(result.Warnings, "top-level-only zone "+d+" cannot be routed safely")
 			return result
 		}
-		subsumed := false
-		for suffix := d; ; {
-			_, parent, ok := strings.Cut(suffix, ".")
-			if !ok {
-				break
-			}
-			if domains[parent] {
-				subsumed = true
-				break
-			}
-			suffix = parent
-		}
-		if subsumed {
+		_, parent, _ := strings.Cut(d, ".")
+		if coveredByNativeZone(parent, domains) {
 			continue
 		}
 		result.Zones = append(result.Zones, DomainSplitZoneL{Domain: d, Add: "ip name-server " + cfg.Listener.Listen + " " + d, Remove: "no ip name-server " + cfg.Listener.Listen + " " + d})
 	}
-	if len(result.Zones) == 0 {
+	if len(result.Zones) == 0 && !scoped {
 		result.Warnings = append(result.Warnings, "no suffix rules to map")
 	}
 	if limit > 0 && len(result.Zones) > limit {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("more than %d mapped zones are not allowed for managed activation", limit))
 	}
-	result.Ready = len(result.Zones) > 0 && (limit == 0 || len(result.Zones) <= limit)
+	result.Ready = scoped || len(result.Zones) > 0 && len(result.Zones) <= limit
 	// Even Ready=true permits preview ONLY; no router changes at this stage.
 	return result
 }

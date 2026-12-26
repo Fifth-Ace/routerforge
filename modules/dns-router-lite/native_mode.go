@@ -29,7 +29,11 @@ type nativeMode struct {
 }
 
 func (s nativeMode) configured() bool {
-	return s.Enabled || len(s.Owned) != 0 || s.Pending != nil || len(s.PendingBatch) != 0
+	return s.Enabled || s.hasRegistrations()
+}
+
+func (s nativeMode) hasRegistrations() bool {
+	return len(s.Owned) != 0 || s.Pending != nil || len(s.PendingBatch) != 0
 }
 
 type nativeServer struct {
@@ -92,24 +96,25 @@ func (m *Manager) saveNativeMode(state nativeMode) error {
 		snapshot.Pending = &pending
 	}
 	m.native = snapshot
+	m.nativeVerifiedAt = time.Time{}
 	if m.engine != nil {
-		m.engine.nativeIngress.Store(state.configured())
+		m.engine.nativeIngress.Store(state.hasRegistrations())
 	}
 	m.mu.Unlock()
 	return nil
 }
 
-func nativeZonesForConfig(cfg dr.Config) ([]nativeZone, error) {
+func nativeZonesForConfig(cfg dr.Config) (zones []nativeZone, plan dr.DomainSplitPlanL, err error) {
 	if cfg.Service == nil {
-		return nil, errors.New("configure the DNS service first")
+		return nil, plan, errors.New("configure the DNS service first")
 	}
 	host, _, err := net.SplitHostPort(cfg.Service.Listen)
 	if err != nil {
-		return nil, err
+		return nil, plan, err
 	}
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {
-		return nil, err
+		return nil, plan, err
 	}
 	local := map[string]bool{host: true}
 	for _, address := range addrs {
@@ -120,7 +125,7 @@ func nativeZonesForConfig(cfg dr.Config) ([]nativeZone, error) {
 	}
 	used, err := usedUpstreams(cfg)
 	if err != nil {
-		return nil, err
+		return nil, plan, err
 	}
 	for _, upstream := range cfg.Upstreams {
 		if !used[upstream.ID] {
@@ -129,29 +134,29 @@ func nativeZonesForConfig(cfg dr.Config) ([]nativeZone, error) {
 		server, _, _ := net.SplitHostPort(upstream.Address)
 		ip := net.ParseIP(server)
 		if ip == nil || ip.IsLoopback() || local[ip.String()] || upstream.Transport == "native" {
-			return nil, fmt.Errorf("Keenetic integration requires a non-local upstream: %s", upstream.ID)
+			return nil, plan, fmt.Errorf("Keenetic integration requires a non-local upstream: %s", upstream.ID)
 		}
 		for _, raw := range upstream.BootstrapIPs {
 			ip := net.ParseIP(raw)
 			if ip == nil || ip.IsLoopback() || local[ip.String()] {
-				return nil, fmt.Errorf("Keenetic integration requires non-local bootstrap IPs: %s", upstream.ID)
+				return nil, plan, fmt.Errorf("Keenetic integration requires non-local bootstrap IPs: %s", upstream.ID)
 			}
 		}
 	}
 	cfg.Listener = &dr.ListenerConfig{Mode: "lan", Listen: cfg.Service.Listen, AllowedClients: []string{host, "127.0.0.1"}}
-	domains, err := dr.ScopedNativeZones(cfg)
+	plan, err = dr.BuildScopedNativePlan(cfg)
 	if err != nil {
-		return nil, err
+		return nil, plan, err
 	}
-	wanted := make([]nativeZone, 0, len(domains))
-	for _, domain := range domains {
+	wanted := make([]nativeZone, 0, len(plan.Zones))
+	for _, domain := range plan.Zones {
 		zone := nativeZone{Listen: cfg.Service.Listen, Domain: domain.Domain}
 		if !validNativeZone(zone) {
-			return nil, fmt.Errorf("unsafe Keenetic DNS zone: %s", domain.Domain)
+			return nil, plan, fmt.Errorf("unsafe Keenetic DNS zone: %s", domain.Domain)
 		}
 		wanted = append(wanted, zone)
 	}
-	return wanted, nil
+	return wanted, plan, nil
 }
 
 func readNativeServers(ctx context.Context, executor dr.NDMCExecutorM) ([]nativeServer, error) {
@@ -423,8 +428,10 @@ func nativeOperationBudget(count int) time.Duration {
 
 func (m *Manager) reconcileNativeContext(ctx context.Context, cfg dr.Config) (result error) {
 	m.mu.Lock()
-	enabled, engine := m.native.Enabled, m.engine
+	enabled, engine, direct := m.native.Enabled, m.engine, m.intent.InterceptionEnabled
+	m.nativeVerifiedAt = time.Time{}
 	m.mu.Unlock()
+	var plan dr.DomainSplitPlanL
 	if cfg.Service != nil || !enabled {
 		defer func() {
 			m.mu.Lock()
@@ -435,16 +442,22 @@ func (m *Manager) reconcileNativeContext(ctx context.Context, cfg dr.Config) (re
 			} else {
 				m.nativeError = ""
 				m.nativeRetries = 0
+				m.nativeVerifiedAt = time.Now()
+				m.nativeUncovered = plan.UncoveredRules
+				m.nativeExamples = plan.UncoveredExamples
 			}
 		}()
 	}
 	var wanted []nativeZone
 	if enabled && cfg.Service != nil {
+		if direct || (m.Gate != nil && m.Gate.Status()["state"] != "STOCK") {
+			return errors.New("LAN interception must be fully disabled before synchronizing Keenetic DNS")
+		}
 		if engine == nil {
 			return errors.New("start DNS before registering Keenetic zones")
 		}
 		var err error
-		wanted, err = nativeZonesForConfig(cfg)
+		wanted, plan, err = nativeZonesForConfig(cfg)
 		if err != nil {
 			return err
 		}
@@ -456,6 +469,40 @@ func (m *Manager) reconcileNativeContext(ctx context.Context, cfg dr.Config) (re
 	return m.syncNative(ctx, wanted)
 }
 
+// Verify the last synchronized scope against ndmc before presenting it as active.
+// The existing retry path can restore missing entries; changed ownership remains
+// protected by syncNative.
+func (m *Manager) checkNativeInventory(ctx context.Context) {
+	m.mu.Lock()
+	owned, executor := m.native.Owned, m.nativeExecutor
+	m.mu.Unlock()
+	if executor == nil {
+		executor = dr.NewScopedNDMC()
+	}
+	servers, err := readNativeServers(ctx, executor)
+	if err == nil {
+		index := nativeInventoryIndex(servers)
+		for _, zone := range owned {
+			rows := index[nativeKey(zone)]
+			if len(rows) != 1 || rows[0].Proof != zone.Proof {
+				err = fmt.Errorf("Keenetic DNS registration no longer verified: %s", zone.Domain)
+				break
+			}
+		}
+		if err == nil {
+			err = checkNativeConflicts(servers, owned, owned)
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err != nil {
+		m.nativeError = err.Error()
+		m.nativeVerifiedAt = time.Time{}
+	} else {
+		m.nativeVerifiedAt = time.Now()
+	}
+}
+
 func (m *Manager) setNativeMode(enabled bool, cfg dr.Config) error {
 	m.mu.Lock()
 	state := m.native
@@ -464,7 +511,7 @@ func (m *Manager) setNativeMode(enabled bool, cfg dr.Config) error {
 		return nil
 	}
 	if enabled {
-		if _, err := nativeZonesForConfig(cfg); err != nil {
+		if _, _, err := nativeZonesForConfig(cfg); err != nil {
 			return err
 		}
 	}

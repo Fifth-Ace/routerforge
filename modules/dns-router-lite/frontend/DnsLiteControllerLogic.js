@@ -464,6 +464,9 @@ if(page==='logs')refreshLogs().catch(e=>show('Журнал: '+e.message,'bad'));
         const c=s.connection||{state:'disconnected'};
         const endpoint=s.listen||state.config.service?.listen||settingsFields.serviceListen;
         const upstream=Number(s.requests||0);
+        if(s.effective_mode==='keenetic-scoped')return {tone:s.native_state==='partial'?'warn':'good',text:rfUi('Регистрации зон в штатном DNS-прокси Keenetic подтверждены. Проверь прохождение запросов по журналу и реальный интерфейс выхода.',"Zone registrations in Keenetic system DNS are verified. Check query traffic in the log and the actual outgoing interface.")};
+        if(s.native_state==='no-zones')return {tone:'warn',text:rfUi('В текущих списках нет зон, которые можно зарегистрировать без расширения правил. Запросы обслуживает штатный DNS Keenetic.',"The current lists contain no zones that can be registered without broadening the rules. Keenetic system DNS handles these queries.")};
+        if(s.native_enabled&&s.effective_mode==='unverified')return {tone:'warn',text:rfUi('Регистрация зон Keenetic ещё не подтверждена.',"Keenetic zone registration is not yet verified.")};
         if(s.system_gate?.active)return {tone:'good',text:rfUi('Основной DNS для LAN активен. Сервис обработал ',"Default DNS for LAN active. Service processed")+upstream+rfUi(' запросов. Это не аппаратное доказательство перехвата: проверь запрос устройства к внешнему DNS и соответствующую запись журнала.',"queries. This does not prove packet interception: verify an external DNS query from the device and its log entry.")};
         if(!s.active)return {tone:'bad',text:rfUi('DNS Router остановлен. На штатном DNS Keenetic (порт 53) интернет может продолжать работать, но журнал RouterForge пуст.',"DNS Router is stopped. Keenetic system DNS (port 53) may still work, but RouterForge's log will be empty.")};
         if(c.state==='recovery_required')return {tone:'bad',text:rfUi('DNS-профиль устройства требует восстановления: ',"Device DNS profile needs restoration:")+(c.error||rfUi('состояние не совпадает с Keenetic',"state differs from Keenetic"))+rfUi('. Не устанавливай и не обновляй пакет до исправления профиля.',". Do not install or update the package until the profile is repaired.")};
@@ -482,7 +485,7 @@ if(page==='logs')refreshLogs().catch(e=>show('Журнал: '+e.message,'bad'));
       function renderGate(s){
         const gate=s.system_gate||{state:'STOCK',active:false};
         const active=Boolean(gate.active),recovery=['DEGRADED','RECOVERY_REQUIRED','CONFLICT'].includes(gate.state),wanted=Boolean(gate.desired||s.desired?.interception_enabled);
-        presentation.healthGate=active?'RouterForge':recovery?rfUi('Проверка',"Check"):'Keenetic';
+        presentation.healthGate=s.effective_mode==='keenetic-scoped'?rfUi('Зоны Keenetic',"Keenetic zones"):active?'RouterForge':recovery||s.effective_mode==='unverified'?rfUi('Проверка',"Check"):'Keenetic';
         presentation.gatePanelState=recovery?'recovery':active?'active':'stock';
         presentation.gateBadge=gate.state==='CONFLICT'?rfUi('Конфликт',"Conflict"):gate.state==='DEGRADED'?rfUi('Восстановление',"Restoration"):recovery?rfUi('Требуется проверка',"Verification required"):active?rfUi('Активен',"Active"):rfUi('Выключен',"Disabled");
         presentation.gateTone=active?'good':recovery?'bad':'';
@@ -491,6 +494,10 @@ if(page==='logs')refreshLogs().catch(e=>show('Журнал: '+e.message,'bad'));
         ui.controlView.nativeEnabled=Boolean(s.native_enabled);
         ui.controlView.nativeOwned=Boolean(s.native_zone_registrations || s.native_ownership_pending);
         ui.controlView.nativeError=s.native_error||'';
+        ui.controlView.nativeState=s.native_state||'disabled';
+        ui.controlView.nativeZones=s.native_zone_registrations||0;
+        ui.controlView.nativeUncovered=s.native_uncovered_rules||0;
+        ui.controlView.nativeExamples=s.native_uncovered_examples||[];
         ui.controlView.nativeEnableDisabled=!s.active||state.dirty||editorPending();
         ui.controlView.preflightDisabled=!s.active;
         ui.controlView.preflightLabel=wanted&&recovery?rfUi('Повторить восстановление',"Retry restoration"):rfUi('Проверить готовность',"Check readiness");
@@ -506,7 +513,7 @@ if(page==='logs')refreshLogs().catch(e=>show('Журнал: '+e.message,'bad'));
         const connection=s.connection||{state:'disconnected'},active=Boolean(s.active),same=active&&s.applied_revision===state.revision;
         presentation.serviceBadge=active?'DNS работает':rfUi('DNS остановлен',"DNS stopped");presentation.serviceTone=active?'good':'bad';
         presentation.runStatus=(active?rfUi('DNS работает: ',"DNS working:")+s.listen+rfUi(' · Основной ',"· Primary")+displayName(state.config.upstreams.find(u=>u.id===s.default_upstream)||{transport:'udp',address:s.default_upstream||'—'}):rfUi('Сервис остановлен.',"Service stopped."))+(active&&!same?rfUi(' · Есть неприменённая версия настроек.',"· There are unapplied settings."):'')+(s.last_error?rfUi(' · Ошибка: ',"· Error:")+s.last_error:'');
-        presentation.connectionSummary=s.system_gate?.active?rfUi('Перехват LAN включён — проверь запросы реального устройства',"LAN interception enabled — verify queries from an actual device"):connection.state==='connected'?rfUi('Точечное устройство: ',"Specific device:")+connection.mac:connection.state==='recovery_required'?rfUi('Точечное подключение требует восстановления',"Device-specific connection requires restoration"):rfUi('Для LAN-режима отдельное устройство не требуется',"LAN mode does not require a separate device");
+        presentation.connectionSummary=s.effective_mode==='keenetic-scoped'?rfUi('Доменная интеграция через KeeneticOS',"Scoped integration through KeeneticOS"):s.system_gate?.active?rfUi('Перехват LAN включён — проверь запросы реального устройства',"LAN interception enabled — verify queries from an actual device"):connection.state==='connected'?rfUi('Точечное устройство: ',"Specific device:")+connection.mac:connection.state==='recovery_required'?rfUi('Точечное подключение требует восстановления',"Device-specific connection requires restoration"):rfUi('Для LAN-режима отдельное устройство не требуется',"LAN mode does not require a separate device");
         presentation.clientState=connection.state==='connected'?connection.mac:connection.state==='disconnected'?rfUi('Не подключён',"Not connected"):connection.state;
         ui.controlView.connectDisabled=!active||!same||connection.state!=='disconnected';ui.controlView.disconnectDisabled=connection.state==='disconnected';ui.controlView.stopDisabled=!active;
         showRoutingHint(s);
@@ -600,7 +607,7 @@ if(page==='logs')refreshLogs().catch(e=>show('Журнал: '+e.message,'bad'));
         }),
         'gate-enable':()=>task(async()=>{
           if(state.dirty || editorPending())throw Error(rfUi('Сначала сохрани и примени все изменения DNS.',"Save and apply all DNS changes first."));
-          if(!confirm(rfUi('Включить RouterForge для обычных DNS-запросов ВСЕХ устройств LAN (UDP/TCP 53)? Приватные DoH/DoT приложений не перехватываются. Штатные настройки Keenetic останутся без изменений. Подключать отдельное тестовое устройство не нужно.',"Enable RouterForge for standard DNS queries from ALL LAN devices (UDP/TCP 53)? Private app DoH/DoT will not be intercepted. Keenetic system settings stay unchanged. No separate test device is needed.")))return;
+          if(!confirm(rfUi('Включить прямой DNS-перехват для всех устройств LAN (UDP/TCP 53)? Он может нарушить доменную маршрутизацию KeeneticOS через VPN.',"Enable direct DNS interception for all LAN devices (UDP/TCP 53)? It can disrupt KeeneticOS domain-based VPN routes.")))return;
           await serviceCommand('gate/control',{operation:'enable'});
           await refreshStatus();show(rfUi('Основной DNS для LAN включён. Проверь запросы устройств в журнале.',"Default DNS for LAN enabled. Check device queries in the log."),'good');
         }),
@@ -612,7 +619,8 @@ if(page==='logs')refreshLogs().catch(e=>show('Журнал: '+e.message,'bad'));
         'native-enable':()=>task(async()=>{
           try{await serviceCommand('gate/control',{operation:'native-enable'});}
           finally{await refreshStatus();}
-          show(rfUi('Зоны зарегистрированы: ','Registered zones: ')+(state.status?.native_zone_registrations||0),'good');
+          const count=state.status?.native_zone_registrations||0;
+          show(rfUi('Зоны зарегистрированы: ','Registered zones: ')+count,count&&!state.status?.native_uncovered_rules?'good':'warn');
         }),
         'native-disable':()=>task(async()=>{
           try{await serviceCommand('gate/control',{operation:'native-disable'});}

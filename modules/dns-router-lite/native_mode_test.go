@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	dr "github.com/Fifth-Ace/routerforge/modules/dns-router-runtime"
 )
@@ -49,7 +50,7 @@ func TestKeeneticScopedCapacity(t *testing.T) {
 			for i := range cfg.Rules {
 				cfg.Rules[i] = dr.Rule{ID: fmt.Sprintf("cap-%d", i), Domain: fmt.Sprintf("d-%05d.cap.example", i), Match: "suffix", Upstream: cfg.Upstreams[0].ID}
 			}
-			zones, err := nativeZonesForConfig(cfg)
+			zones, _, err := nativeZonesForConfig(cfg)
 			if err != nil || len(zones) != count {
 				t.Fatalf("plan: %d / %d: %v", len(zones), count, err)
 			}
@@ -102,7 +103,7 @@ func TestKeeneticScopedCombinesOnlyExistingAncestor(t *testing.T) {
 	for i, domain := range []string{"parent.example", "child.parent.example", "x.siblings.example", "y.siblings.example", "notparent.example"} {
 		cfg.Rules = append(cfg.Rules, dr.Rule{ID: fmt.Sprint(i), Domain: domain, Match: "suffix", Upstream: cfg.Upstreams[0].ID})
 	}
-	zones, err := nativeZonesForConfig(cfg)
+	zones, _, err := nativeZonesForConfig(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,17 +190,95 @@ func TestKeeneticScopedPlanRejectsGlobalAndLoops(t *testing.T) {
 	cfg.Service.Listen = "192.168.10.1:55358"
 	cfg.Service.AllowedNetworks = []string{"192.168.10.0/24", "127.0.0.0/8"}
 	cfg.Rules = []dr.Rule{{ID: "test", Match: "suffix", Domain: "2ip.io", Upstream: cfg.Upstreams[0].ID}}
-	zones, err := nativeZonesForConfig(cfg)
+	zones, _, err := nativeZonesForConfig(cfg)
 	if err != nil || len(zones) != 1 || zones[0].Domain != "2ip.io" {
 		t.Fatalf("unexpected scoped plan: %v %v", zones, err)
 	}
 	cfg.Rules = nil
-	if _, err := nativeZonesForConfig(cfg); err == nil {
-		t.Fatal("enabled a global registration with no domain lists")
+	if zones, _, err := nativeZonesForConfig(cfg); err != nil || len(zones) != 0 {
+		t.Fatalf("empty lists must leave all queries with Keenetic: %v %v", zones, err)
 	}
 	cfg.Rules = []dr.Rule{{ID: "test", Match: "suffix", Domain: "2ip.io", Upstream: cfg.Upstreams[0].ID}}
 	cfg.Upstreams[0].Address = "192.168.10.1:53"
-	if _, err := nativeZonesForConfig(cfg); err == nil {
+	if _, _, err := nativeZonesForConfig(cfg); err == nil {
 		t.Fatal("accepted a loop through the router's DNS Proxy")
 	}
+}
+
+func TestKeeneticScopedMixedRulesPreserveResolverPolicy(t *testing.T) {
+	cfg := fixtureConfig(t)
+	cfg.Service.Listen = "192.168.10.1:55358"
+	cfg.Service.AllowedNetworks = []string{"192.168.10.0/24", "127.0.0.0/8"}
+	cfg.Rules = []dr.Rule{
+		{ID: "parent", Match: "suffix", Domain: "example.com", Upstream: "chosen"},
+		{ID: "override", Match: "exact", Domain: "api.example.com", Upstream: "other"},
+		{ID: "only", Match: "exact", Domain: "api.other.example", Upstream: "other"},
+		{ID: "children", Match: "subdomains", Domain: "tree.example", Upstream: "chosen"},
+		{ID: "apex", Match: "exact", Domain: "both.example", Upstream: "other"},
+		{ID: "descendants", Match: "subdomains", Domain: "both.example", Upstream: "chosen"},
+		{ID: "router", Match: "suffix", Domain: "keenetic.net", Upstream: "chosen"},
+	}
+	cfg.Upstreams[1].Fallbacks = []string{"other"}
+	zones, plan, err := nativeZonesForConfig(cfg)
+	if err != nil || len(zones) != 2 || zones[0].Domain != "example.com" || zones[1].Domain != "both.example" || plan.UncoveredRules != 3 {
+		t.Fatalf("scope broadened or not reported: %v %+v %v", zones, plan, err)
+	}
+	policy, err := dr.Compile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, upstream := range map[string]string{
+		"api.example.com": "other", "x.api.example.com": "chosen",
+		"both.example": "other", "x.both.example": "chosen", "api.other.example": "other",
+	} {
+		d, err := policy.Evaluate(name)
+		if err != nil || d.Upstream != upstream {
+			t.Errorf("%s: %+v %v", name, d, err)
+		}
+	}
+	chain, err := policy.UpstreamChain("chosen")
+	if err != nil || len(chain) != 2 || chain[1].ID != "other" {
+		t.Fatalf("fallback chain changed: %+v %v", chain, err)
+	}
+	cfg.Rules = cfg.Rules[2:4]
+	zones, plan, err = nativeZonesForConfig(cfg)
+	if err != nil || len(zones) != 0 || plan.UncoveredRules != 2 {
+		t.Fatalf("exact/subdomains-only lists must remain usable without being widened: %v %+v %v", zones, plan, err)
+	}
+}
+
+func TestKeeneticScopedStatusRequiresVerifiedInventory(t *testing.T) {
+	cfg := fixtureConfig(t)
+	engine, err := NewEngine(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(engine.closeServers)
+	fixture := &nativeFixture{}
+	m := &Manager{Path: filepath.Join(t.TempDir(), "dns.json"), nativeExecutor: fixture, engine: engine, applied: cfg,
+		native: nativeMode{Enabled: true}}
+	const listen = "192.168.10.1:55358"
+	if err = m.syncNative(context.Background(), []nativeZone{{Listen: listen, Domain: "2ip.io"}}); err != nil {
+		t.Fatal(err)
+	}
+	assertState := func(want, mode string) {
+		t.Helper()
+		if s := m.statusLocked(); s["native_state"] != want || s["effective_mode"] != mode || s["native_default_dns"] != "keenetic" {
+			t.Fatalf("wanted %s/%s; got %v/%v", want, mode, s["native_state"], s["effective_mode"])
+		}
+	}
+	assertState("unverified", "unverified")
+	m.checkNativeInventory(context.Background())
+	m.nativeUncovered = 1
+	assertState("partial", "keenetic-scoped")
+	fixture.rows = nil // inventory drift without a DNS service restart
+	m.checkNativeInventory(context.Background())
+	assertState("degraded", "unverified")
+	if len(fixture.writes) != 1 {
+		t.Fatal("status check changed Keenetic")
+	}
+	m.nativeError = ""
+	m.native.Owned = nil
+	m.nativeVerifiedAt = time.Now()
+	assertState("no-zones", "listener-only")
 }

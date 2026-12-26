@@ -132,7 +132,7 @@ func (m *Manager) start(c dr.Config, rev string, persist bool) error {
 	}
 	eng.traceDepth = journalDepth(depth)
 	m.mu.Lock()
-	eng.nativeIngress.Store(m.native.configured())
+	eng.nativeIngress.Store(m.native.hasRegistrations())
 	m.mu.Unlock()
 	m.mu.Lock()
 	directory := m.Devices
@@ -317,7 +317,7 @@ func (m *Manager) control(op, expected string) error {
 		}
 		staged.closeServers()
 		if nativeEnabled {
-			if _, e = nativeZonesForConfig(c); e != nil {
+			if _, _, e = nativeZonesForConfig(c); e != nil {
 				return e
 			}
 		}
@@ -446,10 +446,11 @@ func (m *Manager) gateControl(ctx context.Context, op, expected string) error {
 		}
 		return nil
 	case "native-enable":
-		if _, err := nativeZonesForConfig(applied); err != nil {
+		if _, _, err := nativeZonesForConfig(applied); err != nil {
 			return err
 		}
-		if s.InterceptionEnabled || g.Status()["desired"] == true {
+		gate := g.Status()
+		if s.InterceptionEnabled || gate["desired"] == true || gate["active"] == true || gate["state"] != "STOCK" {
 			if err := g.Disable(ctx); err != nil {
 				return err
 			}

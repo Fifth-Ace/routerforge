@@ -1,8 +1,9 @@
 #!/bin/sh
+# The package manager retains its locks. Do not pass them to service processes.
+exec 3>&- 4>&-
 set -eu
 # Fresh install is explicit opt-in. Upgrade preserves boot preference.
 if [ "${RF_APP_TRANSACTION_LEASE_FD:-}" = 3 ]; then
-    exec 3>&-
     unset RF_APP_TRANSACTION_LEASE_FD RF_APP_TRANSACTION_PROFILING_INTENT
 fi
 ROOT=/opt/etc/routerforge

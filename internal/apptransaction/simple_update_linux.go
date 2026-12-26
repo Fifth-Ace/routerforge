@@ -196,7 +196,9 @@ func (h *simpleUpdateHooks) Install(ctx context.Context, p Package) error {
 	fmt.Println("INSTALL", p.Name)
 	started := time.Now()
 	err := h.VerifiedOPKG.Install(ctx, p)
-	if err != nil {
+	if errors.Is(err, errPackageFinalization) {
+		fmt.Printf("OPKG_SUCCEEDED_FINALIZATION_FAILED: %s: %v\n", p.Name, err)
+	} else if err != nil {
 		// OPKG may fail while configuring a different package. Keep its original
 		// error, and explicitly report pending records as evidence, not attribution.
 		if pending, readErr := h.pendingPackages(ctx); readErr != nil {

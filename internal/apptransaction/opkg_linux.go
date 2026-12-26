@@ -17,6 +17,8 @@ import (
 	"github.com/Fifth-Ace/routerforge/internal/safety"
 )
 
+var errPackageFinalization = errors.New("OPKG install succeeded, transaction finalization failed")
+
 // VerifiedOPKG is an update-only adapter. It does not expose an HTTP endpoint
 // or start a worker. The integrating caller must hold the global lease for the
 // entire transaction and provide module-specific lifecycle verification.
@@ -287,12 +289,12 @@ func (a *VerifiedOPKG) Install(ctx context.Context, p Package) error {
 	if a.executable == "/opt/bin/opkg" {
 		started = time.Now()
 		pid, auditErr := foreignLeaseHolder("/proc", a.lease, uint32(os.Geteuid()), os.Getpid())
+		if auditErr == nil && pid != 0 {
+			auditErr = fmt.Errorf("foreign lease descriptor remains in PID %d", pid)
+		}
 		opkgInstallStage(p.Name, "lease_audit", started, auditErr)
 		if auditErr != nil {
-			return fmt.Errorf("lease descriptor audit: %w", auditErr)
-		}
-		if pid != 0 {
-			return fmt.Errorf("foreign lease descriptor remains in PID %d", pid)
+			return fmt.Errorf("%w: lease descriptor audit: %w", errPackageFinalization, auditErr)
 		}
 	}
 	return nil

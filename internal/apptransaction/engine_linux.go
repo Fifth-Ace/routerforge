@@ -343,6 +343,9 @@ func (s *Store) Execute(ctx context.Context, p Plan, h Hooks) (Journal, error) {
 		// owns its bounded process supervision and returns ambiguity as an error.
 		stable := context.WithoutCancel(ctx)
 		if e = h.Install(stable, v); e != nil {
+			if errors.Is(e, errPackageFinalization) {
+				return stop(RecoveryRequired, "package_finalization_failed", e)
+			}
 			return stop(RecoveryRequired, "install_uncertain", e)
 		}
 		j.Phase = Verifying

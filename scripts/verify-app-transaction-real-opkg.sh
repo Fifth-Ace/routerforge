@@ -48,11 +48,17 @@ def archive(files):
     out=io.BytesIO()
     with tarfile.open(fileobj=out,mode='w:gz') as t:
         for name,data in files.items():
-            i=tarfile.TarInfo('./'+name);i.size=len(data);i.mode=0o644;i.uid=i.gid=0
+            i=tarfile.TarInfo('./'+name);i.size=len(data);i.mode=0o755 if name == 'postinst' else 0o644;i.uid=i.gid=0
             t.addfile(i,io.BytesIO(data))
     return out.getvalue()
 control=b'Package: routerforge-core\nVersion: 1~dev.r1.bf8c6d5899a9\nArchitecture: aarch64-3.10\nSection: admin\nPriority: optional\nMaintainer: RouterForge CI fixture\nDescription: Dependency fixture only; not the real Core\n'
-(p/'core-fixture.ipk').write_bytes(archive({'debian-binary':b'2.0\n','control.tar.gz':archive({'control':control}),'data.tar.gz':archive({'opt/share/rf-ci-core-fixture':b'not a Core binary\n'})}))
+for name, version in (('core-fixture', b'1~dev.r1.bf8c6d5899a9'),
+                      ('core-lock-fix', b'1~dev.r2.bf8c6d5899a9'),
+                      ('core-lock-followup', b'1~dev.r3.bf8c6d5899a9')):
+    files={'control':control.replace(b'1~dev.r1.bf8c6d5899a9', version)}
+    if name == 'core-lock-fix':
+        files['postinst']=Path('components/core/packaging/postinst').read_bytes()
+    (p/(name+'.ipk')).write_bytes(archive({'debian-binary':b'2.0\n','control.tar.gz':archive(files),'data.tar.gz':archive({'opt/share/rf-ci-core-fixture':b'not a Core binary\n'})}))
 (p/'rf-isolated-lab-v1').write_text('fixture only\n')
 PY
 cat > "$LAB/service-fixture.sh" <<'SH'
@@ -113,7 +119,7 @@ if ! docker pull "$IMAGE"; then
     docker pull "$IMAGE"
 fi
 docker image inspect --format '{{.Id}} {{json .RepoDigests}}' "$IMAGE"
-for mode in on off worker-crash corrupt failed-start server-off server-on server-disabled server-legacy-off server-legacy-on; do
+for mode in on off worker-crash corrupt failed-start core-fd server-off server-on server-disabled server-legacy-off server-legacy-on; do
     echo "=== REAL OPKG ACCEPTANCE / $mode ==="
     test_name=TestRealOPKGAcceptance
     case "$mode" in server-*) test_name=TestRealServerManagerOPKGAcceptance;; esac

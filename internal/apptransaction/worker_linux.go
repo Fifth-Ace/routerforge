@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 const MutationLeaseFD = 3
@@ -75,7 +77,9 @@ func AdoptMutationLease(dir string, fd uintptr) (*os.File, error) {
 	if err = syscall.Flock(int(fd), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return nil, err
 	}
-	syscall.CloseOnExec(int(fd))
+	if _, err = unix.FcntlInt(fd, unix.F_SETFD, unix.FD_CLOEXEC); err != nil {
+		return nil, err
+	}
 	ok = true
 	return f, nil
 }

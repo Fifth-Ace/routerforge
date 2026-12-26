@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -196,6 +197,57 @@ func TestRealOPKGWorker(t *testing.T) {
 		t.Fatal(j)
 	}
 }
+func labCoreUpdateLocks(t *testing.T) {
+	labWrite(t, "/opt/etc/routerforge/dns.enabled", nil, 0600)
+	for _, path := range []string{labService, "/opt/etc/init.d/S91routerforge-dns"} {
+		labWrite(t, path, []byte(`#!/bin/sh
+[ "$1" = start ] || exit 0
+sleep 60 </dev/null >/dev/null 2>&1 &
+printf '%s\n' "$!" > /opt/var/rf-acceptance/"${0##*/}".pid
+`), 0700)
+	}
+	dir := filepath.Join(labRoot, "core-transaction")
+	lease, err := AcquireMutationLease(dir)
+	labMust(t, err)
+	defer lease.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	cmd, err := safety.CommandContext(ctx, "/opt/bin/opkg", "install", "/lab/core-lock-fix.ipk")
+	labMust(t, err)
+	cmd.Env, err = executionEnvironment(cmd.Environ(), "")
+	labMust(t, err)
+	cmd.ExtraFiles = []*os.File{lease}
+	out, err := cmd.CombinedOutput()
+	t.Logf("%s", out)
+	labMust(t, err)
+	if version := labVersion(t, labCore); version != "1~dev.r2.bf8c6d5899a9" {
+		t.Fatal(version)
+	}
+	pid, err := foreignLeaseHolder("/proc", lease, uint32(os.Geteuid()), os.Getpid())
+	labMust(t, err)
+	if pid != 0 {
+		t.Fatalf("core service retained the mutation lease: PID %d", pid)
+	}
+	labMust(t, lease.Close())
+	next, err := AcquireMutationLease(dir)
+	labMust(t, err)
+	defer next.Close()
+	labOPKG(t, "install", "/lab/core-lock-followup.ipk")
+	if version := labVersion(t, labCore); version != "1~dev.r3.bf8c6d5899a9" {
+		t.Fatal(version)
+	}
+	for _, name := range []string{"S90routerforge", "S91routerforge-dns"} {
+		var child int
+		_, err := fmt.Sscan(string(labRead(t, filepath.Join(labRoot, name+".pid"))), &child)
+		labMust(t, err)
+		if child <= 1 {
+			t.Fatalf("invalid PID for %s", name)
+		}
+		labMust(t, syscall.Kill(child, 0))
+	}
+	t.Log("REAL_CORE_UPDATE_AND_SUBSEQUENT_OPKG_INSTALL=PASS")
+}
+
 func TestRealOPKGAcceptance(t *testing.T) {
 	if os.Getenv("RF_LAB_ROLE") != "" {
 		return
@@ -203,7 +255,7 @@ func TestRealOPKGAcceptance(t *testing.T) {
 	labGuard(t)
 	mode := os.Getenv("RF_LAB_CASE")
 	switch mode {
-	case "on", "off", "worker-crash", "corrupt", "failed-start":
+	case "on", "off", "worker-crash", "corrupt", "failed-start", "core-fd":
 	default:
 		t.Fatal("invalid acceptance case")
 	}
@@ -219,6 +271,10 @@ func TestRealOPKGAcceptance(t *testing.T) {
 	labWrite(t, "/opt/etc/opkg.conf", []byte("dest root /\nlists_dir ext /opt/var/opkg-lists\narch all 1\narch aarch64-3.10 100\n"), 0600)
 	labOPKG(t, "--version")
 	labOPKG(t, "install", "/lab/core-fixture.ipk")
+	if mode == "core-fd" {
+		labCoreUpdateLocks(t)
+		return
+	}
 	labOPKG(t, "install", "/lab/old.ipk")
 	if labVersion(t, labCore) != labOldVersion || labVersion(t, labProfile) != labOldVersion {
 		t.Fatal("wrong baseline versions")

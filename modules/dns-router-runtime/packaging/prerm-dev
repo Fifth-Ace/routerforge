@@ -1,4 +1,6 @@
 #!/bin/sh
+# The package manager retains its locks. Do not pass them to service processes.
+exec 3>&- 4>&-
 # Explicit removal clears intent; upgrade/restart preserves the last ON/OFF.
 set -eu
 case "${1:-remove}" in

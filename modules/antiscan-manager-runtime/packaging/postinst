@@ -1,4 +1,6 @@
 #!/bin/sh
+# The package manager retains its locks. Do not pass them to service processes.
+exec 3>&- 4>&-
 set -eu
 mkdir -p /opt/var/run
 if [ -x /opt/etc/init.d/S98routerforge-antiscan-manager ]; then

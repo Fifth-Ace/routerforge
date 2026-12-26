@@ -39,6 +39,7 @@ func store(t *testing.T) *Store {
 type fake struct {
 	calls    []string
 	fail     string
+	failure  error
 	callback func(string, context.Context)
 }
 
@@ -49,6 +50,9 @@ func (f *fake) call(k string, c context.Context, p Package) error {
 		f.callback(v, c)
 	}
 	if f.fail == v {
+		if f.failure != nil {
+			return f.failure
+		}
 		return errors.New("injected")
 	}
 	return nil
@@ -113,15 +117,23 @@ func TestExecuteOrderAndCheckpoint(t *testing.T) {
 }
 func TestFirstFailureStops(t *testing.T) {
 	for _, tc := range []struct {
-		stage string
-		phase Phase
-		next  int
-	}{{"prepare", Failed, 0}, {"check", Failed, 1}, {"install", RecoveryRequired, 1}, {"verify", RecoveryRequired, 1}} {
-		t.Run(tc.stage, func(t *testing.T) {
+		stage     string
+		phase     Phase
+		next      int
+		errorCode string
+		failure   error
+	}{
+		{"prepare", Failed, 0, "prepare_failed", nil},
+		{"check", Failed, 1, "asset_check_failed", nil},
+		{"install", RecoveryRequired, 1, "install_uncertain", nil},
+		{"install", RecoveryRequired, 1, "package_finalization_failed", fmt.Errorf("audit: %w", errPackageFinalization)},
+		{"verify", RecoveryRequired, 1, "verify_failed", nil},
+	} {
+		t.Run(tc.errorCode, func(t *testing.T) {
 			s := store(t)
-			f := &fake{fail: tc.stage + ":routerforge-profiling"}
+			f := &fake{fail: tc.stage + ":routerforge-profiling", failure: tc.failure}
 			j, e := s.Execute(context.Background(), fixture(), f)
-			if e == nil || j.Phase != tc.phase || j.Next != tc.next {
+			if e == nil || j.Phase != tc.phase || j.Next != tc.next || j.ErrorCode != tc.errorCode {
 				t.Fatal(j, e)
 			}
 			if f.calls[len(f.calls)-1] != f.fail {

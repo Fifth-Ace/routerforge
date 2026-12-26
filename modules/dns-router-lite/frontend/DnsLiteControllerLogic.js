@@ -473,6 +473,10 @@ if(page==='logs')refreshLogs().catch(e=>show('Журнал: '+e.message,'bad'));
         presentation.gateTone=active?'good':recovery?'bad':'';
         ui.controlView.gateEnableDisabled=!s.active||active||recovery||state.dirty||editorPending();
         ui.controlView.gateDisableDisabled=(!active&&!recovery&&!wanted);
+        ui.controlView.nativeEnabled=Boolean(s.native_enabled);
+        ui.controlView.nativeOwned=Boolean(s.native_zone_registrations || s.native_ownership_pending);
+        ui.controlView.nativeError=s.native_error||'';
+        ui.controlView.nativeEnableDisabled=!s.active||state.dirty||editorPending();
         ui.controlView.preflightDisabled=!s.active;
         ui.controlView.preflightLabel=wanted&&recovery?rfUi('Повторить восстановление',"Retry restoration"):rfUi('Проверить готовность',"Check readiness");
         ui.controlView.stopDisabled=!s.active;
@@ -589,6 +593,16 @@ if(page==='logs')refreshLogs().catch(e=>show('Журнал: '+e.message,'bad'));
           if(!confirm(rfUi('Отключить системный DNS Gate и вернуть обычную обработку Keenetic?',"Disable LAN DNS interception and restore normal Keenetic handling?")))return;
           await api('service/gate/control',opts('service-control',{operation:'disable'},true));
           await refreshStatus();show(rfUi('Перехват RouterForge отключён. Действуют обычные DNS-правила роутера.',"RouterForge interception disabled. Normal router DNS rules apply."),'good');
+        }),
+        'native-enable':()=>task(async()=>{
+          try{await api('service/gate/control',opts('service-control',{operation:'native-enable'},true));}
+          finally{await refreshStatus();}
+          show(rfUi('Зоны зарегистрированы: ','Registered zones: ')+(state.status?.native_zone_registrations||0),'good');
+        }),
+        'native-disable':()=>task(async()=>{
+          try{await api('service/gate/control',opts('service-control',{operation:'native-disable'},true));}
+          finally{await refreshStatus();}
+          show(rfUi('Интеграция отключена.','Integration disabled.'),'good');
         }),
         'verify':()=>task(async()=>{const r=await serviceCommand('verify',{operation:'verify'});if(r.state!=='PASS')throw Error(rfUi('Проверка DNS: ',"DNS test:")+r.state);show(rfUi('DNS-сервис ответил на ',"DNS service responded to")+r.results.length+rfUi(' прямых UDP/TCP проверок. Для LAN-перехвата отдельно используй «Проверить готовность».',"direct UDP/TCP checks. For LAN interception, run the separate readiness check."),'good');}),
         'stop':()=>task(async()=>{if(!confirm(rfUi('Остановить DNS и вернуть прежний DNS подключённого устройства?',"Stop DNS and restore the connected device's previous DNS?")))return;await serviceCommand('control',{operation:'stop'});show(rfUi('DNS остановлен, прежний DNS устройства возвращён.',"DNS stopped; device's previous DNS restored."),'good');}),

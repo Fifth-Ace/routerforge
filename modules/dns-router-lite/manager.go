@@ -39,6 +39,10 @@ type Manager struct {
 	Profile          *ProfileManager
 	Gate             *GateManager
 	Health           *UpstreamHealthTracker
+	native           nativeMode
+	nativeExecutor   dr.NDMCExecutorM
+	nativeError      string
+	nativeRetries    int
 }
 
 func atomicFile(path string, data []byte) error {
@@ -91,6 +95,10 @@ func (m *Manager) statusLocked() map[string]any {
 	var mem runtime.MemStats
 	runtime.ReadMemStats(&mem)
 	s := map[string]any{"desired": m.intent, "maintenance": m.maintenance, "mode": "independent-dns", "active": m.engine != nil, "applied_revision": m.revision, "last_error": m.lastError, "interception": false, "native_zone_registrations": 0, "heap_bytes": mem.HeapAlloc, "trace_limit": 128, "backend": "AdGuard DNSProxy v0.86.0"}
+	s["native_enabled"] = m.native.Enabled
+	s["native_zone_registrations"] = len(m.native.Owned)
+	s["native_ownership_pending"] = m.native.Pending != nil
+	s["native_error"] = m.nativeError
 	if m.engine != nil {
 		s["listen"] = m.applied.Service.Listen
 		s["default_upstream"] = m.applied.Service.DefaultUpstream
@@ -386,6 +394,8 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			err = m.migrateNative(strings.Trim(r.Header.Get("If-Match"), "\""))
 		}
 	case "/v1/service/connect":
+		m.operations.Lock()
+		defer m.operations.Unlock()
 		var body struct {
 			MAC     string `json:"mac"`
 			Persist bool   `json:"persist"`
@@ -401,6 +411,9 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			if err == nil && m.Profile == nil {
 				err = errors.New("Keenetic connection is unavailable")
+			}
+			if err == nil && (m.native.Enabled || len(m.native.Owned) != 0 || m.native.Pending != nil) {
+				err = errors.New("disable Keenetic DNS integration before connecting a client")
 			}
 			if err == nil {
 				err = m.Profile.Connect(r.Context(), body.MAC, m.applied.Service.Listen, body.Persist)

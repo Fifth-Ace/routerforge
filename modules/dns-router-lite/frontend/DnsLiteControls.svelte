@@ -40,7 +40,12 @@
   <button type="button" class="button" id="gatePreflight" disabled={busy || controls.preflightDisabled} onclick={() => send('gate-preflight')}>{controls.preflightLabel || 'Проверить готовность'}</button>
   <button type="button" class="button primary" id="gateEnable" disabled={busy || controls.gateEnableDisabled} onclick={() => send('gate-enable')}>{rfUi("Включить для LAN","Enable for LAN")}</button>
   <button type="button" class="button danger" id="gateDisable" disabled={busy || controls.gateDisableDisabled} onclick={() => send('gate-disable')}>{rfUi("Вернуть штатный DNS","Restore Keenetic DNS")}</button>
-  <small class="muted">{rfUi("Для доменных маршрутов KeeneticOS через VPN используйте штатный DNS. Перехват LAN может нарушить эти маршруты.","Use Keenetic DNS for KeeneticOS domain routes over VPN. LAN interception can disrupt these routes.")}</small>
+  <button type="button" class="button" disabled={busy || controls.nativeEnableDisabled} onclick={() => send('native-enable')}>{controls.nativeEnabled ? rfUi("Синхронизировать списки","Sync domain lists") : rfUi("Интеграция KeeneticOS","KeeneticOS integration")}</button>
+  {#if controls.nativeEnabled || controls.nativeOwned}
+    <button type="button" class="button" disabled={busy} onclick={() => send('native-disable')}>{rfUi("Отключить интеграцию","Disable integration")}</button>
+  {/if}
+  {#if controls.nativeError}<small role="status">{controls.nativeError}</small>{/if}
+  <small class="muted">{rfUi("Интеграция передаёт RouterForge только домены из списков. Остальные запросы обслуживает Keenetic. Прямой перехват LAN может нарушить доменные VPN-маршруты.","Integration forwards listed domains to RouterForge. Keenetic handles all other queries. Direct LAN interception can disrupt domain-based VPN routes.")}</small>
 </div>
 <div use:portal={'rf-lite-service-actions-slot'} class="actions">
   <button type="button" class="button" id="verifyButton" disabled={busy} onclick={() => send('verify')}>{rfUi("Проверить DNS","Test DNS")}</button>

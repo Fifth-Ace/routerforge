@@ -21,8 +21,13 @@ func (m *Manager) loadIntent() error {
 	if err != nil {
 		return err
 	}
+	native, err := m.loadNativeMode()
+	if err != nil {
+		return err
+	}
 	m.mu.Lock()
 	m.intent = s
+	m.native = native
 	m.journalDepth = m.loadJournalDepth()
 	m.intentLoaded = true
 	m.mu.Unlock()
@@ -64,6 +69,9 @@ func (m *Manager) Resume() (err error) {
 	m.maintenance = false
 	m.mu.Unlock()
 	if !s.ServiceEnabled {
+		if err := m.reconcileNative(dr.Config{}); err != nil {
+			return err
+		}
 		if m.Gate != nil {
 			return m.Gate.Close()
 		}
@@ -77,6 +85,12 @@ func (m *Manager) Resume() (err error) {
 		return err
 	}
 	if err = atomicFile(m.snapshotPath(), dr.ExportContent(c)); err != nil {
+		return err
+	}
+	if s.InterceptionEnabled && m.native.Enabled {
+		return errors.New("conflicting saved DNS modes; choose one mode explicitly")
+	}
+	if err = m.reconcileNative(c); err != nil {
 		return err
 	}
 	if m.Gate != nil {
@@ -110,6 +124,9 @@ func (m *Manager) start(c dr.Config, rev string, persist bool) error {
 		return err
 	}
 	eng.traceDepth = journalDepth(depth)
+	m.mu.Lock()
+	eng.nativeIngress.Store(m.native.Enabled || len(m.native.Owned) != 0 || m.native.Pending != nil)
+	m.mu.Unlock()
 	m.mu.Lock()
 	directory := m.Devices
 	m.mu.Unlock()
@@ -179,6 +196,9 @@ func (m *Manager) closeEngine() error {
 func (m *Manager) Close() error {
 	m.operations.Lock()
 	defer m.operations.Unlock()
+	if err := m.reconcileNative(dr.Config{}); err != nil {
+		return err
+	}
 	if m.Gate != nil {
 		if err := m.Gate.Close(); err != nil {
 			return err
@@ -206,11 +226,20 @@ func (m *Manager) control(op, expected string) error {
 	old := m.applied
 	oldRev := m.revision
 	running := m.engine != nil
+	nativeEnabled := m.native.Enabled
 	m.mu.Unlock()
 	switch op {
 	case "start":
-		return m.start(c, rev, true)
+		if err = m.start(c, rev, true); err != nil {
+			return err
+		}
+		return m.reconcileNative(c)
 	case "stop":
+		if nativeEnabled || m.native.Pending != nil || len(m.native.Owned) != 0 {
+			if err = m.setNativeMode(false, dr.Config{}); err != nil {
+				return err
+			}
+		}
 		s.ServiceEnabled = false
 		s.InterceptionEnabled = false
 		s.Consent = ""
@@ -241,6 +270,9 @@ func (m *Manager) control(op, expected string) error {
 		}
 		return nil
 	case "maintenance":
+		if err = m.reconcileNative(dr.Config{}); err != nil {
+			return err
+		}
 		m.mu.Lock()
 		m.maintenance = true
 		m.mu.Unlock()
@@ -263,7 +295,10 @@ func (m *Manager) control(op, expected string) error {
 		return err
 	case "apply":
 		if !running {
-			return m.start(c, rev, true)
+			if err = m.start(c, rev, true); err != nil {
+				return err
+			}
+			return m.reconcileNative(c)
 		}
 		if m.Profile != nil && m.Profile.Connected() && (c.Service == nil || c.Service.Listen != old.Service.Listen) {
 			return errors.New("disconnect client profile before changing listener")
@@ -273,6 +308,14 @@ func (m *Manager) control(op, expected string) error {
 			return e
 		}
 		staged.closeServers()
+		if nativeEnabled {
+			if _, e = nativeZonesForConfig(c); e != nil {
+				return e
+			}
+		}
+		if e = m.reconcileNative(dr.Config{}); e != nil {
+			return e
+		}
 		if m.Gate != nil {
 			if e = m.Gate.Close(); e != nil {
 				return e
@@ -284,6 +327,9 @@ func (m *Manager) control(op, expected string) error {
 		if e = m.start(c, rev, true); e != nil {
 			if restore := m.start(old, oldRev, false); restore != nil {
 				return fmt.Errorf("apply failed: %v; restore failed: %w", e, restore)
+			}
+			if restore := m.reconcileNative(old); restore != nil {
+				return fmt.Errorf("DNS restored; Keenetic DNS synchronization failed: %w", restore)
 			}
 			if m.Gate != nil && s.InterceptionEnabled {
 				ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -302,7 +348,7 @@ func (m *Manager) control(op, expected string) error {
 				return fmt.Errorf("DNS applied; Gate recovery pending: %w", err)
 			}
 		}
-		return nil
+		return m.reconcileNative(c)
 	default:
 		return errors.New("unknown service operation")
 	}
@@ -324,6 +370,9 @@ func (m *Manager) gateControl(ctx context.Context, op, expected string) error {
 	m.mu.Unlock()
 	if g == nil {
 		return errors.New("DNS controller unavailable")
+	}
+	if op == "native-disable" {
+		return m.setNativeMode(false, dr.Config{})
 	}
 	if op == "disable" {
 		s.InterceptionEnabled = false
@@ -364,6 +413,9 @@ func (m *Manager) gateControl(ctx context.Context, op, expected string) error {
 	case "preflight":
 		return g.Preflight(ctx, applied.Service.Listen)
 	case "enable":
+		if err := m.setNativeMode(false, dr.Config{}); err != nil {
+			return err
+		}
 		if err := g.Enable(ctx, applied.Service.Listen); err != nil {
 			return err
 		}
@@ -374,6 +426,20 @@ func (m *Manager) gateControl(ctx context.Context, op, expected string) error {
 			return err
 		}
 		return nil
+	case "native-enable":
+		if _, err := nativeZonesForConfig(applied); err != nil {
+			return err
+		}
+		if s.InterceptionEnabled || g.Status()["desired"] == true {
+			if err := g.Disable(ctx); err != nil {
+				return err
+			}
+			s.InterceptionEnabled, s.Consent = false, ""
+			if err := m.saveIntent(s); err != nil {
+				return err
+			}
+		}
+		return m.setNativeMode(true, applied)
 	default:
 		return errors.New("invalid controller operation")
 	}

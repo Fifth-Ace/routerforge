@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	dr "github.com/Fifth-Ace/routerforge/modules/dns-router-runtime"
 )
 
 // A listener can fail while the management process remains alive. Supervision
@@ -19,6 +21,8 @@ func (m *Manager) controllerTick(ctx context.Context) (err error) {
 	eng := m.engine
 	maintenance := m.maintenance
 	attempts := m.recoveryAttempts
+	nativeEnabled := m.native.Enabled
+	retryNative := nativeEnabled && m.nativeError != "" && m.nativeRetries < 4
 	m.mu.Unlock()
 	if !s.ServiceEnabled || maintenance || attempts >= 3 {
 		return nil
@@ -41,12 +45,19 @@ func (m *Manager) controllerTick(ctx context.Context) (err error) {
 			failure = eng.GateReady(ctx, eng.cfg.Service.Listen, plan)
 		}
 		if failure == nil {
+			if retryNative {
+				_ = m.reconcileNativeContext(ctx, eng.cfg)
+			}
 			return nil
 		}
 	} else {
 		failure = errors.New("applied listener is not running")
 	}
-	if m.Gate != nil {
+	if nativeEnabled {
+		if err := m.reconcileNativeContext(ctx, dr.Config{}); err != nil {
+			return err
+		}
+	} else if m.Gate != nil {
 		if e := m.Gate.Quiesce(ctx); e != nil {
 			return fmt.Errorf("engine failed: %v; DNS deactivation blocked: %w", failure, e)
 		}
@@ -66,6 +77,9 @@ func (m *Manager) controllerTick(ctx context.Context) (err error) {
 		if err = m.Gate.Restore(ctx, c.Service.Listen); err != nil {
 			return err
 		}
+	}
+	if nativeEnabled {
+		_ = m.reconcileNativeContext(ctx, c)
 	}
 	m.mu.Lock()
 	m.recoveryAttempts = 0

@@ -25,6 +25,7 @@ import (
 )
 
 type Trace struct {
+	Ingress          string    `json:"ingress,omitempty"`
 	DeviceMAC        string    `json:"device_mac,omitempty"`
 	DeviceName       string    `json:"device_name,omitempty"`
 	IdentitySource   string    `json:"identity_source,omitempty"`
@@ -61,20 +62,21 @@ type clientRoute struct {
 type Factory func(dr.Upstream) (upstream.Upstream, error)
 
 type Engine struct {
-	proxy        *proxy.Proxy
-	policy       *dr.Engine
-	cfg          dr.Config
-	servers      map[string]upstream.Upstream
-	local        upstream.Upstream
-	localRecords *localRecordsP35
-	allowed      []*net.IPNet
-	mu           sync.Mutex
-	traces       []Trace
-	traceNext    int
-	traceDepth   int
-	readiness    []Trace
-	listenV6     bool
-	directory    atomic.Pointer[DeviceDirectory]
+	proxy         *proxy.Proxy
+	policy        *dr.Engine
+	cfg           dr.Config
+	servers       map[string]upstream.Upstream
+	local         upstream.Upstream
+	localRecords  *localRecordsP35
+	allowed       []*net.IPNet
+	mu            sync.Mutex
+	traces        []Trace
+	traceNext     int
+	traceDepth    int
+	nativeIngress atomic.Bool
+	readiness     []Trace
+	listenV6      bool
+	directory     atomic.Pointer[DeviceDirectory]
 	// Optional injected identity provider, fixed before Start; production uses directory.
 	identify         func(string) DeviceIdentity
 	health           *UpstreamHealthTracker
@@ -363,6 +365,12 @@ func (e *Engine) closeServers() {
 	}
 }
 func (e *Engine) addTrace(t Trace) {
+	if !t.Internal && e.fromNativeProxy(t.Client) {
+		t.Ingress = "keenetic-dns-proxy"
+		t.DeviceMAC, t.DeviceName, t.DeviceGroup = "", "", ""
+		t.IdentitySource = "keenetic-dns-proxy"
+		t.IdentityReason = "original client is not visible"
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if t.Internal {
@@ -381,6 +389,15 @@ func (e *Engine) addTrace(t Trace) {
 	if e.health != nil {
 		e.health.Observe(t)
 	}
+}
+
+func (e *Engine) fromNativeProxy(client string) bool {
+	if !e.nativeIngress.Load() || e.cfg.Service == nil {
+		return false
+	}
+	host, _, _ := net.SplitHostPort(e.cfg.Service.Listen)
+	ip := net.ParseIP(client)
+	return ip != nil && (ip.IsLoopback() || ip.Equal(net.ParseIP(host)))
 }
 func (e *Engine) Traces(name string) []Trace {
 	e.mu.Lock()
@@ -467,6 +484,9 @@ func (e *Engine) handle(ctx context.Context, p *proxy.Proxy, d *proxy.DNSContext
 	identity := e.directory.Load().Resolve(d.Addr.Addr().String())
 	if e.identify != nil {
 		identity = e.identify(d.Addr.Addr().String())
+	}
+	if e.fromNativeProxy(d.Addr.Addr().String()) {
+		identity = DeviceIdentity{IP: d.Addr.Addr().String(), Source: "keenetic-dns-proxy"}
 	}
 	if !identity.Trusted {
 		identity.MAC = ""

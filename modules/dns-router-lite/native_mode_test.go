@@ -254,7 +254,7 @@ func TestKeeneticScopedStatusRequiresVerifiedInventory(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(engine.closeServers)
-	fixture := &nativeFixture{}
+	fixture := &nativeFixture{rows: []map[string]any{}}
 	m := &Manager{Path: filepath.Join(t.TempDir(), "dns.json"), nativeExecutor: fixture, engine: engine, applied: cfg,
 		native: nativeMode{Enabled: true}}
 	const listen = "192.168.10.1:55358"
@@ -271,7 +271,7 @@ func TestKeeneticScopedStatusRequiresVerifiedInventory(t *testing.T) {
 	m.checkNativeInventory(context.Background())
 	m.nativeUncovered = 1
 	assertState("partial", "keenetic-scoped")
-	fixture.rows = nil // inventory drift without a DNS service restart
+	fixture.rows = fixture.rows[:0] // inventory drift without a DNS service restart
 	m.checkNativeInventory(context.Background())
 	assertState("degraded", "unverified")
 	if len(fixture.writes) != 1 {

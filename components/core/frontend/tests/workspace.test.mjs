@@ -91,10 +91,13 @@ test('independent widgets round trip across existing layout and keep disconnecte
   const volumes=localVolumes({
     mounts:[
       {device:'/dev/sda1',uuid:'usb',mount:'/tmp/mnt/drive',total_bytes:100,used_bytes:20},
-      {device:'/dev/sda1',uuid:'usb',mount:'/opt',total_bytes:100,used_bytes:20}
+      {device:'/dev/sda1',uuid:'usb',mount:'/opt',total_bytes:100,used_bytes:20,
+       disk_model:'WDC WD5000LPLX-08ZNTT0',disk_temperature:{celsius:46},disk_temperature_status:'fresh'}
     ]
   });
   assert.deepEqual(volumes.map(row=>row.id),['uuid:usb']);
+  assert.equal(volumes[0].temperature,46);
+  assert.equal(volumes[0].model,'WDC WD5000LPLX-08ZNTT0');
   assert.equal(selectVolumes(first,volumes).length,1);
   assert.deepEqual(selectVolumes(second,volumes).map(row=>!!row.unavailable),[false,true]);
 });

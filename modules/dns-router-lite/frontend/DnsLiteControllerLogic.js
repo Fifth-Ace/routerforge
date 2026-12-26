@@ -491,7 +491,7 @@ if(page==='logs')refreshLogs().catch(e=>show('Журнал: '+e.message,'bad'));
         presentation.clientState=connection.state==='connected'?connection.mac:connection.state==='disconnected'?rfUi('Не подключён',"Not connected"):connection.state;
         ui.controlView.connectDisabled=!active||!same||connection.state!=='disconnected';ui.controlView.disconnectDisabled=connection.state==='disconnected';ui.controlView.stopDisabled=!active;
         showRoutingHint(s);
-        presentation.metricRequests=s.requests??0;presentation.metricCache=s.cache_hits??0;presentation.metricErrors=s.failures??0;presentation.metricRunning=active?rfUi('Работает',"Running"):'Выкл.';
+        presentation.metricRequests=s.requests??0;presentation.logCounter=s.requests??0;presentation.metricCache=s.cache_hits??0;presentation.metricErrors=s.failures??0;presentation.metricRunning=active?rfUi('Работает',"Running"):'Выкл.';
         syncLiveBadge();
         p21Render();
         return s;
@@ -504,19 +504,27 @@ if(page==='logs')refreshLogs().catch(e=>show('Журнал: '+e.message,'bad'));
       }
       function formatTime(s){try{return new Date(s).toLocaleTimeString('ru-RU',{hour12:false})}catch(_){return s}}
       const qtypeName=n=>({1:'A',28:'AAAA',15:'MX',16:'TXT',5:'CNAME',12:'PTR',33:'SRV',65:'HTTPS',64:'SVCB',255:'ANY'}[n]||'TYPE '+(n??'—'));
+      let journal = {page:0,page_size:50,depth:128,stored:0,matched:0,requests:0};
+      let journalPage = 0, journalRequest = 0;
       function renderLogs(){
         const rows=(state.logPaused?state.frozenLogs:state.logs);
         const criteria=ui.logCriteria;
         ui.logView={rows:rows.map(t=>({...t})),upstreams:state.config.upstreams.map(u=>({...u})),
           paused:state.logPaused,updated:presentation.logUpdated,error:state.lastLogError,
-          filter:criteria.filter,type:criteria.type,errorsOnly:criteria.errorsOnly};
-        presentation.logCounter=state.logs.length;
-        presentation.logVisible=visibleLiteLogs(rows,criteria,state.config.upstreams).length+' / '+state.logs.length;
+          ...journal, ...(state.logPaused ? criteria : {})};
+        presentation.logCounter=Number(journal.requests ?? state.status?.requests ?? 0);
+        presentation.logVisible=visibleLiteLogs(rows,state.logPaused ? criteria : {},state.config.upstreams).length+' / '+journal.matched;
         syncLiveBadge();
       }
       async function refreshLogs(){
         if(state.logPaused)return;
-        const t=await api('service/traces');state.logs=Array.isArray(t.traces)?t.traces.slice(-128):[];
+        const request=++journalRequest;
+        const criteria=ui.logCriteria;
+        const query=new URLSearchParams({page:String(journalPage),filter:criteria.filter,type:criteria.type,errors:criteria.errorsOnly?'1':'0'});
+        const {traces,...page}=await api('service/journal',{query});
+        if(request!==journalRequest || state.logPaused || disposed)return;
+        state.logs=Array.isArray(traces)?traces:[];
+        journal=page;
         presentation.logUpdated=rfUi('Обновлено ',"Updated")+new Date().toLocaleTimeString('ru-RU',{hour12:false});
         renderLogs();
       }
@@ -587,7 +595,9 @@ if(page==='logs')refreshLogs().catch(e=>show('Журнал: '+e.message,'bad'));
         'connect':(data)=>task(async()=>{const mac=String(data?.mac||'').trim(),persist=Boolean(data?.persist);if(!/^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(mac))throw Error(rfUi('Укажи MAC в формате 02:11:22:33:44:55',"Enter MAC as 02:11:22:33:44:55"));if(!confirm(rfUi('Назначить DNS Router устройству ',"Assign DNS Router to device")+mac+'?'+(persist?rfUi(' Keenetic сохранит общую конфигурацию.',"Keenetic will save the system-wide configuration."):'')))return;await serviceCommand('connect',{mac,persist});show(rfUi('Устройство подключено. Открой журнал, затем попробуй открыть сайт на устройстве.',"Device connected. Open the log, then try visiting a site on the device."),'good');}),
         'disconnect':()=>task(async()=>{if(!confirm(rfUi('Вернуть прежний DNS выбранного устройства?',"Restore the selected device's previous DNS?")))return;await serviceCommand('disconnect',{operation:'disconnect'});show(rfUi('Прежний DNS восстановлен.',"Previous DNS restored."),'good');}),
         'log-refresh':()=>task(async()=>{await refreshStatus();await refreshLogs();}),
-        'log-filter':(criteria)=>{ui.logCriteria={filter:String(criteria?.filter||''),type:String(criteria?.type||''),errorsOnly:Boolean(criteria?.errorsOnly)};renderLogs();},
+        'log-filter':(criteria)=>{ui.logCriteria={filter:String(criteria?.filter||''),type:String(criteria?.type||''),errorsOnly:Boolean(criteria?.errorsOnly)};journalPage=0;if(state.logPaused){renderLogs();return;}refreshLogs().catch(e=>show(e.message,'bad'));},
+        'log-page':(delta)=>{journalPage=Math.max(0,journalPage+delta);refreshLogs().catch(e=>show(e.message,'bad'));},
+        'log-depth':(depth)=>task(async()=>{await serviceCommand('journal',{depth});journalPage=0;await refreshLogs();}),
         'log-pause':()=>{if(!state.logPaused){state.frozenLogs=state.logs.slice();state.logPaused=true;renderLogs();}else{state.logPaused=false;state.frozenLogs=[];refreshLogs().catch(e=>show(rfUi('Журнал: ',"Log:")+e.message,'bad'));}},
         'log-copy':()=>{const lines=(state.logPaused?state.frozenLogs:state.logs).map(t=>[t.time,t.client,t.name,qtypeName(t.type),traceEndpoint(t,'assigned'),traceEndpoint(t,'used'),t.transport,t.rcode,t.success?'PASS':'FAIL',t.latency_ms].join('\t')).join('\n');if(navigator.clipboard?.writeText)navigator.clipboard.writeText(lines).then(()=>show('Журнал скопирован.','good')).catch(()=>show('Не удалось скопировать журнал.','bad'));else show('Копирование недоступно в этом браузере.','bad');}
       };

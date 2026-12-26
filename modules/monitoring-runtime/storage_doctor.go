@@ -190,6 +190,9 @@ func doctorSnapshot(now time.Time) doctorView {
 			continue
 		}
 		entry := doctorDisk{ID: doctorDiskID(d.Name), Device: d.Path, Model: d.Model, Vendor: d.Vendor, Transport: d.Transport, SizeBytes: d.SizeBytes, Removable: d.Removable, ReadOnly: d.ReadOnly, Mounts: []doctorMount{}, Partitions: []string{}}
+		if smart, ok := doctorLatestSMART(doctorSmartIdentity(d.Name)); ok && smart.Model != "" {
+			entry.Model = smart.Model
+		}
 		partitionSet := map[string]bool{}
 		for _, m := range mountMap {
 			if !doctorParent(d.Name, m.Device) {
@@ -293,6 +296,8 @@ type doctorSmartResult struct {
 	Health       string            `json:"health"`
 	Note         string            `json:"note,omitempty"`
 	Model        string            `json:"model,omitempty"`
+	Serial       string            `json:"serial,omitempty"`
+	WWN          string            `json:"wwn,omitempty"`
 	Temperature  *float64          `json:"temperature_c,omitempty"`
 	PowerHours   *int64            `json:"power_hours,omitempty"`
 	Attributes   []doctorSmartAttr `json:"attributes"`
@@ -321,6 +326,11 @@ func doctorSmartIdentity(name string) string {
 	}
 	for _, d := range userBlockDevices(readAllBlockDevices(nil)) {
 		if d.Name == name {
+			if sequence, err := os.ReadFile(filepath.Join("/sys/block", name, "diskseq")); err == nil {
+				if n, err := strconv.ParseUint(strings.TrimSpace(string(sequence)), 10, 64); err == nil && n > 0 {
+					return fmt.Sprintf("attached:%d:%s", n, doctorSmartFallbackIdentity(d))
+				}
+			}
 			return doctorSmartFallbackIdentity(d)
 		}
 	}
@@ -328,7 +338,25 @@ func doctorSmartIdentity(name string) string {
 }
 
 // Hardware-weak identities never reuse SMART cache across requests.
-func doctorSmartCacheAllowed(identity string) bool { return strings.HasPrefix(identity, "hw:") }
+func doctorSmartCacheAllowed(identity string) bool {
+	return strings.HasPrefix(identity, "hw:") || strings.HasPrefix(identity, "attached:")
+}
+
+func doctorSATFallback(driver, transport, status string) bool {
+	return driver == "auto" && transport == "usb" && status == "unsupported"
+}
+
+func doctorLatestSMART(identity string) (doctorSmartResult, bool) {
+	doctorSmartState.Lock()
+	defer doctorSmartState.Unlock()
+	var latest doctorSmartResult
+	for _, entry := range doctorSmartState.cache {
+		if entry.Result.DiskIdentity == identity && entry.Result.CheckedAt.After(latest.CheckedAt) {
+			latest = entry.Result
+		}
+	}
+	return latest, !latest.CheckedAt.IsZero()
+}
 
 func doctorSmartAllowed(name string) bool {
 	if !doctorDeviceName.MatchString(name) {
@@ -372,15 +400,15 @@ func doctorSmartOutput(ctx context.Context, name, driver string) doctorSmartResu
 		doctorSmartState.Unlock()
 		return res
 	}
-	if doctorSmartState.active[key] {
+	if doctorSmartState.active[identity] {
 		doctorSmartState.Unlock()
 		res.Status = "busy"
 		res.Note = "SMART check is already running"
 		return res
 	}
-	doctorSmartState.active[key] = true
+	doctorSmartState.active[identity] = true
 	doctorSmartState.Unlock()
-	defer func() { doctorSmartState.Lock(); delete(doctorSmartState.active, key); doctorSmartState.Unlock() }()
+	defer func() { doctorSmartState.Lock(); delete(doctorSmartState.active, identity); doctorSmartState.Unlock() }()
 	probe, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	args := []string{"-j", "-a", "-n", "standby"}
@@ -418,6 +446,9 @@ func doctorSmartOutput(ctx context.Context, name, driver string) doctorSmartResu
 		if err != nil {
 			res.Note = "SMART information unavailable"
 		}
+		if strings.Contains(strings.ToLower(stderr.String()), "unknown usb bridge") {
+			res.Status = "unsupported"
+		}
 		return res
 	}
 	var raw struct {
@@ -430,7 +461,13 @@ func doctorSmartOutput(ctx context.Context, name, driver string) doctorSmartResu
 		Device struct {
 			ModelName string `json:"name"`
 		} `json:"device"`
-		ModelName   string `json:"model_name"`
+		ModelName string `json:"model_name"`
+		Serial    string `json:"serial_number"`
+		WWN       struct {
+			NAA uint64 `json:"naa"`
+			OUI uint64 `json:"oui"`
+			ID  uint64 `json:"id"`
+		} `json:"wwn"`
 		SmartStatus struct {
 			Passed *bool `json:"passed"`
 		} `json:"smart_status"`
@@ -451,6 +488,10 @@ func doctorSmartOutput(ctx context.Context, name, driver string) doctorSmartResu
 		return res
 	}
 	res.Model = raw.ModelName
+	res.Serial = raw.Serial
+	if raw.WWN.NAA > 0 && raw.WWN.OUI > 0 && raw.WWN.ID > 0 {
+		res.WWN = fmt.Sprintf("%x%06x%09x", raw.WWN.NAA, raw.WWN.OUI, raw.WWN.ID)
+	}
 	res.Temperature = raw.Temperature.Current
 	res.PowerHours = raw.PowerOnTime.Hours
 	res.Attributes = raw.ATA.Table
@@ -533,7 +574,7 @@ func doctorSmartOutput(ctx context.Context, name, driver string) doctorSmartResu
 		doctorSmartState.Lock()
 		now := time.Now()
 		for k, v := range doctorSmartState.cache {
-			if now.Sub(v.At) > 5*time.Minute {
+			if now.Sub(v.At) > 24*time.Hour {
 				delete(doctorSmartState.cache, k)
 			}
 		}
@@ -583,6 +624,9 @@ func (s *moduleServer) registerStorageDoctor(mux *http.ServeMux) {
 			return
 		}
 		result := doctorSmartOutput(r.Context(), name, driver)
+		if doctorSATFallback(driver, blockTransport(filepath.Join("/sys/block", name)), result.Status) {
+			result = doctorSmartOutput(r.Context(), name, "sat")
+		}
 		writeJSON(w, http.StatusOK, result)
 	}))
 }

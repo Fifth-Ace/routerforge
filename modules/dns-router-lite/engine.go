@@ -70,6 +70,8 @@ type Engine struct {
 	allowed      []*net.IPNet
 	mu           sync.Mutex
 	traces       []Trace
+	traceNext    int
+	traceDepth   int
 	readiness    []Trace
 	listenV6     bool
 	directory    atomic.Pointer[DeviceDirectory]
@@ -370,11 +372,12 @@ func (e *Engine) addTrace(t Trace) {
 		e.readiness = append(e.readiness, t)
 		return
 	}
-	if len(e.traces) == 128 {
-		copy(e.traces, e.traces[1:])
-		e.traces = e.traces[:127]
+	if len(e.traces) < journalDepth(e.traceDepth) {
+		e.traces = append(e.traces, t)
+	} else {
+		e.traces[e.traceNext] = t
+		e.traceNext = (e.traceNext + 1) % len(e.traces)
 	}
-	e.traces = append(e.traces, t)
 	if e.health != nil {
 		e.health.Observe(t)
 	}
@@ -383,7 +386,8 @@ func (e *Engine) Traces(name string) []Trace {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	out := []Trace{}
-	for _, t := range e.traces {
+	for i := range e.traces {
+		t := e.traces[(e.traceNext+i)%len(e.traces)]
 		if name == "" || strings.TrimSuffix(strings.ToLower(name), ".") == t.Name {
 			out = append(out, t)
 		}

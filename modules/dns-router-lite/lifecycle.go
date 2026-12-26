@@ -23,6 +23,7 @@ func (m *Manager) loadIntent() error {
 	}
 	m.mu.Lock()
 	m.intent = s
+	m.journalDepth = m.loadJournalDepth()
 	m.intentLoaded = true
 	m.mu.Unlock()
 	if m.Gate != nil {
@@ -92,6 +93,7 @@ func (m *Manager) start(c dr.Config, rev string, persist bool) error {
 	m.mu.Lock()
 	running := m.engine != nil
 	previous := m.intent
+	depth := m.journalDepth
 	m.mu.Unlock()
 	if running {
 		return errors.New("DNS service already running")
@@ -107,6 +109,7 @@ func (m *Manager) start(c dr.Config, rev string, persist bool) error {
 	if err != nil {
 		return err
 	}
+	eng.traceDepth = journalDepth(depth)
 	m.mu.Lock()
 	directory := m.Devices
 	m.mu.Unlock()

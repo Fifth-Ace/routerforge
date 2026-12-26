@@ -40,6 +40,7 @@
   <button type="button" class="button" id="gatePreflight" disabled={busy || controls.preflightDisabled} onclick={() => send('gate-preflight')}>{controls.preflightLabel || 'Проверить готовность'}</button>
   <button type="button" class="button primary" id="gateEnable" disabled={busy || controls.gateEnableDisabled} onclick={() => send('gate-enable')}>{rfUi("Включить для LAN","Enable for LAN")}</button>
   <button type="button" class="button danger" id="gateDisable" disabled={busy || controls.gateDisableDisabled} onclick={() => send('gate-disable')}>{rfUi("Вернуть штатный DNS","Restore Keenetic DNS")}</button>
+  <small class="muted">{rfUi("Для доменных маршрутов KeeneticOS через VPN используйте штатный DNS. Перехват LAN может нарушить эти маршруты.","Use Keenetic DNS for KeeneticOS domain routes over VPN. LAN interception can disrupt these routes.")}</small>
 </div>
 <div use:portal={'rf-lite-service-actions-slot'} class="actions">
   <button type="button" class="button" id="verifyButton" disabled={busy} onclick={() => send('verify')}>{rfUi("Проверить DNS","Test DNS")}</button>
@@ -109,6 +110,14 @@
   <label class="check"><input type="checkbox" id="onlyErrors" bind:checked={logErrors} onchange={event=>{if(event.currentTarget.id==='onlyErrors')logErrors=event.currentTarget.checked;else logType=event.currentTarget.value;notifyFilter();}}/> {rfUi("Ошибки и отказы","Errors and failures")}</label>
   <label class="field log-type-field"><span>{rfUi("Тип","Type")}</span><select id="logType" bind:value={logType} onchange={event=>{if(event.currentTarget.id==='onlyErrors')logErrors=event.currentTarget.checked;else logType=event.currentTarget.value;notifyFilter();}}><option value="">{rfUi("Все типы","All types")}</option><option>A</option><option>AAAA</option><option>HTTPS</option><option>TXT</option><option>PTR</option><option>MX</option><option>ANY</option></select></label>
   <span id="logVisible" class="counter">{logVisible}</span>
+  <span class="muted">{rfUi('Сохранено','Stored')} {logView.stored ?? 0}</span>
+  <label class="field"><span>{rfUi('Глубина журнала','Journal depth')}</span>
+    <select value={logView.depth ?? 128} disabled={logView.paused || busy} onchange={event=>send('log-depth',Number(event.currentTarget.value))}>
+      {#each [128,256,512,1024] as depth}<option value={depth}>{depth}</option>{/each}
+    </select>
+  </label>
+  <button type="button" class="button" disabled={logView.paused || !logView.page} onclick={()=>send('log-page',-1)}>{rfUi('Назад','Previous')}</button>
+  <button type="button" class="button" disabled={logView.paused || !((logView.page+1)*logView.page_size<logView.matched)} onclick={()=>send('log-page',1)}>{rfUi('Далее','Next')}</button>
   <button type="button" class="button" id="logPause" onclick={() => send('log-pause')}>{logView.paused ? '▶ Продолжить' : '⏸ Пауза'}</button>
   <button type="button" class="button" id="refreshLogs" onclick={() => send('log-refresh')}>{rfUi("↻ Обновить","↻ Refresh")}</button>
   <button type="button" class="button" id="copyLogs" onclick={() => send('log-copy')}>{rfUi("Копировать","Copy")}</button>

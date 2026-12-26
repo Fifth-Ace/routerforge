@@ -86,3 +86,16 @@ func TestDoctorKernelEventsDeterministicWithinBoot(t *testing.T) {
 		t.Fatal("unexpected ID namespace")
 	}
 }
+
+func TestDoctorTemperatureHistoryFollowsRenamedDisk(t *testing.T) {
+	doc := doctorHistoryDocument{
+		DiskIdentities: map[string]string{"/dev/sda": "hw:wd"},
+		Temperatures:   map[string][]doctorTemperaturePoint{"/dev/sda": {{Celsius: 46}}},
+	}
+	if !doctorHistoryRebindDisk(&doc, "/dev/sdb", "hw:wd", map[string]string{"/dev/sdb": "hw:wd"}) {
+		t.Fatal("rename was not recorded")
+	}
+	if got := doc.Temperatures["/dev/sdb"]; len(got) != 1 || got[0].Celsius != 46 || len(doc.Temperatures["/dev/sda"]) != 0 {
+		t.Fatalf("history did not follow the identified disk: %+v", doc.Temperatures)
+	}
+}

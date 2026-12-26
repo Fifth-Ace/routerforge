@@ -212,6 +212,24 @@ func doctorKernelRead(now time.Time) ([]doctorHealthEvent, bool) {
 }
 
 func doctorTemperatureForDisk(name string, now time.Time) (doctorTemperatureReading, bool) {
+	smart, ok := doctorLatestSMART(doctorSmartIdentity(name))
+	if ok && now.Sub(smart.CheckedAt) <= 5*time.Minute {
+		if smart.Status == "asleep" {
+			return doctorTemperatureReading{}, false
+		}
+		if smart.Status == "available" && smart.Temperature != nil {
+			if temp, valid := normalizeTemperature(*smart.Temperature); valid {
+				return doctorTemperatureReading{Celsius: temp, At: smart.CheckedAt, Source: "SMART"}, true
+			}
+		}
+	}
+	base := filepath.Join("/sys/block", name)
+	// Some hwmon drivers obtain temperatures by issuing a command to the disk.
+	// An unclassified USB bridge is treated as potentially rotational.
+	rotational := readTrimmed(filepath.Join(base, "queue/rotational"))
+	if rotational == "1" || blockTransport(base) == "usb" {
+		return doctorTemperatureReading{}, false
+	}
 	paths := []string{
 		"/sys/block/" + name + "/device/hwmon/hwmon*/temp*_input",
 		"/sys/block/" + name + "/device/device/hwmon/hwmon*/temp*_input",
@@ -224,16 +242,6 @@ func doctorTemperatureForDisk(name string, now time.Time) (doctorTemperatureRead
 			if ok {
 				return doctorTemperatureReading{Celsius: temp, At: now, Source: "hwmon"}, true
 			}
-		}
-	}
-	doctorSmartState.Lock()
-	defer doctorSmartState.Unlock()
-	for key, cached := range doctorSmartState.cache {
-		if !strings.HasPrefix(key, doctorSmartIdentity(name)+"/") || now.Sub(cached.At) > 5*time.Minute {
-			continue
-		}
-		if cached.Result.Status == "available" && cached.Result.Temperature != nil {
-			return doctorTemperatureReading{Celsius: *cached.Result.Temperature, At: cached.At, Source: "SMART (manual)"}, true
 		}
 	}
 	return doctorTemperatureReading{}, false
@@ -261,6 +269,39 @@ func doctorHistoryBindDiskIdentity(doc *doctorHistoryDocument, device, identity 
 	return true
 }
 
+// Transfer history after a hardware-identified disk changes its kernel name.
+// Simultaneous devices with the same reported ID are ambiguous.
+func doctorHistoryRebindDisk(doc *doctorHistoryDocument, device, identity string, connected map[string]string) bool {
+	if !strings.HasPrefix(identity, "hw:") || doc.DiskIdentities[device] == identity {
+		return doctorHistoryBindDiskIdentity(doc, device, identity)
+	}
+	old := ""
+	for candidate, known := range doc.DiskIdentities {
+		if known != identity || candidate == device {
+			continue
+		}
+		if _, present := connected[candidate]; present || old != "" {
+			return doctorHistoryBindDiskIdentity(doc, device, identity)
+		}
+		old = candidate
+	}
+	for candidate, current := range connected {
+		if candidate != device && current == identity {
+			return doctorHistoryBindDiskIdentity(doc, device, identity)
+		}
+	}
+	changed := doctorHistoryBindDiskIdentity(doc, device, identity)
+	if old != "" {
+		if points := doc.Temperatures[old]; len(points) > 0 {
+			doc.Temperatures[device] = points
+		}
+		delete(doc.Temperatures, old)
+		delete(doc.DiskIdentities, old)
+		delete(doc.Smart, "temp-state:"+old)
+	}
+	return changed
+}
+
 func doctorHistoryAugment(view *doctorView, now time.Time) {
 	doctorHistory.Lock()
 	doctorHistoryLoadLocked()
@@ -279,8 +320,10 @@ func doctorHistoryAugment(view *doctorView, now time.Time) {
 	observedMounts := append([]doctorIncident(nil), doctorTracker.events...)
 	doctorTracker.Unlock()
 	readings := make(map[string]doctorTemperatureReading, len(view.Disks))
+	connected := make(map[string]string, len(view.Disks))
 	for _, disk := range view.Disks {
 		name := strings.TrimPrefix(disk.Device, "/dev/")
+		connected[disk.Device] = doctorSmartIdentity(name)
 		if temp, ok := doctorTemperatureForDisk(name, now); ok {
 			readings[disk.Device] = temp
 		}
@@ -290,8 +333,7 @@ func doctorHistoryAugment(view *doctorView, now time.Time) {
 	doctorHistoryLoadLocked()
 	dirty := false
 	for _, disk := range view.Disks {
-		name := strings.TrimPrefix(disk.Device, "/dev/")
-		if doctorHistoryBindDiskIdentity(&doctorHistory.document, disk.Device, doctorSmartIdentity(name)) {
+		if doctorHistoryRebindDisk(&doctorHistory.document, disk.Device, connected[disk.Device], connected) {
 			delete(doctorHistory.lastReadings, disk.Device)
 			dirty = true
 		}

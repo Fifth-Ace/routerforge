@@ -27,18 +27,21 @@ type diskRate struct {
 }
 
 type storageMount struct {
-	Device         string  `json:"device"`
-	Mount          string  `json:"mount"`
-	FSType         string  `json:"fs_type"`
-	TotalBytes     uint64  `json:"total_bytes"`
-	FreeBytes      uint64  `json:"free_bytes"`
-	AvailableBytes uint64  `json:"available_bytes"`
-	UsedBytes      uint64  `json:"used_bytes"`
-	UsedPct        float64 `json:"used_pct"`
-	ReadBPS        float64 `json:"read_bps,omitempty"`
-	WriteBPS       float64 `json:"write_bps,omitempty"`
-	ReadOPS        float64 `json:"read_ops,omitempty"`
-	WriteOPS       float64 `json:"write_ops,omitempty"`
+	DiskModel             string                    `json:"disk_model,omitempty"`
+	DiskTemperature       *doctorTemperatureReading `json:"disk_temperature,omitempty"`
+	DiskTemperatureStatus string                    `json:"disk_temperature_status,omitempty"`
+	Device                string                    `json:"device"`
+	Mount                 string                    `json:"mount"`
+	FSType                string                    `json:"fs_type"`
+	TotalBytes            uint64                    `json:"total_bytes"`
+	FreeBytes             uint64                    `json:"free_bytes"`
+	AvailableBytes        uint64                    `json:"available_bytes"`
+	UsedBytes             uint64                    `json:"used_bytes"`
+	UsedPct               float64                   `json:"used_pct"`
+	ReadBPS               float64                   `json:"read_bps,omitempty"`
+	WriteBPS              float64                   `json:"write_bps,omitempty"`
+	ReadOPS               float64                   `json:"read_ops,omitempty"`
+	WriteOPS              float64                   `json:"write_ops,omitempty"`
 }
 
 type blockDevice struct {
@@ -133,6 +136,7 @@ func (s *moduleServer) registerStorage(mux *http.ServeMux) {
 		rates, sampled := s.storage.rateSnapshot()
 		allMounts := readAllMounts(rates)
 		allDisks := readAllBlockDevices(rates)
+		annotateStorageMounts(allMounts, userBlockDevices(allDisks), time.Now())
 		writeJSON(w, http.StatusOK, map[string]any{
 			"mounts":         userMounts(allMounts),
 			"system_mounts":  allMounts,
@@ -144,6 +148,41 @@ func (s *moduleServer) registerStorage(mux *http.ServeMux) {
 		})
 	}))
 	s.registerStorageDoctor(mux)
+}
+
+func annotateStorageMounts(mounts []storageMount, disks []blockDevice, now time.Time) {
+	for _, disk := range disks {
+		var matches []int
+		for i := range mounts {
+			if doctorParent(disk.Name, mounts[i].Device) {
+				matches = append(matches, i)
+			}
+		}
+		if len(matches) == 0 {
+			continue
+		}
+		model, status := disk.Model, "unavailable"
+		smart, exists := doctorLatestSMART(doctorSmartIdentity(disk.Name))
+		if exists {
+			if smart.Model != "" {
+				model = smart.Model
+			}
+			if smart.Status == "asleep" && now.Sub(smart.CheckedAt) <= 5*time.Minute {
+				status = "asleep"
+			} else if smart.Temperature != nil {
+				status = "stale"
+			}
+		}
+		var temperature *doctorTemperatureReading
+		if reading, ok := doctorTemperatureForDisk(disk.Name, now); ok {
+			temperature, status = &reading, "fresh"
+		}
+		for _, i := range matches {
+			mounts[i].DiskModel = model
+			mounts[i].DiskTemperature = temperature
+			mounts[i].DiskTemperatureStatus = status
+		}
+	}
 }
 
 func readDiskCounters() map[string]diskCounters {

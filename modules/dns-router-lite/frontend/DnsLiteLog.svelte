@@ -12,7 +12,7 @@
   let errorsOnly = $derived(Boolean(view.errorsOnly));
   let visible = $derived(visibleLiteLogs(rows,{filter,type,errorsOnly},upstreams));
   const endpoint=(trace,field)=>liteLogEndpoint(trace,field,upstreams);
-  const route = t => t.cache ? 'Кэш · локально' : t.used && t.used !== t.assigned ? `${endpoint(t,'assigned')} → ${endpoint(t,'used')}` : endpoint(t,'assigned');
+  const route = t => t.cache ? `${endpoint({...t, cache:false},'assigned')} → ${rfUi('Локальный кэш','Local cache')}` : t.used && t.used !== t.assigned ? `${endpoint(t,'assigned')} → ${endpoint(t,'used')}` : endpoint(t,'assigned');
   const response = t => t.rcode === 5 ? 'REFUSED' : t.rcode === 4 ? 'NOTIMP' : t.rcode === 3 ? 'NXDOMAIN' : t.success ? (t.rcode === 0 ? 'OK' : 'RCODE '+t.rcode) : t.rcode === -1 ? 'TIMEOUT / FAIL' : rfUi('Ошибка (RCODE ',"Error (RCODE")+t.rcode+')';
   const device = t => t.device_mac ? `${t.device_name || t.device_mac} · ${t.client || ''}` : rfUi(`Неизвестное устройство · ${t.client || '—'}`,`Unknown device · ${t.client || '—'}`);
   function when(value) {const dt=new Date(value);return Number.isFinite(dt.getTime()) ? dt.toLocaleTimeString('ru-RU',{hour12:false}) : '—';}
@@ -27,7 +27,7 @@
       <span title={[t.device_mac,t.identity_source,t.identity_reason,t.policy_layer,t.route_reason].filter(Boolean).join(' · ')}>{device(t)}</span>
       <span class="col-domain">{t.name || '—'}</span>
       <span>{qtype(t.type)}</span>
-      <span class="col-route" title={t.used ? 'Фактический DNS: '+endpoint(t,'used') : ''}>{route(t)}</span>
+      <span class="col-route" title={t.used ? rfUi('Фактический DNS','Actual DNS')+' · '+endpoint(t,'used') : ''}>{route(t)}{t.failure_fallback ? ' · '+rfUi('Резервный DNS','Fallback DNS') : ''}</span>
       <span class="col-result">{response(t)}</span>
       <span>{String(t.latency_ms ?? 0)} {rfUi("мс","ms")}</span>
     </div>

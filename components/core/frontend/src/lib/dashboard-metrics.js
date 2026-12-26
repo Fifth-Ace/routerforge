@@ -22,7 +22,9 @@ export function localVolumes(storage, opt) {
     const sampleIdentity = row.uuid || source || key;
     if (present.has(sampleIdentity) || volumes.has(key)) continue;
     const disk = { id: key, mountId:`mount:${row.mount}`, network, name: row.label || (row.mount === '/opt' ? 'Entware /opt' : row.mount),
-      total: row.total_bytes, used: row.used_bytes, free: row.available_bytes ?? row.free_bytes };
+      total: row.total_bytes, used: row.used_bytes, free: row.available_bytes ?? row.free_bytes,
+      ...(row.disk_model ? {model:row.disk_model} : {}),
+      ...(row.disk_temperature_status ? {temperature:row.disk_temperature?.celsius,temperatureStatus:row.disk_temperature_status} : {}) };
     if (!hasCapacity(disk)) continue;
     present.add(sampleIdentity);
     volumes.set(key, disk);

@@ -290,6 +290,9 @@
         {:else}
           <div class="rf-ws-meter" role="meter" aria-label={row.name} aria-valuenow={Math.round(100*row.used/row.total)} aria-valuemin={0} aria-valuemax={100}><span style:width={`${100*row.used/row.total}%`}></span></div>
           <small>{bytes(row.used)} / {bytes(row.total)} · {tr('Свободно','Free',en)} {bytes(row.free??row.total-row.used)}</small>
+          {#if row.model || row.temperatureStatus}
+            <small>{row.model || ''}{row.model && row.temperatureStatus ? ' · ' : ''}{#if row.temperatureStatus==='fresh' && Number.isFinite(row.temperature)}{row.temperature.toFixed(1)} °C{:else if row.temperatureStatus==='asleep'}{tr('Диск спит','Disk asleep',en)}{:else if row.temperatureStatus==='stale'}{tr('Температура устарела','Temperature stale',en)}{:else if row.temperatureStatus}{tr('Температура недоступна','Temperature unavailable',en)}{/if}</small>
+          {/if}
         {/if}
       </div>
     {:else}<small>{tr('Нет доступных накопителей','No available volumes',en)}</small>{/each}

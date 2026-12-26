@@ -30,7 +30,7 @@ export function createDnsLiteApi({fetchImpl, base = '../', timeoutMs = 15000} = 
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await Promise.race([
-        fetchImpl(base+path,{
+        fetchImpl(base+path+(options.query instanceof URLSearchParams ? '?'+options.query : ''),{
           cache:'no-store', credentials:'same-origin', ...options,
           headers, signal:controller.signal
         }),

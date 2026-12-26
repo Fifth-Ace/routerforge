@@ -6,6 +6,40 @@ import (
 	"time"
 )
 
+func TestDoctorAutoSATDoesNotRetrySleepingDisk(t *testing.T) {
+	if !doctorSATFallback("auto", "usb", "unsupported") {
+		t.Fatal("an unsupported USB transport should try SAT")
+	}
+	for _, status := range []string{"asleep", "busy", "unavailable", "available"} {
+		if doctorSATFallback("auto", "usb", status) {
+			t.Fatalf("unexpected second probe for %s", status)
+		}
+	}
+}
+
+func TestDoctorSMARTCacheFollowsHardwareIdentity(t *testing.T) {
+	id := "hw:wd-fixture"
+	key := id + "/sat"
+	now := time.Now()
+	temp := 46.0
+	doctorSmartState.Lock()
+	doctorSmartState.cache[key] = doctorSmartCache{At: now, Result: doctorSmartResult{
+		Device: "/dev/sda", DiskIdentity: id, Temperature: &temp, Model: "WDC WD5000LPLX-08ZNTT0", CheckedAt: now,
+	}}
+	doctorSmartState.Unlock()
+	t.Cleanup(func() {
+		doctorSmartState.Lock()
+		delete(doctorSmartState.cache, key)
+		doctorSmartState.Unlock()
+	})
+	if got, ok := doctorLatestSMART(id); !ok || *got.Temperature != 46 || got.Model != "WDC WD5000LPLX-08ZNTT0" {
+		t.Fatalf("lost shared SMART result: %+v", got)
+	}
+	if _, ok := doctorLatestSMART("hw:replacement"); ok {
+		t.Fatal("replacement inherited cached SMART")
+	}
+}
+
 func TestDoctorParentMapsOneDiskToMultipleMountpoints(t *testing.T) {
 	for _, tc := range []struct {
 		disk, partition string

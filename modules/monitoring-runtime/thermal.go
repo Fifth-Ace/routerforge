@@ -95,6 +95,19 @@ func collectThermalSensors(now time.Time) []thermalSensor {
 	}
 	// SMART is intentionally manual-only: never wake an idle drive from the 30s thermal poll.
 	// The storage provider reuses cached manual SMART data and device-addressed hwmon.
+	for _, disk := range userBlockDevices(readAllBlockDevices(nil)) {
+		if reading, ok := doctorTemperatureForDisk(disk.Name, now); ok {
+			identity := doctorSmartIdentity(disk.Name)
+			model := disk.Model
+			if smart, ok := doctorLatestSMART(identity); ok && smart.Model != "" {
+				model = smart.Model
+			}
+			if model == "" {
+				model = disk.Name
+			}
+			add(makeThermalSensor("disk:"+identity, model, "storage", reading.Source, reading.Celsius, reading.At))
+		}
+	}
 
 	sort.Slice(sensors, func(i, j int) bool {
 		if sensors[i].Category != sensors[j].Category {

@@ -20,13 +20,20 @@ function fixture(options={}){
   const dom=new JSDOM(html,{url:'https://routerforge.test/ui/index.html',runScripts:'outside-only',pretendToBeVisual:true,virtualConsole:vc});
   const w=dom.window;if(options.mode)w.localStorage.setItem('routerforge.dnsRouter.mode.v1',options.mode);w.confirm=typeof options.confirm==='function'?options.confirm:()=>true;w.scrollTo=()=>{};
   w.fetch=async(url,opts={})=>{
-    const p=new URL(url,w.location.href).pathname.replace(/^\/?ui\/\.\.\//,'').replace(/^\//,'');calls.push({path:p,opts});
+    const request=new URL(url,w.location.href);
+    const p=request.pathname.replace(/^\/?ui\/\.\.\//,'').replace(/^\//,'');calls.push({path:p,opts});
     let status=200,body={};
     if(p==='config'){
       if(opts.method==='PUT'){a.equal(opts.headers['If-Match'],'"'+revision+'"');config=JSON.parse(opts.body);revision='sha256:next';}
       body={config:structuredClone(config),revision};
     }else if(p==='service/status')body={mode:'independent-dns',...(lan?{lan_defaults:lan}:{}),active,applied_revision:active?revision:'',listen:config.service?.listen,default_upstream:config.service?.default_upstream,requests,denied_requests:denied,acl_denied_requests:aclDenied,protection_denied_requests:protectionDenied,cache_hits:0,failures:0,device_policies_active:Boolean(active&&applied?.advanced?.devices?.some(d=>d.target)),cache_mode:active&&applied?.advanced?.devices?.some(d=>d.target)?'disabled_for_device_policy_isolation':'shared_global_policy',connection,system_gate:gateOverride||{state:gateEnabled?'ACTIVE':'STOCK',active:gateEnabled,desired:gateEnabled,lease_seconds:60}};
-    else if(p==='service/traces')body={traces:active?(options.traces||[{name:'example.com',time:'2026-10-31T12:00:00Z',assigned:'old',used:'old',transport:'udp',rcode:0,success:true,latency_ms:5,type:1,cache:false}]):[]};
+    else if(p==='service/traces'||p==='service/journal'){
+      const traces=active?(options.traces||[{name:'example.com',time:'2026-10-31T12:00:00Z',assigned:'old',used:'old',transport:'udp',rcode:0,success:true,latency_ms:5,type:1,cache:false}]):[];
+      const {visibleLiteLogs}=await import('../frontend/DnsLiteLogModel.js');
+      const rows=visibleLiteLogs(traces,{filter:request.searchParams.get('filter'),type:request.searchParams.get('type'),errorsOnly:request.searchParams.get('errors')==='1'},config.upstreams);
+      const page=Number(request.searchParams.get('page')||0);
+      body={requests,depth:128,stored:traces.length,matched:rows.length,page,page_size:50,traces:rows.slice(page*50,(page+1)*50).reverse()};
+    }
     else if(p==='certificates/lookup'){a.equal(opts.headers['X-RouterForge-Action'],'certificate-lookup');const q=JSON.parse(opts.body);body={address:'8.8.8.8:443',selected_ip:'8.8.8.8',ips:['8.8.8.8'],certificate:{verified:true,pem:'-----BEGIN CERTIFICATE-----\ntest\n-----END CERTIFICATE-----\n',subject:'CN=dns.google',issuer:'Trusted CA',not_after:'2027-10-31',fingerprint_sha256:'ab',server_name:q.server_name}};}
     else if(p==='service/control'){a.equal(opts.headers['X-RouterForge-Action'],'service-control');const q=JSON.parse(opts.body);active=q.operation!=='stop';applied=active?structuredClone(config):null;body={ok:true};}
     else if(p==='service/gate/control'){const q=JSON.parse(opts.body);if(q.operation==='enable')gateEnabled=true;else if(q.operation==='disable'){gateEnabled=false;gateOverride=null;}else if(q.operation==='retry'){gateEnabled=true;gateOverride=null;}body={ok:true};}

@@ -25,6 +25,7 @@ type Manager struct {
 	operations       sync.Mutex
 	intent           Intent
 	intentLoaded     bool
+	journalDepth     int
 	maintenance      bool
 	recoveryAttempts int
 	Store            *dr.ConfigStore
@@ -336,6 +337,9 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		jsonResponse(w, 200, status)
 		return
+	case "/v1/service/journal":
+		m.serveJournal(w, r)
+		return
 	case "/v1/service/traces":
 		if r.Method != "GET" {
 			w.WriteHeader(405)
@@ -346,6 +350,9 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		traces := []Trace{}
 		if m.engine != nil {
 			traces = m.engine.Traces(r.URL.Query().Get("name"))
+		}
+		if len(traces) > defaultJournalDepth {
+			traces = traces[len(traces)-defaultJournalDepth:]
 		}
 		jsonResponse(w, 200, map[string]any{"traces": traces})
 		return

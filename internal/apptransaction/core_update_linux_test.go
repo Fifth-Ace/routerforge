@@ -86,8 +86,13 @@ exec sh "$1"`, "opkg-fixture", postinst)
 		children = append(children, pid)
 		for _, fd := range []int{3, 4} {
 			target, err := os.Readlink(fmt.Sprintf("/proc/%d/fd/%d", pid, fd))
-			if !errors.Is(err, os.ErrNotExist) {
-				t.Errorf("%s retained FD %d (%q): %v", name, fd, target, err)
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("%s: check FD %d: %v", name, fd, err)
+			}
+			// The dynamic loader can briefly reuse a closed descriptor number.
+			lock := strings.TrimSuffix(target, " (deleted)")
+			if lock == filepath.Join(lockDir, mutationLockName) || lock == opkgPath {
+				t.Errorf("%s retained package lock on FD %d (%q)", name, fd, target)
 			}
 		}
 	}

@@ -51,7 +51,7 @@ jobs:
 
       - name: Sign and validate feed
         env:
-          SOURCE_PATH: ${{ inputs.source_path }}
+          SOURCE_PATH: ${{ inputs.source_path || 'live-service/source.json' }}
         run: |
           set -euo pipefail
           test -f "$SOURCE_PATH"

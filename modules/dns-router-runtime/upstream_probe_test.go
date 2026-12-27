@@ -24,7 +24,7 @@ func TestProbeUpstreamReportsMeasuredFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := probeUpstream(context.Background(), f, Upstream{ID: "u", Transport: "udp", Address: "1.1.1.1:1"}, "example.com", 1)
-	if r.Measured || r.Error == "" {
+	if !r.Measured || r.Error == "" {
 		t.Fatalf("probe=%+v", r)
 	}
 }

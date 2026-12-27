@@ -329,7 +329,9 @@ func (a *API) Handler() http.Handler {
 			results = append(results, probeUpstream(ctx, forwarder, u, name, qtype))
 		}
 		typeName := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("type")))
-		if typeName == "" { typeName = "A" }
+		if typeName == "" {
+			typeName = "A"
+		}
 		respondJSON(w, http.StatusOK, map[string]any{"query": name, "type": typeName, "results": results, "measured": true})
 	})
 	// Runtime mutations are opt-in, revision-pinned, and affect loopback only.

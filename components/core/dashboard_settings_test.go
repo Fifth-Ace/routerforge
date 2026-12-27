@@ -44,3 +44,15 @@ func TestDashboardSettingsRoundTrip(t *testing.T) {
 		t.Fatalf("GET saved layout: %d %s", w.Code, w.Body)
 	}
 }
+
+func TestDashboardVolumeAliases(t *testing.T) {
+	raw := strings.Replace(dashboardFixture, `"volumes":`, `"volumeAliases":{"uuid:usb":" Фото ","mount:/":"  "},"volumes":`, 1)
+	doc, err := decodeDashboard(strings.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tile := doc.Spaces[0].Tiles[2]
+	if len(tile.VolumeAliases) != 1 || tile.VolumeAliases["uuid:usb"] != "Фото" || tile.Volumes[0] != "mount:/" || tile.Source != "server-a" {
+		t.Fatalf("unexpected storage tile: %#v", tile)
+	}
+}

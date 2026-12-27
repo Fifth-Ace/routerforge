@@ -38,6 +38,7 @@ type dashboardTile struct {
 	ShowDetail    *bool                        `json:"showDetail,omitempty"`
 	Anchors       map[string]dashboardPosition `json:"anchors,omitempty"`
 	AllVolumes    *bool                        `json:"allVolumes,omitempty"`
+	VolumeAliases map[string]string            `json:"volumeAliases,omitempty"`
 	Volumes       []string                     `json:"volumes,omitempty"`
 }
 
@@ -111,6 +112,16 @@ func decodeDashboard(input io.Reader) (dashboardDocument, error) {
 					return doc, errors.New("invalid dashboard link")
 				}
 			}
+			for id, name := range tile.VolumeAliases {
+				if id == "" || !isDashboardLabel(id, 256) || !isDashboardLabel(name, 64) {
+					return doc, errors.New("invalid dashboard volume alias")
+				}
+				if name = strings.TrimSpace(name); name == "" {
+					delete(tile.VolumeAliases, id)
+				} else {
+					tile.VolumeAliases[id] = name
+				}
+			}
 			for _, id := range tile.Volumes {
 				if !isDashboardLabel(id, 256) {
 					return doc, errors.New("invalid dashboard volume")
@@ -136,7 +147,7 @@ func dashboardSettings(path string, authorize func(*http.Request) bool) http.Han
 		case http.MethodGet:
 			st, err := os.Lstat(path)
 			if os.IsNotExist(err) {
-				writeAuthJSON(w, http.StatusOK, map[string]any{"layout": nil})
+				writeAuthJSON(w, http.StatusOK, map[string]any{"layout": nil, "volumeAliases": true})
 				return
 			}
 			if err != nil || !st.Mode().IsRegular() || st.Size() > dashboardLimit {
@@ -159,7 +170,7 @@ func dashboardSettings(path string, authorize func(*http.Request) bool) http.Han
 				reject(http.StatusInternalServerError, "DASHBOARD_INVALID")
 				return
 			}
-			writeAuthJSON(w, http.StatusOK, map[string]any{"layout": doc})
+			writeAuthJSON(w, http.StatusOK, map[string]any{"layout": doc, "volumeAliases": true})
 		case http.MethodPost:
 			media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 			if err != nil || media != "application/json" || !sameOriginRequest(r) {

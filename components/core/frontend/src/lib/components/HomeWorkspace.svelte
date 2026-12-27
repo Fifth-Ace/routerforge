@@ -5,7 +5,7 @@
   import { startSerialPolling } from '$lib/polling.js';
   import { dashboardServers, tileMetric } from '$lib/dashboard-metrics.js';
   import { bytes } from '$lib/utils.js';
-  import { kindOf, newTile, serverWidget, storageWidget } from '$lib/workspace.js';
+  import { ALIAS_KEY, splitAliases, restoreAliases, kindOf, newTile, serverWidget, storageWidget } from '$lib/workspace.js';
   import { WIDGETS, STORAGE_KEY, getWidget, defaultLayout, profileTiles, parseLayout, normalizeLayout, updateSpace, compactReorder, boundedPercent, widgetFor, ACCENTS, spatialOrder, safeExternal, recordHistory, HISTORY_STORAGE_KEY, workspaceHistoryCache, restoreWorkspaceHistory, sameWorkspaceBoot, columnsForWidth, compactTiles, compactLayout, compactResize, moveToCell, metricStats, widgetCategory, panelTrackCount, canExpand, chartDomain, chartGeometry, nearestChartPoint, visualLayout, seedAnchors, moveFree, fitSize, resizeChoice, chartReady, corePreview } from '$lib/workspace.js';
   export let locale='ru';
   export let metrics={};
@@ -22,7 +22,7 @@
   let layout=compactLayout(defaultLayout()), editing=false, adding=false, transfer=false, transferText='', error='', persisted=true, loaded=false, dragId='', profile='default', name='';
   let grid, gridWidth=0, gesture=null, preview=null, selected='', tileTitle='', tileAccent='auto', tileDetail=true, linkTitle='', linkURL='', history={}, historyKeys={};
   let manageOpen=false, search='', category='all', past=[], future=[], previewTiles=null, fullPanel='', panelRows={}, panelPixels={}, chartHover=null;
-  let servers=[], stopServers, serverController, tileSource='', allVolumes=true, tileVolumes=[], tileSize='1x1';
+  let servers=[], stopServers, serverController, tileSource='', allVolumes=true, tileVolumes=[], tileAliases={}, nativeAliases=false, tileSize='1x1';
   let remoteReady=false, localOnly=false, saving=false, queuedSave, saveFailed=false;
   let stopBackup, backupController, backupSummary=null;
   export let alerts=[];
@@ -44,7 +44,7 @@
   $: editableVolumes=kindOf(selectedTile || {})==='server-storage'
     ? servers.find(row=>row.id===tileSource)?.volumes || [] :
     kindOf(selectedTile || {})==='nas-manager' ? volumes.filter(row=>row.network) : volumes;
-  $: volumeChoices=[...(editableVolumes || []),...tileVolumes.filter(id=>!editableVolumes?.some(row=>row.id===id)).map(id=>({id,name:id,unavailable:true}))];
+  $: volumeChoices=[...(editableVolumes || []),...Array.from(new Set([...tileVolumes,...Object.keys(tileAliases)])).filter(id=>!editableVolumes?.some(row=>row.id===id||row.mountId===id)).map(id=>({id,name:id,unavailable:true}))];
   const categories=['all','system','network','dns','management','events','shortcuts'];
   const categoryName=(c,en)=>({all:tr('Все','All',en),system:tr('Система','System',en),network:tr('Сеть','Network',en),dns:'DNS',management:tr('Управление','Management',en),events:tr('События','Events',en),shortcuts:tr('Ярлыки','Shortcuts',en)})[c];
   $: sampleHistory(metrics,sampleKeys,online,ready,loaded,platform);
@@ -85,9 +85,17 @@
     const controller=new AbortController();
     getDashboardLayout(controller.signal).then(result=>{
       if(controller.signal.aborted)return;
+      nativeAliases=result.volumeAliases===true;
       remoteReady=true;
+      let migrated=false;
+      if(layout===initial && result.layout){
+        try{
+          const saved=localStorage.getItem(ALIAS_KEY);
+          if(saved){result.layout=restoreAliases(result.layout,JSON.parse(saved));migrated=nativeAliases;}
+        }catch{error='restore';}
+      }
       if(layout!==initial || !result.layout&&imported)queueSave(layout);
-      else if(result.layout){layout=compactLayout(result.layout);saveLocal();error='';}
+      else if(result.layout){layout=compactLayout(result.layout);saveLocal();error='';if(migrated)queueSave(layout);}
     }).catch(()=>{if(!controller.signal.aborted)localOnly=true;});
     const observer=typeof ResizeObserver==='undefined'?null:new ResizeObserver(entries=>{gridWidth=entries[0].contentRect.width;});
     gridWidth=grid?.clientWidth||0;
@@ -135,7 +143,17 @@
     while(queuedSave){
       const current=queuedSave;
       queuedSave=null;
-      try{await putDashboardLayout(current);saveFailed=false;}catch{saveFailed=true;}
+      try{
+        if(nativeAliases){
+          await putDashboardLayout(current);
+          try{localStorage.removeItem(ALIAS_KEY);}catch{}
+        }else{
+          const legacy=splitAliases(current);
+          await putDashboardLayout(legacy.layout);
+          localStorage.setItem(ALIAS_KEY,JSON.stringify(legacy.aliases));
+        }
+        saveFailed=false;
+      }catch{saveFailed=true;}
     }
     saving=false;
   }
@@ -172,14 +190,15 @@
     insert(tile);selectTile(tile);
   }
   function remove(id){change(s=>({...s,tiles:s.autoAlign===false?s.tiles.filter(t=>t.id!==id):compactTiles(spatialOrder(s.tiles).filter(t=>t.id!==id))}));}
-  function selectTile(tile){adding=false;manageOpen=false;transfer=false;selected=tile.id;tileTitle=tile.title||'';tileAccent=tile.accent||'auto';tileDetail=tile.showDetail!==false;tileSize=tile.size;tileSource=tile.source||'';allVolumes=tile.allVolumes??!!tile.kind;tileVolumes=tile.volumes||(!tile.kind&&kindOf(tile)==='storage'?['mount:/opt']:[]);}
+  function selectTile(tile){adding=false;manageOpen=false;transfer=false;selected=tile.id;tileTitle=tile.title||'';tileAccent=tile.accent||'auto';tileDetail=tile.showDetail!==false;tileSize=tile.size;tileSource=tile.source||'';tileAliases={...tile.volumeAliases};allVolumes=tile.allVolumes??!!tile.kind;tileVolumes=tile.volumes||(!tile.kind&&kindOf(tile)==='storage'?['mount:/opt']:[]);}
   function saveTile(){
     if(!selectedTile)return;
     const widget=widgetFor(selectedTile);
+    const selectedVolumes=tileVolumes.map(id=>editableVolumes.find(row=>row.mountId===id && tileAliases[row.id]?.trim())?.id||id);
     change(s=>{
       let tiles=s.tiles.map(t=>t.id===selected?{...t,title:tileTitle,accent:tileAccent,showDetail:tileDetail,
         ...(serverWidget(widget)||widget.id==='integration'?{source:tileSource}:{}),
-        ...(storageWidget(widget)?{allVolumes,volumes:tileVolumes}: {})}:t);
+        ...(storageWidget(widget)?{allVolumes,volumes:selectedVolumes,volumeAliases:tileAliases}: {})}:t);
       if(tileSize!==selectedTile.size)tiles=s.autoAlign===false?fitSize(tiles,selected,tileSize):compactResize(tiles,selected,tileSize);
       return {...s,tiles};
     });
@@ -285,7 +304,7 @@
   <div class="rf-ws-disks">
     {#each rows as row (row.id)}
       <div class="rf-ws-disk">
-        <strong title={row.name}>{row.name}</strong>
+        <strong title={row.mountId?.slice(6)||row.name}>{row.name}</strong>
         {#if row.unavailable}<small>{tr('Недоступен','Unavailable',en)}</small>
         {:else}
           <div class="rf-ws-meter" role="meter" aria-label={row.name} aria-valuenow={Math.round(100*row.used/row.total)} aria-valuemin={0} aria-valuemax={100}><span style:width={`${100*row.used/row.total}%`}></span></div>
@@ -353,7 +372,7 @@
         {#if serverWidget(selectedWidget)||selectedWidget.id==='integration'}
           {@const sources=serverWidget(selectedWidget)?servers:catalog.filter(item=>item.installed)}
           <label>{tr('Источник','Source',en)}
-            <select value={tileSource} onchange={event=>{tileSource=event.currentTarget.value;tileVolumes=[];}}>
+            <select value={tileSource} onchange={event=>{tileSource=event.currentTarget.value;tileVolumes=[];tileAliases={};}}>
               <option value="">{tr('Выбрать','Choose',en)}</option>
               {#if tileSource&&!sources.some(row=>row.id===tileSource)}<option value={tileSource}>{tileSource} · {tr('Недоступен','Unavailable',en)}</option>{/if}
               {#each sources as source}<option value={source.id}>{source.name||source.id}</option>{/each}
@@ -362,12 +381,21 @@
         {/if}
         {#if storageWidget(selectedWidget)}
           <label><input type="checkbox" bind:checked={allVolumes}/> {tr('Все накопители','All volumes',en)}</label>
-          {#if !allVolumes}
-            <div class="rf-ws-volume-options" aria-label={tr('Выбранные накопители','Selected volumes',en)}>
-              {#each volumeChoices as row (row.id)}<label><input type="checkbox" bind:group={tileVolumes} value={row.id}/> {row.name}{row.unavailable?' · '+tr('Недоступен','Unavailable',en):''}</label>
-              {:else}<small>{tr('Нет доступных накопителей','No available volumes',en)}</small>{/each}
-            </div>
-          {/if}
+          <div class="rf-ws-volume-options" aria-label={tr('Накопители','Volumes',en)}>
+            {#each volumeChoices as row (row.id)}
+              {@const key=tileVolumes.includes(row.mountId)?row.mountId:row.id}
+              <div style="display:flex;align-items:center;gap:8px;width:100%;flex-wrap:wrap">
+                <label style="flex:1 1 10rem;overflow-wrap:anywhere" title={row.mountId?.slice(6)||row.name}>
+                  {#if !allVolumes}<input type="checkbox" bind:group={tileVolumes} value={key}/>{/if}
+                  {row.name}{row.unavailable?' · '+tr('Недоступен','Unavailable',en):''}
+                </label>
+                <input style="flex:1 1 9rem;min-width:0" maxlength="64" placeholder={tr('Имя на плитке','Display name',en)}
+                  aria-label={tr('Имя на плитке','Display name',en)+' · '+row.name}
+                  value={tileAliases[row.id]??tileAliases[row.mountId]??''}
+                  oninput={event=>{const next={...tileAliases};if(row.mountId!==row.id)delete next[row.mountId];next[row.id]=event.currentTarget.value;tileAliases=next;}}/>
+              </div>
+            {:else}<small>{tr('Нет доступных накопителей','No available volumes',en)}</small>{/each}
+          </div>
         {/if}
         <button class="button" type="button" onclick={duplicate}>{tr('Дублировать плитку','Duplicate tile',en)}</button>
         <label><input type="checkbox" checked={!!selectedTile.locked} onchange={e=>change(s=>({...s,tiles:s.tiles.map(t=>t.id===selectedTile.id?{...t,locked:e.currentTarget.checked}:t)}))}/> {tr('Закрепить от ручного перемещения','Lock manual movement',en)}</label><label><input type="checkbox" bind:checked={tileDetail} data-detail-toggle/> {tr('Подробности','Details',en)}</label><button class="button primary" type="button" onclick={saveTile}>{tr('Сохранить плитку','Save tile',en)}</button><button class="button" type="button" onclick={()=>{const id=selected;selected='';remove(id);}}>{tr('Удалить плитку','Remove tile',en)}</button><button class="button" type="button" onclick={closeSettings}>{tr('Закрыть','Close',en)}</button></div>

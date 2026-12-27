@@ -118,3 +118,24 @@ test('missing server leaves matching devices live and installed integration stat
   assert.equal(metric('server-cpu','b').value,'54%');
   assert.equal(metric('integration','nfqws-manager').value,'Stopped');
 });
+
+import { splitAliases, restoreAliases } from '../src/lib/workspace.js';
+test('storage aliases survive r1732 hotfix rollback, upgrade, unplug and remount',()=>{
+ const old=defaultLayout(), tile=old.spaces[0].tiles.find(t=>t.id==='storage');
+ Object.assign(tile,{title:'USB',allVolumes:false,volumes:['uuid:a','mount:/opt']});
+ const saved=normalizeLayout(old);
+ tile.volumeAliases={'uuid:a':'  Фото  ','mount:/opt':'Apps'};
+ const current=parseLayout(JSON.stringify(old)), legacy=splitAliases(current);
+ assert.deepEqual(legacy.layout,saved);
+ const upgraded=restoreAliases(legacy.layout,JSON.parse(JSON.stringify(legacy.aliases)));
+ assert.deepEqual(upgraded,current);
+ const disk=upgraded.spaces[0].tiles.find(t=>t.id==='storage');
+ assert.deepEqual(selectVolumes(disk,[]).map(r=>[r.name,r.unavailable]),[['Фото',true],['Apps',true]]);
+ const rows=[{id:'uuid:a',mountId:'mount:/new',name:'/new'},{id:'mount:/opt',name:'Entware'}];
+ assert.deepEqual(selectVolumes({...disk,allVolumes:true},rows).map(r=>r.name),['Фото','Apps']);
+ assert.equal(selectVolumes(disk,rows)[0].mountId,'mount:/new');
+ assert.equal(rows[0].name,'/new');
+ disk.volumeAliases={'uuid:a':'   '};
+ assert.deepEqual(normalizeLayout(upgraded),saved);
+ assert.equal(selectVolumes(saved.spaces[0].tiles.find(t=>t.id==='storage'),rows)[0].name,'/new');
+});

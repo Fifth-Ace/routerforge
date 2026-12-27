@@ -99,6 +99,14 @@ export function normalizeLayout(value){
    if(tile.kind!==undefined)t.kind=tile.kind;
    if(tile.source!==undefined){if(!sourceId(tile.source))throw Error('INVALID_SOURCE');t.source=tile.source;}
    if(tile.allVolumes!==undefined){if(typeof tile.allVolumes!=='boolean')throw Error('INVALID_STORAGE_SELECTION');t.allVolumes=tile.allVolumes;}
+   if(tile.volumeAliases!==undefined && storageWidget(widget)){
+    const map=tile.volumeAliases;
+    if(!map||typeof map!=='object'||Array.isArray(map))throw Error('INVALID_VOLUME_ALIAS');
+    const entries=Object.entries(map);
+    if(!entries.every(([id,name])=>id&&sourceId(id)&&validLabel(name)))throw Error('INVALID_VOLUME_ALIAS');
+    const aliases=Object.fromEntries(entries.map(([id,name])=>[id,name.trim()]).filter(([,name])=>name));
+    if(Object.keys(aliases).length)t.volumeAliases=aliases;
+   }
    if(tile.volumes!==undefined){if(!Array.isArray(tile.volumes)||!tile.volumes.every(sourceId))throw Error('INVALID_STORAGE_SELECTION');t.volumes=[...new Set(tile.volumes)];}
    if(tile.title!==undefined){if(!validLabel(tile.title))throw Error('INVALID_TITLE');if(tile.title.trim())t.title=tile.title.trim();}
    if(tile.accent!==undefined){if(!ACCENTS.includes(tile.accent))throw Error('INVALID_ACCENT');if(tile.accent!=='auto')t.accent=tile.accent;}
@@ -270,3 +278,19 @@ export function resizeChoice(tile,dx,dy,cols){
 export function chartReady(series){return Array.isArray(series)&&series.some(samples=>new Set((samples||[]).filter(s=>Number.isFinite(s?.time)&&Number.isFinite(s?.value)).map(s=>s.time)).size>=2);}
 // The overview has two core rows; the module retains the full list.
 export function corePreview(rows){const all=(Array.isArray(rows)?rows:[]).map(row=>{const parts=String(row).split(' · '),tail=parts.pop();const percent=typeof tail==='string'&&/^\d+(?:\.\d+)?%$/.test(tail)?boundedPercent(Number(tail.slice(0,-1))):null;return percent===null?null:{label:parts.join(' · '),percent};}).filter(Boolean);return {rows:all.slice(0,2),more:Math.max(0,all.length-2)};}
+
+// r1732 rejects unknown fields. Keep its dashboard wire format unchanged.
+export const ALIAS_KEY=STORAGE_KEY+':volumeAliases';
+export function splitAliases(layout){
+ const aliases={};
+ const spaces=layout.spaces.map(space=>({...space,tiles:space.tiles.map(({volumeAliases,...tile})=>{
+  if(volumeAliases)aliases[JSON.stringify([space.id,tile.id,tile.source||''])]=volumeAliases;
+  return tile;
+ })}));
+ return {aliases,layout:{...layout,spaces}};
+}
+export function restoreAliases(layout,aliases){
+ return normalizeLayout({...layout,spaces:layout.spaces.map(space=>({...space,tiles:space.tiles.map(tile=>({
+  ...tile,volumeAliases:tile.volumeAliases||aliases[JSON.stringify([space.id,tile.id,tile.source||''])]
+ }))}))});
+}

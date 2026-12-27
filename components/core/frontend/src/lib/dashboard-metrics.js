@@ -34,7 +34,7 @@ export function localVolumes(storage, opt) {
 
 function remoteVolumes(rows = []) {
   return rows.filter(row => typeof row.mount === 'string').map(row => ({
-    id: row.uuid ? `uuid:${row.uuid}` : `mount:${row.mount}`, name: row.label || row.mount,
+    id: row.uuid ? `uuid:${row.uuid}` : `mount:${row.mount}`, mountId:`mount:${row.mount}`, name: row.label || row.mount,
     total: row.totalBytes, used: row.usedBytes, free: row.availableBytes ?? row.freeBytes
   })).filter(hasCapacity).filter((row, i, all) => all.findIndex(r => r.id === row.id) === i);
 }
@@ -56,9 +56,16 @@ export function dashboardServers(devices, checks, now = Date.now()) {
 }
 
 export function selectVolumes(tile, volumes) {
-  if (tile.allVolumes || !tile.volumes?.length && tile.allVolumes!==false) return volumes;
-  return (tile.volumes || []).map(id => volumes.find(row => row.id===id || row.mountId===id) ||
-    { id, name:id, unavailable:true }).filter((row,i,all)=>all.findIndex(item=>item.id===row.id)===i);
+  if (tile.allVolumes || !tile.volumes?.length && tile.allVolumes!==false) return namedVolumes(tile, volumes);
+  return namedVolumes(tile, (tile.volumes || []).map(id => volumes.find(row => row.id===id || row.mountId===id) ||
+    { id, name:id, unavailable:true }).filter((row,i,all)=>all.findIndex(item=>item.id===row.id)===i));
+}
+
+function namedVolumes(tile, rows) {
+  return rows.map(row=>{
+    const alias=tile.volumeAliases?.[row.id] || (row.mountId && tile.volumeAliases?.[row.mountId]);
+    return alias ? {...row,name:alias} : row;
+  });
 }
 
 export function tileMetric(tile, metrics, volumes, servers, catalog, en, formatBytes) {
@@ -79,7 +86,7 @@ export function tileMetric(tile, metrics, volumes, servers, catalog, en, formatB
   if (storageWidget(widget)) {
     // Keep an old /opt-only layout intact after updating.
     const rows = id==='storage' && !tile.kind && tile.allVolumes===undefined && !tile.volumes
-      ? volumes.filter(row => row.mountId==='mount:/opt')
+      ? namedVolumes(tile, volumes.filter(row => row.mountId==='mount:/opt'))
       : selectVolumes(tile, id==='server-storage' ? server?.volumes || [] :
         id==='nas-manager' ? volumes.filter(row=>row.network) : volumes);
     return { ...unknown(server?.name || unavailable), volumes: rows };

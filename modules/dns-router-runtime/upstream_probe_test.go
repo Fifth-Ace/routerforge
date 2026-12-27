@@ -28,3 +28,18 @@ func TestProbeUpstreamReportsMeasuredFailure(t *testing.T) {
 		t.Fatalf("probe=%+v", r)
 	}
 }
+
+func TestUpstreamStatsDistinguishUnmeasuredFromZeroLatency(t *testing.T) {
+	f, err := NewShadowForwarder(Config{SchemaVersion: 1, Upstreams: []Upstream{{ID: "u", Transport: "udp", Address: "127.0.0.1:1"}}, Rules: []Rule{{ID: "r", Domain: "example.com", Match: "suffix", Upstream: "u"}}}, ShadowOptions{Listen: "127.0.0.1:55359"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Stats().Upstreams["u"]; got.Measured {
+		t.Fatalf("new upstream must be unmeasured: %+v", got)
+	}
+	f.recordUpstream("u", true, 0)
+	got := f.Stats().Upstreams["u"]
+	if !got.Measured || got.LastMeasuredAt == "" {
+		t.Fatalf("recorded upstream must carry measurement metadata: %+v", got)
+	}
+}

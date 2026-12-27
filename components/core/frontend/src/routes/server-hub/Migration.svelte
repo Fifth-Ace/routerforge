@@ -10,8 +10,8 @@
   $: sources=targets.filter(t=>t.device!==current?.device);
   $: sshSources=devices.filter(d=>d.enabled&&d.id!==current?.device).flatMap(d=>d.connections.filter(c=>c.enabled&&c.adapterId==='ssh-linux').map(c=>({id:c.id,name:d.name,endpoint:c.endpoints?.[0]})));
   $: locked=!!status?.id&&status.phase!=='cancelled';
-  $: labels={activate:tr('Запустить приложения на назначении','Start destination apps'),pause:tr('Приостановить','Pause'),check:tr('Проверить связь','Test connection'),prepare:tr('Подготовить','Prepare'),start:tr('Запустить миграцию','Start migration'),resume:tr('Продолжить','Resume'),retry:tr('Повторить','Retry'),cancel:tr('Отменить и очистить','Cancel and clean up'),stop:tr('Отменить после синхронизации','Cancel after sync'),return:tr('Вернуть на источник','Return to source'),source:tr('Запустить источник без остановки назначения','Start source without stopping destination')};
-  $: phases={deferred:tr('Запуск отложен','Activation deferred'),unchanged:tr('Без изменений','Unchanged'),staging:tr('Подготовка данных','Staging data'),check:labels.check,stopping:tr('Остановка','Stopping'),'legacy-source':labels.source,'restart-source':labels.source,idle:tr('Ожидание','Idle'),inventory:tr('Инвентаризация','Inventory'),initial:tr('Первая синхронизация','Initial sync'),prepare:tr('Подготовка','Preparing'),ready:tr('Готов к переносу','Ready to migrate'),final:tr('Финальная синхронизация','Final sync'),'resume-source':tr('Возврат источника','Restarting source'),publish:tr('Развёртывание','Deploying'),start:tr('Запуск приложений','Starting apps'),retry:tr('Нужен повтор','Retry needed'),done:tr('Итоговая проверка','Final checks'),returned:tr('Возвращено на источник','Returned to source'),returning:tr('Возврат','Returning'),cancelled:tr('Отменено','Cancelled'),undo:tr('Откат','Rolling back'),recovering:tr('Восстановление','Recovering'),unknown:tr('Нет данных','Unknown'),stopped:tr('Остановлен','Stopped'),verified:tr('Проверен','Verified'),unverified:tr('Не проверен','Unverified'),restored:tr('Восстановлен','Restored')};
+  $: labels={verify:tr('Повторить итоговую проверку','Repeat final checks'),activate:tr('Запустить приложения на назначении','Start destination apps'),pause:tr('Приостановить','Pause'),check:tr('Проверить связь','Test connection'),prepare:tr('Подготовить','Prepare'),start:tr('Запустить миграцию','Start migration'),resume:tr('Продолжить','Resume'),retry:tr('Повторить','Retry'),cancel:tr('Отменить и очистить','Cancel and clean up'),stop:tr('Отменить после синхронизации','Cancel after sync'),return:tr('Вернуть на источник','Return to source'),source:tr('Запустить источник без остановки назначения','Start source without stopping destination')};
+  $: phases={checks:tr('Итоговая проверка','Final checks'),dependencies:tr('Согласование пакетов APT','Resolving APT dependencies'),install:tr('Установка пакетов','Installing packages'),dkms:tr('Сборка DKMS','Building DKMS'),systemd:tr('Запуск служб systemd','Starting systemd services'),deferred:tr('Запуск отложен','Activation deferred'),unchanged:tr('Без изменений','Unchanged'),staging:tr('Подготовка данных','Staging data'),check:labels.check,stopping:tr('Остановка','Stopping'),'legacy-source':labels.source,'restart-source':labels.source,idle:tr('Ожидание','Idle'),inventory:tr('Инвентаризация','Inventory'),initial:tr('Первая синхронизация','Initial sync'),prepare:tr('Подготовка','Preparing'),ready:tr('Готов к переносу','Ready to migrate'),final:tr('Финальная синхронизация','Final sync'),'resume-source':tr('Возврат источника','Restarting source'),publish:tr('Развёртывание','Deploying'),start:tr('Запуск приложений','Starting apps'),retry:tr('Нужен повтор','Retry needed'),done:tr('Итоговая проверка','Final checks'),returned:tr('Возвращено на источник','Returned to source'),returning:tr('Возврат','Returning'),cancelled:tr('Отменено','Cancelled'),undo:tr('Откат','Rolling back'),recovering:tr('Восстановление','Recovering'),unknown:tr('Нет данных','Unknown'),stopped:tr('Остановлен','Stopped'),verified:tr('Проверен','Verified'),unverified:tr('Не проверен','Unverified'),restored:tr('Восстановлен','Restored')};
   $: errors={
     RFS_MANAGEMENT_UPDATE_REQUIRED:tr('Нужна версия RFS с Migration API.','Update RFS to a version with Migration API.'),
     MIGRATION_ACTION:tr('Действие недоступно. Обнови статус.','Action unavailable. Refresh status.'),
@@ -93,7 +93,8 @@
   $: plan=['inventory','initial','prepare','ready','final','resume-source','publish',status?.adaptive&&defer?'deferred':'start'];
   $: future=!edited&&!blocked&&['connected','running','ready','paused','idle'].includes(state)&&!['done','cancelled','returned','returning','recovering','undo'].includes(stage)
     ?plan.slice(stage==='retry'?3:Math.max(0,plan.indexOf(stage)+(stage==='ready'||steps.some(s=>s.phase===stage)?1:0))).map(phase=>({phase,status:'planned'})):[];
-  $: timeline=[...steps,...future];
+  $: historySteps=steps.filter(step=>step.previous);
+  $: timeline=[...steps.filter(step=>!step.previous),...future];
   function stamp(at,lang){
     return at?new Date(at*1000).toLocaleTimeString(lang,{hour12:false}):'—';
   }
@@ -102,12 +103,15 @@
   $: hasReport=!edited&&['done','returned'].includes(stage)&&!status?.active;
   $: checkResults=[
     [tr('Приложения и сеть','Applications and network'),summary.accepted],
-    [tr('Источник запущен','Source running'),status?.sourceState==='restored'],
+    summary.cutover?[tr('Источник остановлен для переключения','Source stopped for cutover'),status?.sourceState==='stopped']:[tr('Источник запущен','Source running'),status?.sourceState==='restored'],
     [tr('SSH назначения','Destination SSH'),summary.sshChecked],
     ...(summary.swap?.active>0?[[tr('SWAP назначения','Destination swap'),true]]:[]),
     ...(summary.dockerChecked?[['Docker',true]]:[])
   ];
+  $: activity=edited?[]:summary.activity||[];
+  $: lastEvent=activity[activity.length-1];
   $: logText=edited?'':[
+    ...activity.map(e=>[stamp(e.at,locale),phases[e.operation]||e.operation,e.detail].filter(Boolean).join(' · ')),
     ...(status?.log||[]).map(line=>line.replace(/([a-z-]+)$/,key=>phases[key]||key)),
     ...(task.cleanup?[task.cleanup]:[]),
     ...steps.map(step=>(phases[step.phase]||step.phase)+' · '+stepStatus[step.status]+' · '+duration(step.seconds)),
@@ -162,6 +166,7 @@
       [tr('Публичные IP','Public IPs'),[...(h.ipv4||[]),...(h.ipv6||[])].join(', ')||'—'],
       [tr('RAM / доступно','RAM / available'),bytes(h.memory?.MemTotal,locale)+' / '+bytes(h.memory?.MemAvailable,locale)],
       [tr('Swap / свободно','Swap / free'),bytes(h.memory?.SwapTotal,locale)+' / '+bytes(h.memory?.SwapFree,locale)],
+      [tr('Пакеты / сокеты','Packages / sockets'),(h.packageCount??'—')+' / '+(h.listenerCount??'—')],
       [tr('Интерфейсы','Interfaces'),h.interfaces?.join(', ')||'—'],
       [tr('Маршруты / правила','Routes / rules'),(h.routeCount??'—')+' / '+(h.ruleCount??'—')],
       ['UFW',h.ufw==null?'—':h.ufw?tr('Включён','Active'):tr('Выключен','Inactive')]
@@ -170,6 +175,7 @@
   function lists(h){
     return [[tr('Приложения','Applications'),h.applications],[tr('Системные службы и таймеры','System units'),h.services,h.serviceCount],
       [tr('Пользовательские службы','User service files'),h.userUnits],[tr('Контейнеры','Containers'),h.containers],
+      ['DKMS',h.modules],[tr('Удерживаемые пакеты','Held packages'),h.held],
       [tr('Тома Docker','Docker volumes'),h.volumes],[tr('Службы баз данных','Database services'),h.databases]];
   }
 
@@ -264,7 +270,8 @@
         {#if !edited&&task.op}<span class="time">{tr('Задание','Task')} · {duration(status.elapsed)}</span>{/if}
       </div>
       {#if showState==='running'||showState==='submitting'}
-        <strong>{activeName}</strong>
+        <strong>{status.active&&lastEvent&&task.op!=='check'?(phases[lastEvent.operation]||activeName)+' '+lastEvent.detail:activeName}</strong>
+        {#if lastEvent}<small>{tr('Последнее событие','Last event')} · {stamp(lastEvent.at,locale)}</small>{/if}
       {:else if blocked&&!operationError}
         <div role="alert" class="issue">
           <strong>{tr('Несовместимая платформа','Unsupported platform')}</strong>
@@ -430,6 +437,9 @@
         {/if}
       </article>
     {/if}
+    {#if summary.inventoryStale}
+      <div class="warning">{tr('Не удалось обновить инвентаризацию назначения','Destination inventory refresh failed')}</div>
+    {/if}
     {#if hosts.source||hosts.destination}
       <div class="pair">
         {#each ['source','destination'] as side}
@@ -442,6 +452,8 @@
               <strong>{h.os==='ubuntu'?'Ubuntu':h.os||'—'} {h.version||''} · {h.arch||'—'}</strong>
               <small>{tr('Ядро','Kernel')} · {h.kernel||'—'}</small>
               {#if h.memory}
+                <details>
+                  <summary>{tr('Инвентаризация','Inventory')}</summary>
                 <dl>{#each detailRows(h) as row}<div><dt>{row[0]}</dt><dd>{row[1]}</dd></div>{/each}</dl>
                 <div class="counts">
                   {#each lists(h) as list}
@@ -451,11 +463,29 @@
                     </details>
                   {/each}
                 </div>
+                </details>
               {/if}
             </article>
           {/if}
         {/each}
       </div>
+    {/if}
+    {#if !edited && summary.totalSeconds!=null}
+      <article class="card line">
+        <div><small>{tr('Общее время','Total elapsed')}</small><strong>{duration(summary.totalSeconds)}</strong></div>
+        <div><small>{tr('Окно переключения','Cutover window')}</small><strong>{duration(summary.downtimeSeconds)}</strong></div>
+      </article>
+    {/if}
+    {#each (edited?[]:summary.verificationIssues||[]) as issue}
+      <div class="warning">{issue}</div>
+    {/each}
+    {#if historySteps.length}
+      <details class="card">
+        <summary>{tr('Предыдущие прерванные этапы','Earlier interrupted stages')}</summary>
+        {#each historySteps as step}
+          <div>{phases[step.phase]||step.phase} · {stepStatus[step.status]} · {duration(step.seconds)}</div>
+        {/each}
+      </details>
     {/if}
     {#if timeline.length}
       <article class="card timeline">
@@ -472,7 +502,7 @@
       </article>
     {/if}
     {#if logText}
-      <details class="card log">
+      <details class="card log" open={showState==='running'}>
         <summary>{tr('Журнал операции','Operation log')}</summary>
         <div class="line"><small aria-live="polite">{copied}</small><button type="button" class="button" onclick={copyLog}>{tr('Копировать','Copy')}</button></div>
         <pre bind:this={output}>{logText}</pre>

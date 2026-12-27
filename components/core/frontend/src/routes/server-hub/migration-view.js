@@ -9,7 +9,7 @@ export function outcomeOf(row) {
   if (task.error === 'MIGRATION_INTERRUPTED' || (row.reboot && (!task.error || task.error === 'MIGRATION_NOT_READY'))) return 'paused';
   if (task.cleanup) return 'partial';
   if (task.error) return row.outcome === 'partial' || ['done','publish','start','retry'].includes(row.phase) ? 'partial' : 'failed';
-  if (row.phase === 'done' && !(row.summary?.accepted && row.summary?.reportReady && row.sourceState === 'restored' && row.destinationState === 'verified')) return 'partial';
+  if (row.phase === 'done' && !(row.summary?.accepted && row.summary?.reportReady && (row.sourceState === 'restored' || (row.summary.cutover && row.sourceState === 'stopped')) && row.destinationState === 'verified')) return 'partial';
   if (row.outcome) return row.outcome;
   if (task.connected) return 'connected';
   return ({idle:'idle',ready:'ready',cancelled:'cancelled',returned:'returned'})[row.phase] || 'paused';
@@ -30,7 +30,7 @@ export function actionsFor(row, outcome, blocked, edited) {
     if (a==='source') return row.sourceState!=='restored';
     if (a==='check') return !allowed.includes('resume');
     if (a==='cancel' && row.phase==='done') return false;
-    return ['activate','retry','return','resume','cancel'].includes(a);
+    return ['verify','activate','retry','return','resume','cancel'].includes(a);
   });
 }
 

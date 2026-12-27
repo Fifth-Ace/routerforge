@@ -68,7 +68,7 @@ func (m *monitor) migrationToken(s contract.State, dst binding, token string, ra
 
 func migrationExchange(op, id string, src binding, destination string, send func(bool, map[string]any) managementResult) managementResult {
 	switch op {
-	case "activate", "prepare", "check", "start", "resume", "retry", "return", "source", "cancel":
+	case "verify", "activate", "prepare", "check", "start", "resume", "retry", "return", "source", "cancel":
 	default:
 		return managementError("MIGRATION_ACTION", false)
 	}

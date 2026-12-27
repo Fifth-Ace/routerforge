@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,46 @@ func TestNetworkDeviceRegistryPersistsAndReloads(t *testing.T) {
 	reloaded := newNetworkDeviceRegistry(path)
 	if _, ok := reloaded.devices["mac:aa:bb:cc:dd:ee:ff"]; !ok {
 		t.Fatal("device was not persisted")
+	}
+}
+
+func TestNetworkEndpointAndMeshImport(t *testing.T) {
+	if validNetworkEndpoint("http://router.example") || validNetworkEndpoint("https://user:x@router.example") || validNetworkEndpoint("https://router.example/?x=1") {
+		t.Fatal("unsafe endpoint accepted")
+	}
+	if !validNetworkEndpoint("https://router.example") && !validNetworkEndpoint("vpn+https://10.0.0.1") {
+		t.Fatal("supported endpoint rejected")
+	}
+	r := newNetworkDeviceRegistry(filepath.Join(t.TempDir(), "devices.json"))
+	h := networkDeviceHandler(r, nil)
+	req := httptest.NewRequest(http.MethodPost, "/api/network/devices/mesh/import", bytes.NewBufferString(`{"device_id":"router-1","adapter":"keenetic-rci","access_points":[{"id":"ap-1","name":"Hall","state":"online"}]}`))
+	out := httptest.NewRecorder()
+	h(out, req)
+	if out.Code != http.StatusOK {
+		t.Fatalf("mesh import status=%d body=%s", out.Code, out.Body.String())
+	}
+	if len(r.devices["router-1"].MeshAPs) != 1 {
+		t.Fatal("mesh topology not stored")
+	}
+	act := httptest.NewRecorder()
+	h(act, httptest.NewRequest(http.MethodPost, "/api/network/devices/mesh/action", bytes.NewBufferString(`{"device_id":"router-1","operation":"restart","access_point_id":"ap-1"}`)))
+	if act.Code != http.StatusConflict {
+		t.Fatalf("mesh action status=%d", act.Code)
+	}
+}
+
+func TestRemoteDeviceRequiresCredentialReference(t *testing.T) {
+	r := newNetworkDeviceRegistry(filepath.Join(t.TempDir(), "devices.json"))
+	h := networkDeviceHandler(r, nil)
+	bad := httptest.NewRecorder()
+	h(bad, httptest.NewRequest(http.MethodPost, "/api/network/devices/remote", bytes.NewBufferString(`{"id":"r1","endpoint":"https://router.example","adapter":"rfs"}`)))
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("missing credential ref accepted: %d", bad.Code)
+	}
+	ok := httptest.NewRecorder()
+	h(ok, httptest.NewRequest(http.MethodPost, "/api/network/devices/remote", bytes.NewBufferString(`{"id":"r1","endpoint":"https://10.0.0.1","adapter":"rfs","credential_ref":"cred:r1"}`)))
+	if ok.Code != http.StatusCreated || r.devices["r1"].CredentialRef != "cred:r1" {
+		t.Fatalf("remote add failed: %d", ok.Code)
 	}
 }
 

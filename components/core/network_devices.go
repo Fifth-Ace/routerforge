@@ -20,20 +20,38 @@ const networkDevicesPath = "/opt/etc/routerforge/network-devices.json"
 const networkDevicesLimit = 256 << 10
 
 type networkDevice struct {
-	ID           string    `json:"id"`
-	Name         string    `json:"name,omitempty"`
-	Kind         string    `json:"kind"`
-	MAC          string    `json:"mac,omitempty"`
-	IPv4         []string  `json:"ipv4,omitempty"`
-	IPv6         []string  `json:"ipv6,omitempty"`
-	Segment      string    `json:"segment,omitempty"`
-	State        string    `json:"state"`
-	Source       []string  `json:"source,omitempty"`
-	LastSeen     time.Time `json:"last_seen"`
-	Management   string    `json:"management"`
-	Capabilities []string  `json:"capabilities,omitempty"`
-	MeshParent   string    `json:"mesh_parent,omitempty"`
-	Backhaul     string    `json:"backhaul,omitempty"`
+	ID            string            `json:"id"`
+	Name          string            `json:"name,omitempty"`
+	Kind          string            `json:"kind"`
+	MAC           string            `json:"mac,omitempty"`
+	IPv4          []string          `json:"ipv4,omitempty"`
+	IPv6          []string          `json:"ipv6,omitempty"`
+	Segment       string            `json:"segment,omitempty"`
+	State         string            `json:"state"`
+	Source        []string          `json:"source,omitempty"`
+	LastSeen      time.Time         `json:"last_seen"`
+	Management    string            `json:"management"`
+	Capabilities  []string          `json:"capabilities,omitempty"`
+	MeshParent    string            `json:"mesh_parent,omitempty"`
+	Backhaul      string            `json:"backhaul,omitempty"`
+	Adapter       string            `json:"adapter,omitempty"`
+	Endpoint      string            `json:"endpoint,omitempty"`
+	CredentialRef string            `json:"credential_ref,omitempty"`
+	AuthState     string            `json:"auth_state,omitempty"`
+	MeshAPs       []meshAccessPoint `json:"mesh_access_points,omitempty"`
+	Metrics       map[string]any    `json:"metrics,omitempty"`
+}
+
+type meshAccessPoint struct {
+	ID           string   `json:"id"`
+	Name         string   `json:"name,omitempty"`
+	Model        string   `json:"model,omitempty"`
+	Firmware     string   `json:"firmware,omitempty"`
+	State        string   `json:"state"`
+	Backhaul     string   `json:"backhaul,omitempty"`
+	Uplink       string   `json:"uplink,omitempty"`
+	Clients      int      `json:"clients,omitempty"`
+	Capabilities []string `json:"capabilities,omitempty"`
 }
 
 type networkDeviceDocument struct {
@@ -166,13 +184,29 @@ func discoverNetworkDevices(now time.Time) []networkDevice {
 	return out
 }
 
-func appendUnique(items []string, value string) []string {
-	for _, x := range items {
-		if x == value {
-			return items
+func appendUnique(items []string, values ...string) []string {
+	for _, value := range values {
+		found := false
+		for _, x := range items {
+			if x == value {
+				found = true
+				break
+			}
+		}
+		if !found {
+			items = append(items, value)
 		}
 	}
-	return append(items, value)
+	return items
+}
+
+func containsString(items []string, value string) bool {
+	for _, item := range items {
+		if item == value {
+			return true
+		}
+	}
+	return false
 }
 
 func networkDeviceJSON(w http.ResponseWriter, status int, value any) {
@@ -242,6 +276,114 @@ func networkDeviceHandler(r *networkDeviceRegistry, authorize func(*http.Request
 				return
 			}
 			networkDeviceJSON(w, 201, d)
+		case req.Method == http.MethodPost && path == "/remote":
+			var body struct {
+				ID, Name, Endpoint, Adapter, CredentialRef string
+				Capabilities                               []string `json:"capabilities"`
+			}
+			if json.NewDecoder(http.MaxBytesReader(w, req.Body, 8192)).Decode(&body) != nil || body.ID == "" || body.Adapter == "" || body.CredentialRef == "" || !validNetworkEndpoint(body.Endpoint) {
+				networkDeviceJSON(w, 400, map[string]string{"error": "INVALID_REMOTE_DEVICE"})
+				return
+			}
+			d := networkDevice{ID: body.ID, Name: body.Name, Kind: "router", State: "added", Management: "capability_probe_pending", Adapter: body.Adapter, Endpoint: body.Endpoint, CredentialRef: body.CredentialRef, AuthState: "configured", Capabilities: body.Capabilities, LastSeen: time.Now().UTC(), Source: []string{"network-manager"}}
+			r.mu.Lock()
+			r.devices[d.ID] = d
+			err := r.saveLocked()
+			r.mu.Unlock()
+			if err != nil {
+				networkDeviceJSON(w, 500, map[string]string{"error": "REGISTRY_SAVE_FAILED"})
+				return
+			}
+			networkDeviceJSON(w, 201, d)
+		case req.Method == http.MethodPost && path == "/mesh/import":
+			var body struct {
+				DeviceID            string            `json:"device_id"`
+				Adapter             string            `json:"adapter"`
+				AccessPoints        []meshAccessPoint `json:"access_points"`
+				SupportedOperations []string          `json:"supported_operations"`
+			}
+			if json.NewDecoder(http.MaxBytesReader(w, req.Body, 32768)).Decode(&body) != nil || body.DeviceID == "" || body.Adapter != "keenetic-rci" || len(body.AccessPoints) > 256 {
+				networkDeviceJSON(w, 400, map[string]string{"error": "INVALID_MESH_TOPOLOGY"})
+				return
+			}
+			for i := range body.AccessPoints {
+				if body.AccessPoints[i].ID == "" {
+					networkDeviceJSON(w, 400, map[string]string{"error": "INVALID_ACCESS_POINT"})
+					return
+				}
+				if body.AccessPoints[i].State == "" {
+					body.AccessPoints[i].State = "observed"
+				}
+			}
+			r.mu.Lock()
+			d := r.devices[body.DeviceID]
+			if d.ID == "" {
+				d = networkDevice{ID: body.DeviceID, Kind: "mesh-controller"}
+			}
+			d.Adapter = body.Adapter
+			d.MeshAPs = body.AccessPoints
+			d.State = "topology_observed"
+			d.Management = "read_only_capability_probe"
+			d.Capabilities = appendUnique(d.Capabilities, "mesh.read", "mesh.topology.read")
+			for _, op := range body.SupportedOperations {
+				if op == "add" || op == "remove" || op == "restart" {
+					d.Capabilities = appendUnique(d.Capabilities, "mesh."+op)
+				}
+			}
+			d.LastSeen = time.Now().UTC()
+			d.Source = appendUnique(d.Source, "keenetic-rci")
+			r.devices[d.ID] = d
+			err := r.saveLocked()
+			r.mu.Unlock()
+			if err != nil {
+				networkDeviceJSON(w, 500, map[string]string{"error": "REGISTRY_SAVE_FAILED"})
+				return
+			}
+			networkDeviceJSON(w, 200, d)
+		case req.Method == http.MethodPost && path == "/mesh/action":
+			var body struct {
+				DeviceID      string `json:"device_id"`
+				Operation     string `json:"operation"`
+				AccessPointID string `json:"access_point_id"`
+			}
+			if json.NewDecoder(http.MaxBytesReader(w, req.Body, 4096)).Decode(&body) != nil || body.DeviceID == "" || body.AccessPointID == "" || (body.Operation != "add" && body.Operation != "remove" && body.Operation != "restart") {
+				networkDeviceJSON(w, 400, map[string]string{"error": "INVALID_MESH_ACTION"})
+				return
+			}
+			r.mu.Lock()
+			d, ok := r.devices[body.DeviceID]
+			supported := ok && containsString(d.Capabilities, "mesh."+body.Operation)
+			if supported {
+				for i := range d.MeshAPs {
+					if d.MeshAPs[i].ID == body.AccessPointID {
+						if body.Operation == "remove" {
+							d.MeshAPs = append(d.MeshAPs[:i], d.MeshAPs[i+1:]...)
+						} else {
+							d.MeshAPs[i].State = "action_requested"
+						}
+						break
+					}
+				}
+				d.State = "action_requested"
+				r.devices[d.ID] = d
+				_ = r.saveLocked()
+			}
+			r.mu.Unlock()
+			if !supported {
+				networkDeviceJSON(w, http.StatusConflict, map[string]string{"error": "MESH_CONTROLLER_OPERATION_REQUIRES_SUPPORTED_RCI_AND_HARDWARE", "state": "hardware_pending"})
+				return
+			}
+			networkDeviceJSON(w, 200, d)
+		case req.Method == http.MethodGet && strings.HasSuffix(path, "/metrics"):
+			id := strings.TrimSuffix(strings.TrimPrefix(path, "/"), "/metrics")
+			r.mu.Lock()
+			d, ok := r.devices[id]
+			r.mu.Unlock()
+			if !ok {
+				networkDeviceJSON(w, 404, map[string]string{"error": "DEVICE_NOT_FOUND"})
+				return
+			}
+			networkDeviceJSON(w, 200, map[string]any{"id": d.ID, "state": d.State, "management": d.Management, "auth_state": d.AuthState, "capabilities": d.Capabilities, "metrics": d.Metrics})
 		case (req.Method == http.MethodPatch || req.Method == http.MethodDelete) && strings.HasPrefix(path, "/"):
 			id, err := url.PathUnescape(strings.TrimPrefix(path, "/"))
 			if err != nil || id == "" {
@@ -292,4 +434,12 @@ func networkDeviceValidation(d networkDevice) error {
 		return fmt.Errorf("invalid device")
 	}
 	return nil
+}
+
+func validNetworkEndpoint(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	return u.Scheme == "https" || u.Scheme == "vpn+https"
 }

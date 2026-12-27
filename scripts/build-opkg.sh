@@ -48,6 +48,7 @@ web_discovery_catalog.go
 admin_proxy.go
 module_proxy.go
 network_tools_module.go
+network_devices.go
 auth.go
 auth_crypt.go
 catalog.go

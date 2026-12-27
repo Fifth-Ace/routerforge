@@ -1,6 +1,11 @@
 name: Publish Live Service feed
 
 on:
+  push:
+    branches: [dev]
+    paths:
+      - components/core/embedded/live-service-public-key.txt
+      - live-service/source.json
   workflow_dispatch:
     inputs:
       source_path:

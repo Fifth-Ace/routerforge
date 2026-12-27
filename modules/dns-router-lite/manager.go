@@ -43,6 +43,7 @@ type Manager struct {
 	nativeExecutor   dr.NDMCExecutorM
 	nativeError      string
 	nativeRetries    int
+	nativeRetryAt    time.Time
 	nativeVerifiedAt time.Time
 	nativeUncovered  int
 	nativeExamples   []string
@@ -99,6 +100,7 @@ func (m *Manager) statusLocked() map[string]any {
 	var mem runtime.MemStats
 	runtime.ReadMemStats(&mem)
 	s := map[string]any{"desired": m.intent, "maintenance": m.maintenance, "mode": "independent-dns", "active": m.engine != nil, "applied_revision": m.revision, "last_error": m.lastError, "interception": false, "native_zone_registrations": 0, "heap_bytes": mem.HeapAlloc, "trace_limit": 128, "backend": "AdGuard DNSProxy v0.86.0"}
+	s["listener_recovery_attempts"] = m.recoveryAttempts
 	s["native_enabled"] = m.native.Enabled
 	s["native_zone_registrations"] = len(m.native.Owned)
 	s["native_ownership_pending"] = m.native.Pending != nil || len(m.native.PendingBatch) != 0

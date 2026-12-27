@@ -417,24 +417,17 @@ func TestP19TransientLockRecoveryLeaseExpiryAndNonLockErrors(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		_ = g.Reconcile(context.Background(), false)
 	}
-	if g.Status()["state"] != "RECOVERY_REQUIRED" {
-		t.Fatal("unbounded recovery")
+	if g.Status()["state"] != "DEGRADED" {
+		t.Fatal("transient outage must remain automatically recoverable")
 	}
 	m.mu.Lock()
-	n := len(m.calls)
 	m.locks = 0
 	m.mu.Unlock()
-	if e := g.Reconcile(context.Background(), false); e == nil {
-		t.Fatal("exhausted budget retried implicitly")
+	if e := g.Reconcile(context.Background(), false); e != nil {
+		t.Fatal("automatic retry failed", e)
 	}
-	m.mu.Lock()
-	after := len(m.calls)
-	m.mu.Unlock()
-	if after != n {
-		t.Fatal("exhausted recovery executed commands")
-	}
-	if e := g.Reconcile(context.Background(), true); e != nil {
-		t.Fatal("explicit retry failed", e)
+	if g.Status()["active"] != true {
+		t.Fatal("Gate did not recover")
 	}
 }
 func TestP19FirewallReloadMissingJumpWrongOrderAndConflict(t *testing.T) {
@@ -471,6 +464,18 @@ func TestP19FirewallReloadMissingJumpWrongOrderAndConflict(t *testing.T) {
 	if e := g.Reconcile(context.Background(), false); e == nil || g.Status()["state"] != "CONFLICT" {
 		t.Fatal("competing interceptor not reported", e)
 	}
+	m.mu.Lock()
+	calls := len(m.calls)
+	m.mu.Unlock()
+	if e := g.Reconcile(context.Background(), false); e == nil {
+		t.Fatal("ownership conflict retried without explicit action")
+	}
+	m.mu.Lock()
+	if len(m.calls) != calls {
+		m.mu.Unlock()
+		t.Fatal("automatic retry touched firewall in ownership conflict")
+	}
+	m.mu.Unlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	found := false
@@ -762,5 +767,39 @@ func TestP19RestoreDiscoveryFailureRetainsDesiredAndRecovers(t *testing.T) {
 	}
 	if g.Status()["active"] != true {
 		t.Fatal("saved ON not recoverable")
+	}
+}
+
+func TestGateAutomaticallyRecoversAfterRepeatedListenerTimeouts(t *testing.T) {
+	g, model, _ := gateFixture(t)
+	ctx := context.Background()
+	if err := g.Enable(ctx, "192.168.10.1:55358"); err != nil {
+		t.Fatal(err)
+	}
+	g.SetProbe(func(context.Context, string, GatePlan) error { return context.DeadlineExceeded })
+	for i := 0; i < 6; i++ {
+		if err := g.Reconcile(ctx, false); err == nil {
+			t.Fatal("listener timeout unexpectedly succeeded")
+		}
+	}
+	if status := g.Status(); status["state"] != "DEGRADED" || status["active"] != false || status["desired"] != true {
+		t.Fatalf("outage lost desired state or disabled recovery: %v", status)
+	}
+	if got := model.packet("inet", "br0", "192.168.10.55", "9.9.9.9", "udp", 53); got != "STOCK" {
+		t.Fatalf("stock DNS fallback unavailable: %q", got)
+	}
+	g.SetProbe(func(context.Context, string, GatePlan) error { return nil })
+	// A topology notification wakes the normal worker even during backoff;
+	// the explicit/manual retry API must not be needed.
+	g.Notify()
+	deadline := time.Now().Add(2 * time.Second)
+	for g.Status()["active"] != true && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if status := g.Status(); status["state"] != "ACTIVE" || status["recovery_attempts"] != 0 {
+		t.Fatalf("automatic recovery unsuccessful: %v", status)
+	}
+	if got := model.packet("inet", "br0", "192.168.10.55", "9.9.9.9", "udp", 53); got != "ROUTERFORGE:55358" {
+		t.Fatalf("interception not restored: %q", got)
 	}
 }

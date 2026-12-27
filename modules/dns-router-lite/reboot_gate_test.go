@@ -60,7 +60,7 @@ func TestP43BootGraceNeverRetriesForeignConflict(t *testing.T) {
 	}
 }
 
-func TestP43BootGraceExpiresAndRequiresExplicitRetry(t *testing.T) {
+func TestP43BootGraceExpiresButAutomaticRetryContinues(t *testing.T) {
 	g, _, _ := gateFixture(t)
 	now := time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC)
 	g.now = func() time.Time { return now }
@@ -75,8 +75,8 @@ func TestP43BootGraceExpiresAndRequiresExplicitRetry(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		g.failed(transient)
 	}
-	if s := g.Status(); s["state"] != "RECOVERY_REQUIRED" || s["recovery_attempts"] != 3 {
-		t.Fatalf("boot retry budget not bounded: %#v", s)
+	if s := g.Status(); s["state"] != "DEGRADED" || s["recovery_attempts"] != 3 {
+		t.Fatalf("ordinary automatic recovery lost after boot grace: %#v", s)
 	}
 }
 
@@ -105,7 +105,7 @@ func TestP43BootGraceDeadlineAndSpecificConflict(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		g.failed(errors.New("iptables: exit status 1: No chain/target/match by that name"))
 	}
-	if s := g.Status(); s["state"] != "RECOVERY_REQUIRED" || s["recovery_attempts"] != 3 {
-		t.Fatalf("persistent error did not fail closed: %#v", s)
+	if s := g.Status(); s["state"] != "DEGRADED" || s["recovery_attempts"] != 3 {
+		t.Fatalf("transient error stopped automatic recovery: %#v", s)
 	}
 }

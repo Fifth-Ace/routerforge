@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"os/exec"
@@ -24,6 +25,7 @@ const (
 	gateInterface       = "br0"
 	bootGateRetryWindow = 2 * time.Minute
 	bootGateRetryLimit  = 30
+	gateRetryBackoff    = 30 * time.Second
 )
 
 type GateManager struct {
@@ -173,7 +175,10 @@ func (g *GateManager) Preflight(ctx context.Context, listen string) error {
 			return fmt.Errorf("IPv6 LAN requires ip6tables: %w", e)
 		}
 	}
-	if g.probe == nil {
+	g.mu.Lock()
+	probe := g.probe
+	g.mu.Unlock()
+	if probe == nil {
 		return errors.New("DNS readiness probe unavailable")
 	}
 	if audit, ok := g.kernel.(interface {
@@ -183,9 +188,6 @@ func (g *GateManager) Preflight(ctx context.Context, listen string) error {
 			return e
 		}
 	}
-	g.mu.Lock()
-	probe := g.probe
-	g.mu.Unlock()
 	return probe(ctx, listen, p)
 }
 func (g *GateManager) Enable(ctx context.Context, listen string) error {
@@ -249,6 +251,9 @@ func (g *GateManager) failed(e error) {
 		g.bootRetries++
 		g.lastError = e.Error()
 		g.state = "DEGRADED"
+		if g.bootRetries == 1 {
+			log.Printf("RF_DNS_GATE: DEGRADED boot retry: %v", e)
+		}
 		return
 	}
 	g.bootRetryUntil = time.Time{}
@@ -260,8 +265,9 @@ func (g *GateManager) failed(e error) {
 	if errors.As(e, &conflictErr) {
 		g.state = "CONFLICT"
 		g.failures = 3
-	} else if g.failures >= 3 {
-		g.state = "RECOVERY_REQUIRED"
+		log.Printf("RF_DNS_GATE: CONFLICT manual retry required: %v", e)
+	} else if g.failures == 1 || g.failures == 3 || g.failures%10 == 0 {
+		log.Printf("RF_DNS_GATE: DEGRADED attempt=%d automatic retry: %v", g.failures, e)
 	}
 }
 func (g *GateManager) startWorker() {
@@ -285,6 +291,14 @@ func (g *GateManager) startWorker() {
 			child, c := context.WithTimeout(ctx, 20*time.Second)
 			_ = g.Reconcile(child, false)
 			c()
+			g.mu.Lock()
+			slow := g.failures >= 3
+			g.mu.Unlock()
+			if slow {
+				t.Reset(gateRetryBackoff)
+			} else {
+				t.Reset(4 * time.Second)
+			}
 		}
 	}()
 }
@@ -310,10 +324,13 @@ func (g *GateManager) Reconcile(ctx context.Context, explicit bool) error {
 	g.mu.Lock()
 	desired := g.desired && !g.paused
 	p := g.plan
-	attempts := g.failures
+	blocked := g.state == "CONFLICT"
 	if explicit {
 		g.failures = 0
-		attempts = 0
+		blocked = false
+		if g.state == "CONFLICT" {
+			g.state = "DEGRADED"
+		}
 		g.bootRetryUntil = time.Time{}
 		g.bootRetries = 0
 	}
@@ -321,8 +338,8 @@ func (g *GateManager) Reconcile(ctx context.Context, explicit bool) error {
 	if !desired {
 		return nil
 	}
-	if attempts >= 3 {
-		return errors.New("DNS controller recovery budget exhausted; explicit retry required")
+	if blocked {
+		return errors.New("DNS controller ownership conflict; explicit retry required")
 	}
 	// Re-discover addresses on every round, but only on the fixed managed bridge.
 	listen := ""
@@ -368,16 +385,21 @@ func (g *GateManager) Reconcile(ctx context.Context, explicit bool) error {
 	if e != nil {
 		g.failed(e)
 		g.mu.Lock()
-		stop := g.failures >= 3
+		cleanupNeeded := g.failures == 3 || g.state == "CONFLICT"
 		g.mu.Unlock()
-		if stop {
+		if cleanupNeeded {
 			cleanup, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-			_ = g.kernel.Remove(cleanup, p, false)
+			if removeErr := g.kernel.Remove(cleanup, p, false); removeErr != nil {
+				log.Printf("RF_DNS_GATE: cleanup deferred: %v", removeErr)
+			}
 			cancel()
 		}
 		return e
 	}
 	g.mu.Lock()
+	if g.failures > 0 || g.bootRetries > 0 {
+		log.Printf("RF_DNS_GATE: ACTIVE recovered after %d ordinary and %d boot retries", g.failures, g.bootRetries)
+	}
 	g.plan = next
 	g.active = true
 	g.state = "ACTIVE"
@@ -541,6 +563,10 @@ func (g *GateManager) SetProbe(probe func(context.Context, string, GatePlan) err
 }
 
 func (g *GateManager) Quiesce(ctx context.Context) error {
+	if err := g.acquire(ctx); err != nil {
+		return err
+	}
+	defer g.op.Unlock()
 	g.mu.Lock()
 	p := g.plan
 	g.active = false

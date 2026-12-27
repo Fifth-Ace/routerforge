@@ -105,7 +105,7 @@ func TestP44BootGraceStillRejectsForeignRulesAndExpires(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		g2.failed(errGateTopologyChanged)
 	}
-	if s := g2.Status(); s["state"] != "RECOVERY_REQUIRED" || s["recovery_attempts"] != 3 {
-		t.Fatalf("boot deadline must bound retries after initial success: %#v", s)
+	if s := g2.Status(); s["state"] != "DEGRADED" || s["recovery_attempts"] != 3 {
+		t.Fatalf("expired boot grace must not disable ordinary retries: %#v", s)
 	}
 }

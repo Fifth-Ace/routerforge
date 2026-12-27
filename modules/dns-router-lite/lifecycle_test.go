@@ -188,8 +188,18 @@ func TestP19ListenerCrashRecoversAppliedNotDraft(t *testing.T) {
 	if e := m.engine.Close(context.Background()); e != nil {
 		t.Fatal(e)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+	factory := m.Factory
+	m.Factory = func(dr.Upstream) (upstream.Upstream, error) {
+		return nil, errors.New("temporary listener startup failure")
+	}
+	for i := 1; i <= 5; i++ {
+		if err := m.controllerTick(ctx); err == nil || m.recoveryAttempts != i {
+			t.Fatalf("recovery attempt %d: %v", i, err)
+		}
+	}
+	m.Factory = factory
 	if e := m.controllerTick(ctx); e != nil {
 		t.Fatal(e)
 	}
@@ -358,5 +368,48 @@ func TestP19OfflineStopPreservesLastExplicitOFFAndRejectsLiveOwner(t *testing.T)
 	after, err := m.intentStore().Load()
 	if err != nil || after.ServiceEnabled || after.InterceptionEnabled {
 		t.Fatal("offline OFF lost", err)
+	}
+}
+
+func TestTopologyOutagePreservesListenerAndManualOff(t *testing.T) {
+	m, rev, _ := lifecycleFixture(t)
+	ctx := context.Background()
+	plan := m.Gate.planFactory
+	var unavailable atomic.Bool
+	m.Gate.planFactory = func(listen string) (GatePlan, error) {
+		if unavailable.Load() {
+			return GatePlan{}, errors.New("bridge temporarily unavailable")
+		}
+		return plan(listen)
+	}
+	if err := m.control("start", rev); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.gateControl(ctx, "enable", rev); err != nil {
+		t.Fatal(err)
+	}
+	engine := m.engine
+	unavailable.Store(true)
+	for i := 0; i < 5; i++ {
+		if err := m.Gate.Reconcile(ctx, false); err == nil {
+			t.Fatal("missing topology accepted")
+		}
+		if err := m.controllerTick(ctx); err != nil || m.engine != engine {
+			t.Fatalf("healthy listener replaced: %v", err)
+		}
+	}
+	if err := m.gateControl(ctx, "disable", rev); err != nil {
+		t.Fatal(err)
+	}
+	unavailable.Store(false)
+	m.Gate.Notify()
+	if err := m.controllerTick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Gate.Reconcile(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if status := m.Gate.Status(); status["active"] != false || status["desired"] != false {
+		t.Fatalf("manual OFF lost: %v", status)
 	}
 }

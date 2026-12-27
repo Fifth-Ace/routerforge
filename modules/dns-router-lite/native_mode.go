@@ -439,6 +439,7 @@ func (m *Manager) reconcileNativeContext(ctx context.Context, cfg dr.Config) (re
 			if result != nil {
 				m.nativeError = result.Error()
 				m.nativeRetries++
+				m.nativeRetryAt = time.Now().Add(time.Minute)
 			} else {
 				m.nativeError = ""
 				m.nativeRetries = 0

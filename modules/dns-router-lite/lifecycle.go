@@ -176,6 +176,7 @@ func (m *Manager) start(c dr.Config, rev string, persist bool) error {
 	m.revision = rev
 	m.Health = tracker
 	m.maintenance = false
+	m.recoveryAttempts = 0
 	m.lastError = mirrorError
 	m.mu.Unlock()
 	return nil

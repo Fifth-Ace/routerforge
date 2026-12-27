@@ -377,3 +377,103 @@ func TestP19LocalNamespacesForwardOnlyToStockDNS(t *testing.T) {
 		t.Fatal("public default forwarded back into stock DNS", answer)
 	}
 }
+
+func TestPublicReverseUsesSelectedDNSAndLocalReverseStaysOnKeenetic(t *testing.T) {
+	var localCount, publicCount atomic.Int32
+	local := dnsFixture(t, "LOCAL", &localCount)
+	public := dnsFixture(t, "PUBLIC", &publicCount)
+	c := fixtureConfig(t)
+	c.Service.CacheBytes = 0
+	e, err := NewEngine(c, func(dr.Upstream) (upstream.Upstream, error) {
+		return upstream.AddressToUpstream(public, &upstream.Options{Timeout: time.Second})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = e.local.Close()
+	e.local, err = upstream.AddressToUpstream(local, &upstream.Options{Timeout: time.Second})
+	if err != nil {
+		e.closeServers()
+		t.Fatal(err)
+	}
+	if err = e.Start(context.Background()); err != nil {
+		e.closeServers()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.Close(context.Background()) })
+	for _, item := range []struct {
+		ip     string
+		public bool
+	}{
+		{"104.20.26.136", true},
+		{"2606:4700:10::6814:1a88", true},
+		{"192.168.1.12", false},
+		{"100.64.3.4", false},
+		{"fe80::1", false},
+		{"fd12::1", false},
+		{"127.0.0.1", false},
+	} {
+		name, err := dns.ReverseAddr(item.ip)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := new(dns.Msg)
+		q.SetQuestion(name, dns.TypePTR)
+		beforeLocal, beforePublic := localCount.Load(), publicCount.Load()
+		_, _, err = (&dns.Client{Net: "udp", Timeout: 4 * time.Second}).Exchange(q, c.Service.Listen)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if item.public {
+			if publicCount.Load() != beforePublic+1 || localCount.Load() != beforeLocal {
+				t.Fatalf("public reverse used wrong resolver: %s", item.ip)
+			}
+		} else if localCount.Load() != beforeLocal+1 || publicCount.Load() != beforePublic {
+			t.Fatalf("local reverse used wrong resolver: %s", item.ip)
+		}
+	}
+}
+
+func TestPTRBurstKeepsListenerReady(t *testing.T) {
+	var count atomic.Int32
+	addr := dnsFixture(t, "PUBLIC", &count)
+	cfg := fixtureConfig(t)
+	cfg.Service.CacheBytes = 0
+	e := startFixture(t, cfg, func(dr.Upstream) (upstream.Upstream, error) {
+		return upstream.AddressToUpstream(addr, &upstream.Options{Timeout: 3 * time.Second})
+	})
+	const clients = 48
+	results := make(chan error, clients)
+	for i := 0; i < clients; i++ {
+		go func(client int) {
+			network := "udp"
+			if client%8 == 0 {
+				network = "tcp"
+			}
+			c := &dns.Client{Net: network, Timeout: 5 * time.Second}
+			for round := 0; round < 8; round++ {
+				q := new(dns.Msg)
+				q.SetQuestion(fmt.Sprintf("%d.%d.20.104.in-addr.arpa.", client+1, round), dns.TypePTR)
+				answer, _, err := c.Exchange(q, cfg.Service.Listen)
+				if err != nil || answer == nil || answer.Rcode != dns.RcodeSuccess {
+					results <- fmt.Errorf("%s PTR client %d: %v / %v", network, client, err, answer)
+					return
+				}
+			}
+			results <- nil
+		}(i)
+	}
+	for i := 0; i < clients; i++ {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+		if i == 0 {
+			if err := e.GateReady(context.Background(), cfg.Service.Listen, e.readinessPlan()); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	if count.Load() != clients*8 {
+		t.Fatalf("external PTR count %d", count.Load())
+	}
+}

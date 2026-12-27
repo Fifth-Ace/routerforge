@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	dr "github.com/Fifth-Ace/routerforge/modules/dns-router-runtime"
@@ -22,30 +23,51 @@ func (m *Manager) controllerTick(ctx context.Context) (err error) {
 	maintenance := m.maintenance
 	attempts := m.recoveryAttempts
 	nativeEnabled := m.native.Enabled
-	retryNative := nativeEnabled && m.nativeRetries < 4 && (m.nativeError != "" || m.nativeVerifiedAt.IsZero())
+	retryNative := nativeEnabled && (m.nativeRetries < 4 || !time.Now().Before(m.nativeRetryAt)) && (m.nativeError != "" || m.nativeVerifiedAt.IsZero())
 	checkNative := nativeEnabled && len(m.native.Owned) > 0 && !m.nativeVerifiedAt.IsZero() && time.Since(m.nativeVerifiedAt) >= time.Minute
 	m.mu.Unlock()
-	if !s.ServiceEnabled || maintenance || attempts >= 3 {
+	if !s.ServiceEnabled || maintenance {
 		return nil
 	}
 	defer func() {
 		if err != nil {
 			m.mu.Lock()
 			m.recoveryAttempts++
-			m.lastError = fmt.Sprintf("listener recovery %d/3: %v", m.recoveryAttempts, err)
+			m.lastError = fmt.Sprintf("listener recovery attempt %d: %v", m.recoveryAttempts, err)
+			if m.recoveryAttempts == 1 || m.recoveryAttempts%6 == 0 {
+				log.Printf("RF_DNS_LISTENER: %s", m.lastError)
+			}
 			m.mu.Unlock()
 		}
 	}()
 	var failure error
 	if eng != nil {
+		// A temporary topology discovery failure does not imply a dead listener.
+		// Still revalidate the service against a successfully discovered LAN plan.
 		plan := eng.readinessPlan()
-		if s.InterceptionEnabled && m.Gate != nil {
-			plan, failure = m.Gate.makePlan(eng.cfg.Service.Listen)
+		if s.InterceptionEnabled && !nativeEnabled && m.Gate != nil {
+			if next, planErr := m.Gate.makePlan(eng.cfg.Service.Listen); planErr == nil {
+				plan = next
+			}
 		}
+		failure = eng.GateReady(ctx, eng.cfg.Service.Listen, plan)
 		if failure == nil {
-			failure = eng.GateReady(ctx, eng.cfg.Service.Listen, plan)
-		}
-		if failure == nil {
+			if s.InterceptionEnabled && !nativeEnabled && m.Gate != nil {
+				m.Gate.mu.Lock()
+				resumeGate := m.Gate.paused && m.Gate.desired && m.Gate.state != "CONFLICT"
+				m.Gate.mu.Unlock()
+				if resumeGate {
+					// Restore starts the Gate worker on failure. Listener health is independent.
+					_ = m.Gate.Restore(ctx, eng.cfg.Service.Listen)
+				}
+			}
+			m.mu.Lock()
+			if m.recoveryAttempts > 0 {
+				log.Printf("RF_DNS_LISTENER: ACTIVE recovered after %d attempts", m.recoveryAttempts)
+				m.recoveryAttempts = 0
+				m.lastError = ""
+			}
+			m.mu.Unlock()
 			if retryNative {
 				_ = m.reconcileNative(eng.cfg)
 			} else if checkNative {
@@ -55,6 +77,9 @@ func (m *Manager) controllerTick(ctx context.Context) (err error) {
 		}
 	} else {
 		failure = errors.New("applied listener is not running")
+	}
+	if attempts == 0 {
+		log.Printf("RF_DNS_LISTENER: DEGRADED: %v; interception desired=%t", failure, s.InterceptionEnabled)
 	}
 	if nativeEnabled {
 		if err := m.reconcileNative(dr.Config{}); err != nil {
@@ -76,15 +101,14 @@ func (m *Manager) controllerTick(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
-	if s.InterceptionEnabled && m.Gate != nil {
-		if err = m.Gate.Restore(ctx, c.Service.Listen); err != nil {
-			return err
-		}
+	if s.InterceptionEnabled && !nativeEnabled && m.Gate != nil && m.Gate.Status()["state"] != "CONFLICT" {
+		_ = m.Gate.Restore(ctx, c.Service.Listen)
 	}
 	if nativeEnabled {
 		_ = m.reconcileNative(c)
 	}
 	m.mu.Lock()
+	log.Printf("RF_DNS_LISTENER: ACTIVE restarted applied configuration")
 	m.recoveryAttempts = 0
 	m.lastError = ""
 	m.mu.Unlock()
@@ -99,13 +123,8 @@ func (m *Manager) RunController(ctx context.Context) {
 			return
 		case <-ticker.C:
 			check, cancel := context.WithTimeout(ctx, 8*time.Second)
-			err := m.controllerTick(check)
+			_ = m.controllerTick(check)
 			cancel()
-			if err != nil {
-				m.mu.Lock()
-				m.lastError = err.Error()
-				m.mu.Unlock()
-			}
 		}
 	}
 }

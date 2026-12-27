@@ -221,7 +221,7 @@ func newEngineWithTopology(c dr.Config, factory Factory, discover func() (string
 	}
 	// The stock proxy retains local DHCP names. This path is used exclusively
 	// for local namespaces and never as a public/default fallback.
-	e.local, err = upstream.AddressToUpstream("127.0.0.1:53", &upstream.Options{Timeout: 2 * time.Second})
+	e.local, err = upstream.AddressToUpstream("127.0.0.1:53", &upstream.Options{Timeout: 3 * time.Second})
 	if err != nil {
 		e.closeServers()
 		return nil, err
@@ -422,6 +422,21 @@ func localName(name string) bool {
 	}
 	return false
 }
+
+// Only complete public reverse lookups use the selected external resolver.
+// Keep private, non-unicast, shared-address and incomplete reverse zones with Keenetic.
+func (e *Engine) publicReverse(q *dns.Msg) bool {
+	ip := reverseAddrP31(q).Unmap()
+	if !ip.IsValid() || !ip.IsGlobalUnicast() || ip.IsPrivate() || netip.MustParsePrefix("100.64.0.0/10").Contains(ip) {
+		return false
+	}
+	for _, network := range e.allowed {
+		if network.Contains(net.IP(ip.AsSlice())) {
+			return false
+		}
+	}
+	return true
+}
 func (e *Engine) handle(ctx context.Context, p *proxy.Proxy, d *proxy.DNSContext) error {
 	internal := false
 	if len(d.Req.Question) == 1 {
@@ -509,7 +524,7 @@ func (e *Engine) handle(ctx context.Context, p *proxy.Proxy, d *proxy.DNSContext
 	}
 	ctx = context.WithValue(ctx, clientRouteKey{}, clientRoute{identity, route})
 	// P35 opt-in local zone is handled before stock-local and external resolvers.
-	// All names outside *.rf.home.arpa remain owned by Keenetic (including PTR).
+	// Local namespaces remain owned by Keenetic; complete public PTR uses normal DNS policy.
 	if answer, handled := e.localRecords.answer(d.Req); handled {
 		d.Res = answer
 		trace := Trace{Time: time.Now().UTC(), Client: d.Addr.Addr().String(), Name: name,
@@ -519,7 +534,7 @@ func (e *Engine) handle(ctx context.Context, p *proxy.Proxy, d *proxy.DNSContext
 		e.addTrace(trace)
 		return nil
 	}
-	if localName(name) && !e.customReverseP31(d.Req) {
+	if localName(name) && !e.customReverseP31(d.Req) && !e.publicReverse(d.Req) {
 		start := time.Now()
 		var err error
 		d.Res, err = e.local.Exchange(ctx, d.Req)

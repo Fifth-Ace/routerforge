@@ -236,7 +236,9 @@ test('P19 recovery shows desired vs observed and explicit retry without inventin
   await until(()=>d.getElementById('serverCount').textContent.includes('2 DNS'));
   d.getElementById('defaultDNS').value='old';d.getElementById('defaultDNS').dispatchEvent(new f.w.Event('change',{bubbles:true}));d.getElementById('applyButton').click();await until(()=>f.getActive());
   for(const state of ['DEGRADED','RECOVERY_REQUIRED','CONFLICT']){
-   f.setGate({state,active:false,desired:true,last_error:'xtables lock budget exhausted',lease_seconds:60});d.getElementById('refreshLogs').click();await until(()=>d.getElementById('gateAdvice').textContent.includes('xtables lock')&&!d.getElementById('gatePreflight').disabled&&d.getElementById('gateBadge').textContent===(state==='DEGRADED'?'Восстановление':state==='CONFLICT'?'Конфликт':'Требуется проверка'));
+   f.setGate({state,active:false,desired:true,last_error:'xtables lock budget exhausted',lease_seconds:60});d.getElementById('refreshLogs').click();await until(()=>d.getElementById('gateAdvice').textContent.includes('xtables lock')&&!d.getElementById('gatePreflight').disabled&&d.getElementById('gateBadge').textContent===(state==='DEGRADED'?'Автовосстановление':state==='CONFLICT'?'Конфликт — требуется вмешательство':'Требуется проверка'));
+   if(state==='DEGRADED')a.match(d.getElementById('gateAdvice').textContent,/Повторяем автоматически/);
+   if(state==='CONFLICT')a.match(d.getElementById('gateAdvice').textContent,/повтори вручную/);
    a.match(d.getElementById('gateAdvice').textContent,/Желаемое состояние: ВКЛ/);a.equal(d.getElementById('gatePreflight').textContent,'Повторить восстановление');a.equal(d.getElementById('gateEnable').disabled,true);a.equal(d.getElementById('gateDisable').disabled,false);
   }
   d.getElementById('gatePreflight').click();await until(()=>d.getElementById('gateBadge').textContent==='Активен');

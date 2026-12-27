@@ -251,6 +251,13 @@ func startWeb(listen string, version string) error {
 	auth.registerHandlers(mux)
 	gateway := newNativeGateway()
 	mux.HandleFunc(gatewaySettings, gateway.management(auth))
+	registerNetworkDeviceHandlers(mux, func(r *http.Request) bool {
+		if !auth.authRequired() {
+			return true
+		}
+		user, ok := auth.sessionUser(r)
+		return ok && user == "root"
+	})
 	mux.HandleFunc("/api/settings/logging", coreLoggingHandler)
 	mux.HandleFunc("/api/settings/keenetic", coreKeeneticHandler)
 	mux.HandleFunc("/api/settings/dashboard", dashboardSettings(dashboardPath, func(r *http.Request) bool {

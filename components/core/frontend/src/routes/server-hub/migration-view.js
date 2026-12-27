@@ -30,7 +30,7 @@ export function actionsFor(row, outcome, blocked, edited) {
     if (a==='source') return row.sourceState!=='restored';
     if (a==='check') return !allowed.includes('resume');
     if (a==='cancel' && row.phase==='done') return false;
-    return ['verify','activate','retry','return','resume','cancel'].includes(a);
+    return ['restart','verify','activate','retry','return','resume','cancel'].includes(a);
   });
 }
 

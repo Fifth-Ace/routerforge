@@ -6,7 +6,7 @@ import (
 )
 
 func TestMigrationExchange(t *testing.T) {
-	for _, operation := range []string{"resume", "verify"} {
+	for _, operation := range []string{"resume", "verify", "restart"} {
 		t.Run(operation, func(t *testing.T) {
 			testMigrationExchange(t, operation)
 		})

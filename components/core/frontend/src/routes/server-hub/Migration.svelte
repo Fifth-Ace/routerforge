@@ -10,9 +10,10 @@
   $: sources=targets.filter(t=>t.device!==current?.device);
   $: sshSources=devices.filter(d=>d.enabled&&d.id!==current?.device).flatMap(d=>d.connections.filter(c=>c.enabled&&c.adapterId==='ssh-linux').map(c=>({id:c.id,name:d.name,endpoint:c.endpoints?.[0]})));
   $: locked=!!status?.id&&status.phase!=='cancelled';
-  $: labels={verify:tr('Повторить итоговую проверку','Repeat final checks'),activate:tr('Запустить приложения на назначении','Start destination apps'),pause:tr('Приостановить','Pause'),check:tr('Проверить связь','Test connection'),prepare:tr('Подготовить','Prepare'),start:tr('Запустить миграцию','Start migration'),resume:tr('Продолжить','Resume'),retry:tr('Повторить','Retry'),cancel:tr('Отменить и очистить','Cancel and clean up'),stop:tr('Отменить после синхронизации','Cancel after sync'),return:tr('Вернуть на источник','Return to source'),source:tr('Запустить источник без остановки назначения','Start source without stopping destination')};
-  $: phases={checks:tr('Итоговая проверка','Final checks'),dependencies:tr('Согласование пакетов APT','Resolving APT dependencies'),install:tr('Установка пакетов','Installing packages'),dkms:tr('Сборка DKMS','Building DKMS'),systemd:tr('Запуск служб systemd','Starting systemd services'),deferred:tr('Запуск отложен','Activation deferred'),unchanged:tr('Без изменений','Unchanged'),staging:tr('Подготовка данных','Staging data'),check:labels.check,stopping:tr('Остановка','Stopping'),'legacy-source':labels.source,'restart-source':labels.source,idle:tr('Ожидание','Idle'),inventory:tr('Инвентаризация','Inventory'),initial:tr('Первая синхронизация','Initial sync'),prepare:tr('Подготовка','Preparing'),ready:tr('Готов к переносу','Ready to migrate'),final:tr('Финальная синхронизация','Final sync'),'resume-source':tr('Возврат источника','Restarting source'),publish:tr('Развёртывание','Deploying'),start:tr('Запуск приложений','Starting apps'),retry:tr('Нужен повтор','Retry needed'),done:tr('Итоговая проверка','Final checks'),returned:tr('Возвращено на источник','Returned to source'),returning:tr('Возврат','Returning'),cancelled:tr('Отменено','Cancelled'),undo:tr('Откат','Rolling back'),recovering:tr('Восстановление','Recovering'),unknown:tr('Нет данных','Unknown'),stopped:tr('Остановлен','Stopped'),verified:tr('Проверен','Verified'),unverified:tr('Не проверен','Unverified'),restored:tr('Восстановлен','Restored')};
+  $: labels={restart:tr('Запустить отказавшие приложения','Start failed applications'),verify:tr('Повторить итоговую проверку','Repeat final checks'),activate:tr('Запустить приложения на назначении','Start destination apps'),pause:tr('Приостановить','Pause'),check:tr('Проверить связь','Test connection'),prepare:tr('Подготовить','Prepare'),start:tr('Запустить миграцию','Start migration'),resume:tr('Продолжить','Resume'),retry:tr('Повторить','Retry'),cancel:tr('Отменить и очистить','Cancel and clean up'),stop:tr('Отменить после синхронизации','Cancel after sync'),return:tr('Вернуть на источник','Return to source'),source:tr('Запустить источник без остановки назначения','Start source without stopping destination')};
+  $: phases={reboot:tr('Перезагрузка назначения','Destination reboot'),checks:tr('Итоговая проверка','Final checks'),dependencies:tr('Согласование пакетов APT','Resolving APT dependencies'),install:tr('Установка пакетов','Installing packages'),dkms:tr('Сборка DKMS','Building DKMS'),systemd:tr('Запуск служб systemd','Starting systemd services'),deferred:tr('Запуск отложен','Activation deferred'),unchanged:tr('Без изменений','Unchanged'),staging:tr('Подготовка данных','Staging data'),check:labels.check,stopping:tr('Остановка','Stopping'),'legacy-source':labels.source,'restart-source':labels.source,idle:tr('Ожидание','Idle'),inventory:tr('Инвентаризация','Inventory'),initial:tr('Первая синхронизация','Initial sync'),prepare:tr('Подготовка','Preparing'),ready:tr('Готов к переносу','Ready to migrate'),final:tr('Финальная синхронизация','Final sync'),'resume-source':tr('Возврат источника','Restarting source'),publish:tr('Развёртывание','Deploying'),start:tr('Запуск приложений','Starting apps'),retry:tr('Нужен повтор','Retry needed'),done:tr('Итоговая проверка','Final checks'),returned:tr('Возвращено на источник','Returned to source'),returning:tr('Возврат','Returning'),cancelled:tr('Отменено','Cancelled'),undo:tr('Откат','Rolling back'),recovering:tr('Восстановление','Recovering'),unknown:tr('Нет данных','Unknown'),stopped:tr('Остановлен','Stopped'),verified:tr('Проверен','Verified'),unverified:tr('Не проверен','Unverified'),restored:tr('Восстановлен','Restored')};
   $: errors={
+    MIGRATION_KERNEL_PREPARATION_FAILED:tr('Не удалось подготовить ядро после перезагрузки. Проверь журнал.','Kernel preparation failed after reboot. Review the log.'),
     RFS_MANAGEMENT_UPDATE_REQUIRED:tr('Нужна версия RFS с Migration API.','Update RFS to a version with Migration API.'),
     MIGRATION_ACTION:tr('Действие недоступно. Обнови статус.','Action unavailable. Refresh status.'),
     MIGRATION_SOURCE_REQUIRED:tr('Выбери другой сервер источником.','Choose a different source server.'),
@@ -66,7 +67,7 @@
     failed:tr('Ошибка','Failed'),partial:stage==='done'&&summary.verificationIssues?.length?tr('Перенос выполнен, требуется проверка приложений','Transferred, application review required'):tr('Завершено частично','Partially completed'),
     success:summary.verification==='warnings'?tr('Миграция завершена с предупреждениями','Migration complete with warnings'):tr('Миграция завершена · готово к переключению DNS','Migration complete · ready for DNS cutover'),cancelled:tr('Миграция отменена','Cancelled'),
     returned:tr('Работа возвращена на источник','Workloads returned to source'),
-    offline:tr('Состояние недоступно','Status unavailable')
+    offline:summary.kernelResume?phases.reboot:tr('Состояние недоступно','Status unavailable')
   };
   $: stepStatus={planned:tr('Запланировано','Planned'),running:title.running,paused:title.paused,failed:title.failed,success:tr('Готово','Passed'),cancelled:tr('Отменено','Cancelled')};
   $: sides={source:tr('Источник','Source'),destination:tr('Назначение','Destination')};
@@ -75,13 +76,13 @@
     idle:tr('Выбери серверы и проверь доступ с назначения к источнику.','Choose the servers and test access from destination to source.'),
     connected:tr('Можно собрать инвентаризацию и подготовить назначение.','Run inventory and prepare the destination.'),
     ready:tr('Сверь ресурсы и службы. Во время финальной синхронизации приложения источника остановятся и запустятся снова.','Review resources and services. Final sync will stop and restart the source applications.'),
-    paused:status?.reboot?tr('Перезагрузи назначение и продолжи подготовку.','Reboot the destination and continue preparation.'):tr('Продолжи с сохранённого этапа.','Resume from the saved checkpoint.'),
+    paused:summary.kernelResume?tr('Назначение перезагружается. Подготовка продолжится автоматически.','The destination is rebooting. Preparation will resume automatically.'):status?.reboot?tr('Перезагрузи назначение и продолжи подготовку.','Reboot the destination and continue preparation.'):tr('Продолжи с сохранённого этапа.','Resume from the saved checkpoint.'),
     cancelled:tr('Для нового переноса сначала проверь связь.','Test the connection to start another migration.'),
     failed:tr('Устрани причину ошибки перед повтором.','Resolve the error before retrying.'),
     success:tr('Проверь приложения снаружи и переключи DNS вручную.','Check external access and switch DNS manually.'),
     returned:tr('Назначение остановлено. Новые записи с него не копировались.','The destination is stopped. Its new writes were not copied back.'),
     partial:tr('Проверь результаты и предупреждения до переключения DNS.','Review the results and warnings before switching DNS.'),
-    offline:tr('Обнови статус перед следующим действием.','Refresh status before taking another action.')
+    offline:tr('Автоматически восстанавливаем связь с исполнителем.','Reconnecting to the worker automatically.')
   };
   $: steps=edited?[]:status?.steps||[];
   $: activeName=pending?labels[pending]:task.op==='check'?labels.check:stage==='done'?tr('Формирование отчёта','Preparing report'):phases[stage]||labels[task.op];
@@ -270,6 +271,9 @@
         {#if !edited&&task.op}<span class="time">{tr('Задание','Task')} · {duration(status.elapsed)}</span>{/if}
       </div>
       {#if showState==='running'||showState==='submitting'}
+        {#if endpointName&&destinationName&&!edited}
+          <b>{endpointName} → {destinationName}</b>
+        {/if}
         <strong>{status.active&&lastEvent&&task.op!=='check'?(phases[lastEvent.operation]||activeName)+' '+lastEvent.detail:activeName}</strong>
         {#if lastEvent}<small>{tr('Последнее событие','Last event')} · {stamp(lastEvent.at,locale)}</small>{/if}
       {:else if blocked&&!operationError}
@@ -305,6 +309,12 @@
             </div>
           {/each}
         </div>
+      {/if}
+      {#if !edited&&summary.cloneReplacements?.length}
+        <div>{tr('Замены пакетов','Package replacements')} · {summary.cloneReplacements.join(', ')}</div>
+      {/if}
+      {#if !edited&&summary.repositoryWarnings?.length}
+        <div class="warning">{tr('Проверь выпуск репозитория','Check repository suite')} · {summary.repositoryWarnings.join(', ')}</div>
       {/if}
       {#if apt}
         <section data-apt class="apt">
@@ -399,6 +409,12 @@
         </div>
       </div>
     {/if}
+    {#if !edited && summary.totalSeconds!=null}
+      <article class="card clocks">
+        <div><small>{tr('Общее время','Total elapsed')}</small><strong>{duration(summary.totalSeconds)}</strong></div>
+        <div><small>{tr('Простой при переключении','Cutover downtime')}</small><strong>{duration(summary.downtimeSeconds)}</strong></div>
+      </article>
+    {/if}
     {#if !edited&&!blocked&&(summary.planned!=null||summary.transferred!=null||summary.free!=null||status.workSeconds>0)}
       <div class="metrics">
         {#each [[tr('К переносу','Planned'),bytes(summary.planned,locale)],[tr('Передано за все проходы','All sync passes'),bytes(summary.transferred,locale)],[tr('Свободно на назначении','Destination free'),bytes(summary.free??hosts.destination?.free,locale)],[tr('Время работы','Active time'),duration(status.workSeconds)]] as metric}
@@ -473,12 +489,6 @@
         {/each}
       </div>
     {/if}
-    {#if !edited && summary.totalSeconds!=null}
-      <article class="card line">
-        <div><small>{tr('Общее время','Total elapsed')}</small><strong>{duration(summary.totalSeconds)}</strong></div>
-        <div><small>{tr('Окно переключения','Cutover window')}</small><strong>{duration(summary.downtimeSeconds)}</strong></div>
-      </article>
-    {/if}
     {#each (edited?[]:summary.verificationIssues||[]) as issue}
       <div class="warning">{issue}</div>
     {/each}
@@ -519,6 +529,10 @@
   .migration,.card,.setup label,.command label,.route div,.transfer{display:grid;gap:10px;grid-template-columns:minmax(0,1fr);min-width:0;align-content:start}
   .migration{--muted:var(--rf-muted,var(--rf-d2-muted));--edge:var(--rf-border,var(--rf-d2-border));--tone:var(--rf-accent,#3985ce);overflow-wrap:anywhere}
   .card{padding:14px;border:1px solid var(--edge);border-radius:var(--rf-radius-card,10px);background:var(--rf-surface,var(--rf-panel,transparent))}
+  .clocks{grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr))}
+  .clocks div{display:grid;gap:4px}
+  .clocks strong{font-size:clamp(1.25rem,3vw,1.8rem);font-variant-numeric:tabular-nums}
+  .route div{background:color-mix(in srgb,var(--muted) 8%,transparent);border-radius:8px;padding:12px}
   .hero{border-inline-start:4px solid var(--tone)}
   .good{--tone:#199569}.bad{--tone:#d54a4a}.warn{--tone:#c88a24}
   .line,.rf-card-head,.rf-actions,h3,.switch{display:flex;align-items:center;gap:8px;flex-wrap:wrap}

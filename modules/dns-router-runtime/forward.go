@@ -54,10 +54,12 @@ type ShadowStats struct {
 }
 
 type UpstreamStats struct {
-	Attempts      uint64 `json:"attempts"`
-	Successes     uint64 `json:"successes"`
-	Failures      uint64 `json:"failures"`
-	LastLatencyMS int64  `json:"last_latency_ms"`
+	Attempts       uint64 `json:"attempts"`
+	Successes      uint64 `json:"successes"`
+	Failures       uint64 `json:"failures"`
+	LastLatencyMS  int64  `json:"last_latency_ms"`
+	Measured       bool   `json:"measured"`
+	LastMeasuredAt string `json:"last_measured_at,omitempty"`
 }
 
 type ShadowForwarder struct {
@@ -442,6 +444,8 @@ func (f *ShadowForwarder) recordUpstream(id string, success bool, elapsed time.D
 		s.Failures++
 	}
 	s.LastLatencyMS = elapsed.Milliseconds()
+	s.Measured = true
+	s.LastMeasuredAt = time.Now().UTC().Format(time.RFC3339)
 	f.upstreamStats[id] = s
 }
 

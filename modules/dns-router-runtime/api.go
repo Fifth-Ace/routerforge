@@ -272,7 +272,65 @@ func (a *API) Handler() http.Handler {
 				usage = f.Stats().Upstreams
 			}
 		}
-		respondJSON(w, 200, map[string]any{"upstream_ids": ids, "stats": usage, "revision": rev, "passive_only": true, "probe_network": false, "dns_interception": false})
+		respondJSON(w, 200, map[string]any{"upstream_ids": ids, "stats": usage, "revision": rev, "passive_only": true, "probe_network": false, "measurement_endpoint": "/v1/upstreams/probe", "dns_interception": false})
+	})
+	mux.HandleFunc("/v1/upstreams/probe", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", "GET")
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		cfg, _, err := a.Store.Load()
+		if err != nil {
+			fail(w, http.StatusInternalServerError, err)
+			return
+		}
+		id := strings.TrimSpace(r.URL.Query().Get("id"))
+		name := strings.TrimSpace(r.URL.Query().Get("name"))
+		if name == "" {
+			name = "example.com"
+		}
+		qtype := uint16(1)
+		switch strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("type"))) {
+		case "", "A":
+		case "AAAA":
+			qtype = 28
+		case "PTR":
+			qtype = 12
+		default:
+			fail(w, http.StatusBadRequest, errors.New("unsupported DNS probe type"))
+			return
+		}
+		var forwarder *ShadowForwarder
+		if a.Lifecycle != nil {
+			forwarder = a.Lifecycle.Forwarder()
+		}
+		if forwarder == nil {
+			forwarder = a.Shadow
+		}
+		if forwarder == nil || !forwarder.Active() {
+			fail(w, http.StatusServiceUnavailable, errors.New("DNS listener is not active"))
+			return
+		}
+		var upstreams []Upstream
+		for _, u := range cfg.Upstreams {
+			if id == "" || u.ID == id {
+				upstreams = append(upstreams, u)
+			}
+		}
+		if id != "" && len(upstreams) == 0 {
+			fail(w, http.StatusNotFound, errors.New("upstream not found"))
+			return
+		}
+		results := make([]UpstreamProbeResult, 0, len(upstreams))
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		for _, u := range upstreams {
+			results = append(results, probeUpstream(ctx, forwarder, u, name, qtype))
+		}
+		typeName := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("type")))
+		if typeName == "" { typeName = "A" }
+		respondJSON(w, http.StatusOK, map[string]any{"query": name, "type": typeName, "results": results, "measured": true})
 	})
 	// Runtime mutations are opt-in, revision-pinned, and affect loopback only.
 	mux.HandleFunc("/v1/shadow/control", func(w http.ResponseWriter, r *http.Request) {

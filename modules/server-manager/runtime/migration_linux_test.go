@@ -6,11 +6,19 @@ import (
 )
 
 func TestMigrationExchange(t *testing.T) {
+	for _, operation := range []string{"resume", "verify"} {
+		t.Run(operation, func(t *testing.T) {
+			testMigrationExchange(t, operation)
+		})
+	}
+}
+
+func testMigrationExchange(t *testing.T, operation string) {
 	for _, scenario := range []int{0, 1, 2, 3, 4} {
 		fail := scenario > 0
 		calls := 0
 		discarded := false
-		result := migrationExchange("resume", "job", binding{Host: "source.example", ConnectionID: "rfs-source"}, "192.0.2.2", func(source bool, req map[string]any) managementResult {
+		result := migrationExchange(operation, "job", binding{Host: "source.example", ConnectionID: "rfs-source"}, "192.0.2.2", func(source bool, req map[string]any) managementResult {
 			if req["action"] == "migration-capabilities" {
 				if !source {
 					t.Fatal(req)
@@ -43,7 +51,7 @@ func TestMigrationExchange(t *testing.T) {
 				}
 				return managementResult{OK: true, Result: json.RawMessage(`{"port":5000,"lease":"l","hostKey":"host"}`)}
 			case 3:
-				if source || req["action"] != "migration-resume" || req["id"] != "job" || req["host"] != "source.example" || req["ticket"] != "t" {
+				if source || req["action"] != "migration-"+operation || req["id"] != "job" || req["host"] != "source.example" || req["ticket"] != "t" {
 					t.Fatal(req)
 				}
 				if scenario == 4 {

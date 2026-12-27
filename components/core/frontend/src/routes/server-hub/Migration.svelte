@@ -59,12 +59,12 @@
   $: showState=problem?'offline':operationError?'failed':pending?'submitting':state;
   $: actions=actionsFor(status,state,blocked,edited).filter(a=>labels[a]);
   $: title={
-    deferred:tr('Данные развёрнуты · запуск отложен','Deployed · activation deferred'),
+    deferred:tr('Данные подготовлены · запуск отложен','Data staged · activation deferred'),
     submitting:tr('Отправка команды','Submitting command'),loading:tr('Получаем состояние','Loading status'),idle:tr('Не начато','Not started'),
     connected:tr('Соединение установлено','Connection verified'),running:tr('Выполняется','Running'),
     ready:tr('Готово к миграции','Ready to migrate'),paused:tr('Приостановлено','Paused'),
-    failed:tr('Ошибка','Failed'),partial:tr('Завершено частично','Partially completed'),
-    success:summary.verification==='warnings'?tr('Миграция завершена с предупреждениями','Migration complete with warnings'):tr('Миграция завершена','Migration complete'),cancelled:tr('Миграция отменена','Cancelled'),
+    failed:tr('Ошибка','Failed'),partial:stage==='done'&&summary.verificationIssues?.length?tr('Перенос выполнен, требуется проверка приложений','Transferred, application review required'):tr('Завершено частично','Partially completed'),
+    success:summary.verification==='warnings'?tr('Миграция завершена с предупреждениями','Migration complete with warnings'):tr('Миграция завершена · готово к переключению DNS','Migration complete · ready for DNS cutover'),cancelled:tr('Миграция отменена','Cancelled'),
     returned:tr('Работа возвращена на источник','Workloads returned to source'),
     offline:tr('Состояние недоступно','Status unavailable')
   };
@@ -436,6 +436,9 @@
           <small>{tr('Проверь фоновые задачи на двух серверах. Возврат остановит назначение без копирования новых записей обратно.','Check scheduled jobs on both servers. Returning stops the destination without copying new writes back.')}</small>
         {/if}
       </article>
+    {/if}
+    {#if !edited&&stage==='done'&&status.actions?.includes('return')}
+      <div class="warning">{tr('После запуска назначения данные могут разойтись. Возврат на источник не перенесёт новые записи обратно.','Data may diverge after activation. Returning to the source will leave new writes on the destination.')}</div>
     {/if}
     {#if summary.inventoryStale}
       <div class="warning">{tr('Не удалось обновить инвентаризацию назначения','Destination inventory refresh failed')}</div>

@@ -1,0 +1,62 @@
+name: Publish Live Service feed
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_path:
+        description: Signed-feed source file
+        required: false
+        default: live-service/source.json
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: routerforge-live-service-dev
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout DEV
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.5'
+
+      - name: Provision signing key in runner
+        env:
+          LIVE_SERVICE_PRIVATE_KEY_B64: ${{ secrets.LIVE_SERVICE_PRIVATE_KEY_B64 }}
+        run: |
+          set -euo pipefail
+          test -n "$LIVE_SERVICE_PRIVATE_KEY_B64" || { echo 'LIVE_SERVICE_PRIVATE_KEY_B64 is not configured' >&2; exit 1; }
+          printf '%s' "$LIVE_SERVICE_PRIVATE_KEY_B64" | base64 --decode > "$RUNNER_TEMP/live-service.ed25519"
+          chmod 600 "$RUNNER_TEMP/live-service.ed25519"
+
+      - name: Sign and validate feed
+        env:
+          SOURCE_PATH: ${{ inputs.source_path }}
+        run: |
+          set -euo pipefail
+          test -f "$SOURCE_PATH"
+          go run scripts/live-service-publisher.go publish \
+            -key "$RUNNER_TEMP/live-service.ed25519" \
+            -source "$SOURCE_PATH"
+          GO111MODULE=off go test ./internal/liveservice -run '^TestPublishedFeed$' -count=1
+
+      - name: Commit and push signed feed
+        run: |
+          set -euo pipefail
+          git config user.name Fifth-Ace
+          git config user.email 118599861+Fifth-Ace@users.noreply.github.com
+          git add live-service/feed.json
+          git diff --cached --quiet && { echo 'FEED_UNCHANGED'; exit 0; }
+          git commit -m 'chore(live-service): publish signed DEV feed [rf-ci-only]'
+          git push origin HEAD:dev

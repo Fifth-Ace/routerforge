@@ -39,6 +39,10 @@ jobs:
           test -n "$LIVE_SERVICE_PRIVATE_KEY_B64" || { echo 'LIVE_SERVICE_PRIVATE_KEY_B64 is not configured' >&2; exit 1; }
           printf '%s' "$LIVE_SERVICE_PRIVATE_KEY_B64" | base64 --decode > "$RUNNER_TEMP/live-service.ed25519"
           chmod 600 "$RUNNER_TEMP/live-service.ed25519"
+          test "$(wc -c < "$RUNNER_TEMP/live-service.ed25519")" = 64 || {
+            echo 'LIVE_SERVICE_PRIVATE_KEY_B64 must decode to one Ed25519 private key' >&2
+            exit 1
+          }
 
       - name: Sign and validate feed
         env:

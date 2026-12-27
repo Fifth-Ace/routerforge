@@ -194,6 +194,16 @@ func (e *Engine) EvaluateClientDNSQuestion(name, mac string) (ClientDecision, er
 	if isProtected(common.Domain) || common.Domain == "my.keenetic.net" || strings.HasSuffix(common.Domain, ".my.keenetic.net") {
 		return ClientDecision{Decision: Decision{Domain: common.Domain, Source: "system", Reason: "protected local namespace"}, Layer: "local_namespace"}, nil
 	}
+	return e.selectClientDNS(common, name, mac, hostname)
+}
+
+// EvaluatePublicPTR selects client or service defaults only for reverse names
+// already classified as public by the listener. Ordinary ARPA stays protected.
+func (e *Engine) EvaluatePublicPTR(name, mac string) (ClientDecision, error) {
+	return e.selectClientDNS(Decision{Domain: name}, name, mac, false)
+}
+
+func (e *Engine) selectClientDNS(common Decision, name, mac string, hostname bool) (ClientDecision, error) {
 	general := func(inherited bool) ClientDecision {
 		d := common
 		layer := "common_domain"

@@ -515,7 +515,12 @@ func (e *Engine) handle(ctx context.Context, p *proxy.Proxy, d *proxy.DNSContext
 			}
 		}
 	}
-	route, routeErr := e.policy.EvaluateClientDNSQuestion(name, identity.MAC)
+	publicPTR := e.publicReverse(d.Req)
+	evaluate := e.policy.EvaluateClientDNSQuestion
+	if publicPTR {
+		evaluate = e.policy.EvaluatePublicPTR
+	}
+	route, routeErr := evaluate(name, identity.MAC)
 	if routeErr != nil {
 		d.Res = new(dns.Msg)
 		d.Res.SetRcode(d.Req, dns.RcodeServerFailure)
@@ -534,7 +539,7 @@ func (e *Engine) handle(ctx context.Context, p *proxy.Proxy, d *proxy.DNSContext
 		e.addTrace(trace)
 		return nil
 	}
-	if localName(name) && !e.customReverseP31(d.Req) && !e.publicReverse(d.Req) {
+	if localName(name) && !e.customReverseP31(d.Req) && !publicPTR {
 		start := time.Now()
 		var err error
 		d.Res, err = e.local.Exchange(ctx, d.Req)
@@ -634,10 +639,14 @@ func (r *routingUpstream) Close() error    { r.e.closeServers(); return nil }
 func (r *routingUpstream) Exchange(ctx context.Context, q *dns.Msg) (*dns.Msg, error) {
 	e := r.e
 	name := strings.TrimSuffix(strings.ToLower(q.Question[0].Name), ".")
-	decision, err := e.policy.EvaluateClientDNSQuestion(name, "")
+	var decision dr.ClientDecision
+	var err error
 	if applied, ok := ctx.Value(clientRouteKey{}).(clientRoute); ok {
 		decision = applied.Route
-		err = nil
+	} else if e.publicReverse(q) {
+		decision, err = e.policy.EvaluatePublicPTR(name, "")
+	} else {
+		decision, err = e.policy.EvaluateClientDNSQuestion(name, "")
 	}
 	if err != nil {
 		return nil, err

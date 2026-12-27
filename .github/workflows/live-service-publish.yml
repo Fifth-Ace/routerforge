@@ -59,7 +59,7 @@ jobs:
         run: |
           set -euo pipefail
           git config user.name Fifth-Ace
-          git config user.email 118599861+Fifth-Ace@users.noreply.github.com
+          git config user.email 248300012+Fifth-Ace@users.noreply.github.com
           git add live-service/feed.json
           git diff --cached --quiet && { echo 'FEED_UNCHANGED'; exit 0; }
           git commit -m 'chore(live-service): publish signed DEV feed [rf-ci-only]'

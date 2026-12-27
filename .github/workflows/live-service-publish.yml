@@ -6,6 +6,7 @@ on:
     paths:
       - components/core/embedded/live-service-public-key.txt
       - live-service/source.json
+      - .github/workflows/live-service-publish.yml
   workflow_dispatch:
     inputs:
       source_path:

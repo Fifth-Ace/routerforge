@@ -223,7 +223,7 @@ go vet ./...
 
 ## Dev ARM64 — развитие платформы
 
-[Rolling Dev](https://github.com/Fifth-Ace/routerforge/releases/tag/routerforge-dev) — отдельный канал для тестирования на ARM64. Stable 1.0.0 и Beta сохраняют 11 пакетов; Dev включает также `routerforge-server-manager` (12 пакетов). Текущий принятый checkpoint — Dev r1755 (`19f8f7023b36`): Network Manager, Native Gateway transport и Global Network Doctor используют существующие реестры, Vault и наблюдателей. Физическая Mesh-приёмка остаётся отдельной процедурой.
+[Rolling Dev](https://github.com/Fifth-Ace/routerforge/releases/tag/routerforge-dev) — отдельный канал для тестирования на ARM64. Stable 1.0.0 и Beta сохраняют 11 пакетов; Dev включает также `routerforge-server-manager` (12 пакетов). Текущий принятый checkpoint — Dev r1757 (`9e98da78e3c2`): Network Manager, Native Gateway transport и Global Network Doctor используют существующие реестры, Vault и наблюдателей. Физическая Mesh-приёмка остаётся отдельной процедурой.
 
 - [Серверный мониторинг](docs/SERVER_MANAGER.md)
 - [Резервное копирование](docs/BACKUP_CENTER.md)

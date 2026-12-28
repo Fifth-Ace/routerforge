@@ -214,7 +214,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Dev ARM64 — platform development
 
-[Rolling Dev](https://github.com/Fifth-Ace/routerforge/releases/tag/routerforge-dev) is a separate ARM64 testing channel. Stable 1.0.0 and Beta retain 11 packages; Dev also includes `routerforge-server-manager` (12 packages). The current accepted checkpoint is Dev r1755 (`19f8f7023b36`): Network Manager, Native Gateway transport and Global Network Doctor use the existing registries, Vault and observers. Physical Mesh acceptance remains a separate procedure.
+[Rolling Dev](https://github.com/Fifth-Ace/routerforge/releases/tag/routerforge-dev) is a separate ARM64 testing channel. Stable 1.0.0 and Beta retain 11 packages; Dev also includes `routerforge-server-manager` (12 packages). The current accepted checkpoint is Dev r1757 (`9e98da78e3c2`): Network Manager, Native Gateway transport and Global Network Doctor use the existing registries, Vault and observers. Physical Mesh acceptance remains a separate procedure.
 
 - [Server monitoring](docs/SERVER_MANAGER.md)
 - [Backup Center](docs/BACKUP_CENTER_EN.md)

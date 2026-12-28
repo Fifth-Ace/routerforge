@@ -5,9 +5,9 @@ This document records the current development checkpoint and scope boundaries.
 ## Accepted DEV checkpoint
 
 - Branch: `dev`
-- Commit: `19f8f7023b36294a6f1e108be0eafaf6fb151ce8`
-- DEV version: `1~dev.r1755.19f8f7023b36`
-- CI: `52202148493` PASS
+- Commit: `9e98da78e3c2ad74f098e367c79c2c3d18aa8f36`
+- DEV version: `1~dev.r1757.9e98da78e3c2`
+- CI: `52250812807` PASS
 - Network Tools CI: `52202148394` PASS
 - DEV channel: `routerforge-dev`, remote digest verification PASS
 
@@ -18,7 +18,7 @@ This document records the current development checkpoint and scope boundaries.
 - MP11.4–MP11.5: Server Manager/Reverse Proxy and Native Gateway contracts.
 - MP11.6–MP11.8: Network Manager registry, native RCI Mesh transport, remote RCI/Core transport and UI.
 - MP11.9: Global Network Doctor using existing Network Tools and Server Manager observers.
-- MP11.10: audit cleanup, documentation and release-process checkpoint.
+- MP11.10: audit cleanup, documentation and release-process checkpoint (r1757).
 
 ## Current implementation
 

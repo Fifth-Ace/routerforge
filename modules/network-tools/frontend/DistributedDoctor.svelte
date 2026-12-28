@@ -66,7 +66,8 @@
     return '';
   }
   function label(r){if(!r)return tr('Нет данных','No data');if(r.status==='observer-error')return tr('Точка недоступна','Observer unavailable');if(r.status==='unsupported')return tr('Нет возможности','Unsupported');if(r.httpStatus)return 'HTTP '+r.httpStatus;if(r.status==='up')return tr('Доступно','Reachable');return tr('Не отвечает','Failed');}
-  function detail(r){if(!r)return '—';const v=r.latencyMs==null?'':r.latencyMs+' ms';return [v,r.errorCode||'',...(r.dnsAnswers||[])].filter(Boolean).join(' · ')||'—';}
+  function guidance(r){const m={DNS_FAILED:tr('Проверь DNS и маршрут до резолвера.','Check DNS and the route to the resolver.'),TIMEOUT:tr('Проверь маршрут, VPN и доступность цели.','Check routing, VPN and target reachability.'),TCP_REFUSED:tr('Порт закрыт или служба не запущена.','The port is closed or the service is not running.'),TLS_CERTIFICATE:tr('Проверь сертификат и имя хоста.','Check the certificate and host name.'),TLS_FAILED:tr('Проверь TLS-службу и сетевой маршрут.','Check the TLS service and network route.'),HTTP_STATUS:tr('Проверь HTTP-службу и политику доступа.','Check the HTTP service and its access policy.'),ADDRESS_BLOCKED:tr('Адрес запрещён политикой безопасной проверки.','The address is blocked by the safe probe policy.')};return m[r?.errorCode]||((r?.status&&r.status!=='up')?tr('Проверь устройство, маршрут и службу на целевой стороне.','Check the device, route and service at the target.'): '');}
+  function detail(r){if(!r)return '—';const v=r.latencyMs==null?'':r.latencyMs+' ms';return [v,r.errorCode||'',...(r.dnsAnswers||[]),guidance(r)].filter(Boolean).join(' · ')||'—';}
   function date(v){if(!v||String(v).startsWith('0001-'))return '—';const d=new Date(v);return Number.isNaN(d.valueOf())?'—':d.toLocaleString(locale==='ru'?'ru-RU':'en-GB',{dateStyle:'short',timeStyle:'short'});}
 </script>
 

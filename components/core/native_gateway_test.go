@@ -170,6 +170,35 @@ func TestNativeGatewayRealHTTP(t *testing.T) {
 	}
 }
 
+func TestNativeGatewayRemoteBearerGrant(t *testing.T) {
+	g := newNativeGateway()
+	g.registry.Dir = filepath.Join(t.TempDir(), "registry")
+	g.read = func(context.Context, string) (any, error) { return map[string]any{"reachable": true}, nil }
+	m := keeneticrci.GatewayManifest{ID: "remote", Name: "Remote", Version: 1, Capabilities: []string{"interfaces.read"}}
+	if _, err := g.registry.Apply(keeneticrci.GatewayAction{Action: "register", Manifest: &m}); err != nil {
+		t.Fatal(err)
+	}
+	grant, err := g.registry.Apply(keeneticrci.GatewayAction{Action: "grant", ID: m.ID, Grants: m.Capabilities})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewTLSServer(g.dispatch(http.NotFoundHandler()))
+	defer server.Close()
+	req, err := http.NewRequest(http.MethodGet, server.URL+gatewayPrefix+"interfaces", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+grant.Token)
+	res, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("remote status=%d", res.StatusCode)
+	}
+}
+
 func TestNativeGatewayAllCapabilities(t *testing.T) {
 	g := newNativeGateway()
 	g.registry.Dir = filepath.Join(t.TempDir(), "registry")

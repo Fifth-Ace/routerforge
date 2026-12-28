@@ -26,7 +26,7 @@ import (
 const gatewayPrefix = "/api/native-gateway/v1/"
 const gatewaySettings = "/api/settings/native-gateway"
 
-var gatewayRoutes = map[string]string{gatewayPrefix + "interfaces": "interfaces.read", gatewayPrefix + "policies": "policies.read", gatewayPrefix + "dns/resolvers": "dns.resolvers.read"}
+var gatewayRoutes = map[string]string{gatewayPrefix + "interfaces": "interfaces.read", gatewayPrefix + "policies": "policies.read", gatewayPrefix + "dns/resolvers": "dns.resolvers.read", gatewayPrefix + "mesh": "mesh.read"}
 var gatewayUnsupported = errors.New("unsupported_native_response")
 var gatewayUnavailable = errors.New("native_unavailable")
 
@@ -52,12 +52,68 @@ func (g *nativeGateway) dispatch(next http.Handler) http.Handler {
 			g.data(w, r, cap)
 			return
 		}
+		if r.URL.Path == gatewayPrefix+"mesh/action" {
+			g.control(w, r)
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/api/native-gateway/") {
 			gatewayError(w, 404, "unknown_route")
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (g *nativeGateway) control(w http.ResponseWriter, r *http.Request) {
+	if r.URL.EscapedPath() != r.URL.Path || r.URL.RawQuery != "" || r.URL.ForceQuery || r.Method != http.MethodPost || r.ContentLength < 0 || len(r.TransferEncoding) != 0 {
+		gatewayError(w, 400, "invalid_request")
+		return
+	}
+	if !gatewayLocal(r) && !gatewayRemote(r) {
+		gatewayError(w, 403, "local_access_required")
+		return
+	}
+	a := r.Header.Values("Authorization")
+	if len(a) > 1 || (len(a) == 1 && !strings.HasPrefix(a[0], "Bearer ")) {
+		gatewayError(w, 401, "invalid_identity")
+		return
+	}
+	token := ""
+	if len(a) == 1 {
+		token = strings.TrimPrefix(a[0], "Bearer ")
+	}
+	id, allowed, e := g.registry.Authorize(token, "mesh.control")
+	if e != nil {
+		gatewayError(w, 503, "registry_unavailable")
+		return
+	}
+	if id == "" {
+		gatewayError(w, 401, "invalid_identity")
+		return
+	}
+	if !allowed {
+		gatewayAudit(id, "mesh.control", "control", "denied")
+		gatewayError(w, 403, "missing_grant")
+		return
+	}
+	var body struct {
+		Operation     string `json:"operation"`
+		AccessPointID string `json:"access_point_id"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&body) != nil || dec.Decode(new(any)) != io.EOF || body.AccessPointID == "" {
+		gatewayError(w, 400, "invalid_request")
+		return
+	}
+	result, e := nativeMeshAction(r.Context(), body.Operation, body.AccessPointID)
+	if e != nil || rciResultAccepted(result) != nil {
+		gatewayAudit(id, "mesh.control", "control", "failed")
+		gatewayError(w, 502, "native_control_failed")
+		return
+	}
+	gatewayAudit(id, "mesh.control", "control", "ok")
+	writeAuthJSON(w, 200, map[string]any{"api_version": 1, "capability": "mesh.control", "operation": body.Operation, "result": result})
 }
 func gatewayLocal(r *http.Request) bool {
 	peer, _, e := net.SplitHostPort(r.RemoteAddr)
@@ -72,6 +128,16 @@ func gatewayLocal(r *http.Request) bool {
 	}
 	return true
 }
+
+// Remote Core integrations use the same grant registry over HTTPS. Browser
+// and forwarded requests remain excluded; the bearer grant is the authority.
+func gatewayRemote(r *http.Request) bool {
+	if r.TLS == nil || routerForgeForwarded(r) || r.Header.Get("Origin") != "" || r.Header.Get("Cookie") != "" || len(r.Header.Values("Sec-Fetch-Site")) != 0 {
+		return false
+	}
+	a := r.Header.Values("Authorization")
+	return len(a) == 1 && strings.HasPrefix(a[0], "Bearer ") && len(strings.TrimPrefix(a[0], "Bearer ")) == 64
+}
 func (g *nativeGateway) data(w http.ResponseWriter, r *http.Request, cap string) {
 	if r.URL.EscapedPath() != r.URL.Path || r.URL.RawPath != "" || r.URL.RawQuery != "" || r.URL.ForceQuery || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
 		gatewayError(w, 400, "invalid_request")
@@ -82,7 +148,7 @@ func (g *nativeGateway) data(w http.ResponseWriter, r *http.Request, cap string)
 		gatewayError(w, 405, "method_not_allowed")
 		return
 	}
-	if !gatewayLocal(r) {
+	if !gatewayLocal(r) && !gatewayRemote(r) {
 		gatewayError(w, 403, "local_access_required")
 		return
 	}
@@ -482,6 +548,13 @@ func gatewayReadInterfaces(ctx context.Context) (any, error) {
 func gatewayNativeRead(ctx context.Context, cap string) (any, error) {
 	if cap == "interfaces.read" {
 		return gatewayReadInterfaces(ctx)
+	}
+	if cap == "mesh.read" {
+		aps, metrics, err := nativeMeshSnapshot(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"access_points": aps, "metrics": metrics}, nil
 	}
 	c := keeneticrci.NewRequiredClient(5 * time.Second)
 	defer c.CloseIdleConnections()

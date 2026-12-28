@@ -50,6 +50,32 @@ func TestNetworkEndpointAndMeshImport(t *testing.T) {
 	}
 }
 
+func TestRemoteTransportRejectsDeviceSideRCIFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body any
+		fail bool
+	}{
+		{"ok", map[string]any{"status": "ok"}, false},
+		{"nested-ok", map[string]any{"result": map[string]any{"status": "accepted"}}, false},
+		{"status-error", map[string]any{"status": "error"}, true},
+		{"error-field", map[string]any{"error": "invalid command"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := rciResultAccepted(tc.body); (got != nil) != tc.fail {
+				t.Fatalf("failure=%v, got=%v", tc.fail, got)
+			}
+		})
+	}
+}
+
+func TestVPNEndpointUsesHTTPSTransport(t *testing.T) {
+	u, err := networkEndpointURL("vpn+https://10.0.0.1:8443/base", "/base/rci/show/version")
+	if err != nil || u.Scheme != "https" || u.Host != "10.0.0.1:8443" || u.Path != "/base/rci/show/version" {
+		t.Fatalf("normalized VPN endpoint=%v err=%v", u, err)
+	}
+}
+
 func TestRemoteDeviceRequiresCredentialReference(t *testing.T) {
 	r := newNetworkDeviceRegistry(filepath.Join(t.TempDir(), "devices.json"))
 	h := networkDeviceHandler(r, nil)

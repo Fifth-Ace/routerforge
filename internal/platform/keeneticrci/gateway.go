@@ -18,7 +18,7 @@ import (
 const GatewayStateRelative = "var/lib/routerforge/native-gateway"
 
 var gatewayID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$`)
-var GatewayCapabilities = []string{"interfaces.read", "policies.read", "dns.resolvers.read"}
+var GatewayCapabilities = []string{"interfaces.read", "policies.read", "dns.resolvers.read", "mesh.read", "mesh.control"}
 var ErrGatewayInvalid = errors.New("invalid integration request")
 var ErrGatewayStore = errors.New("integration registry unavailable")
 var ErrGatewayConflict = errors.New("integration already exists or does not exist")

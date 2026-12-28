@@ -196,6 +196,10 @@ func nativeMeshSnapshot(ctx context.Context) ([]meshAccessPoint, map[string]any,
 	if err != nil {
 		return nil, nil, err
 	}
+	return parseMeshSnapshot(v)
+}
+
+func parseMeshSnapshot(v any) ([]meshAccessPoint, map[string]any, error) {
 	aps := make([]meshAccessPoint, 0, 16)
 	var walk func(any)
 	walk = func(x any) {
@@ -237,6 +241,44 @@ func nativeMeshSnapshot(ctx context.Context) ([]meshAccessPoint, map[string]any,
 	}
 	sort.Slice(aps, func(i, j int) bool { return aps[i].ID < aps[j].ID })
 	return aps, map[string]any{"source": "/show/mws/member", "observed_at": time.Now().UTC()}, nil
+}
+
+// Keenetic RCI can return HTTP 2xx while reporting a failed command in JSON.
+// Treat explicit device-side failure markers as failures too.
+func rciResultAccepted(v any) error {
+	var walk func(any) error
+	walk = func(x any) error {
+		switch value := x.(type) {
+		case []any:
+			for _, item := range value {
+				if err := walk(item); err != nil {
+					return err
+				}
+			}
+		case map[string]any:
+			for key, item := range value {
+				lk := strings.ToLower(key)
+				if lk == "error" || lk == "errors" || lk == "failure" || lk == "failed" {
+					if item != nil && item != false && item != "" {
+						return errors.New("remote RCI reported failure")
+					}
+				}
+				if lk == "status" || lk == "result" || lk == "state" {
+					if s, ok := item.(string); ok {
+						switch strings.ToLower(strings.TrimSpace(s)) {
+						case "error", "failed", "failure", "denied", "invalid", "unsupported":
+							return errors.New("remote RCI reported failure")
+						}
+					}
+				}
+				if err := walk(item); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	return walk(v)
 }
 
 func nativeMeshAction(ctx context.Context, operation, id string) (any, error) {
@@ -412,32 +454,37 @@ func networkDeviceHandler(r *networkDeviceRegistry, authorize func(*http.Request
 				networkDeviceJSON(w, 404, map[string]string{"error": "DEVICE_NOT_FOUND"})
 				return
 			}
-			state, metrics, err := probeRemoteEndpoint(req.Context(), d.Endpoint)
+			var state string
+			var metrics map[string]any
+			var err error
 			if d.Adapter == "keenetic-rci" || d.Adapter == "rci" {
 				code, data, e := remoteRequest(req.Context(), d, http.MethodGet, "/rci/show/version", nil)
-				if e != nil {
-					err = e
-				} else if code == 401 || code == 403 {
+				if code == 401 || code == 403 {
 					state = "authorization_required"
-				} else if code == 200 {
+				} else if e != nil {
+					err = e
+					state = "unavailable"
+				} else if code >= 200 && code < 300 {
 					state = "reachable"
 					metrics = data
 				} else {
 					state = "unavailable"
 				}
-			}
-			if d.Adapter == "routerforge-core" {
+			} else if d.Adapter == "routerforge-core" {
 				code, data, e := remoteRequest(req.Context(), d, http.MethodGet, "/api/native-gateway/v1/interfaces", nil)
-				if e != nil {
-					err = e
-				} else if code == 401 || code == 403 {
+				if code == 401 || code == 403 {
 					state = "authorization_required"
-				} else if code == 200 {
+				} else if e != nil {
+					err = e
+					state = "unavailable"
+				} else if code >= 200 && code < 300 {
 					state = "reachable"
 					metrics = data
 				} else {
 					state = "unavailable"
 				}
+			} else {
+				state, metrics, err = probeRemoteEndpoint(req.Context(), d)
 			}
 			d.AuthState = state
 			d.State = state
@@ -524,50 +571,34 @@ func networkDeviceHandler(r *networkDeviceRegistry, authorize func(*http.Request
 					networkDeviceJSON(w, http.StatusBadRequest, map[string]string{"error": "UNSUPPORTED_REMOTE_MESH_OPERATION"})
 					return
 				}
-				code, _, err := remoteRequest(req.Context(), d, http.MethodPost, "/rci/", command)
-				if err != nil || code == 401 || code == 403 {
+				code, result, err := remoteRequest(req.Context(), d, http.MethodPost, "/rci/", command)
+				if err != nil || code < 200 || code >= 300 || rciResultAccepted(result) != nil {
 					networkDeviceJSON(w, http.StatusBadGateway, map[string]string{"error": "REMOTE_RCI_OPERATION_FAILED"})
 					return
 				}
-				networkDeviceJSON(w, http.StatusAccepted, map[string]string{"state": "command_accepted", "operation": body.Operation})
+				networkDeviceJSON(w, http.StatusOK, map[string]any{"state": "command_applied", "operation": body.Operation, "result": result})
 				return
 			}
 			if d, ok := r.devices[body.DeviceID]; ok && d.Adapter == "routerforge-core" {
-				networkDeviceJSON(w, http.StatusConflict, map[string]string{"error": "REMOTE_NATIVE_GATEWAY_IS_READ_ONLY_FOR_THIS_CAPABILITY"})
+				command := map[string]any{"operation": body.Operation, "access_point_id": body.AccessPointID}
+				code, result, err := remoteRequest(req.Context(), d, http.MethodPost, "/api/native-gateway/v1/mesh/action", command)
+				if err != nil || code < 200 || code >= 300 || rciResultAccepted(result) != nil {
+					networkDeviceJSON(w, http.StatusBadGateway, map[string]string{"error": "REMOTE_NATIVE_GATEWAY_OPERATION_FAILED"})
+					return
+				}
+				networkDeviceJSON(w, http.StatusOK, map[string]any{"state": "command_applied", "operation": body.Operation, "result": result})
 				return
 			}
 			if d, ok := r.devices[body.DeviceID]; ok && d.Adapter == "keenetic-rci" {
-				if _, err := nativeMeshAction(req.Context(), body.Operation, body.AccessPointID); err != nil {
+				result, err := nativeMeshAction(req.Context(), body.Operation, body.AccessPointID)
+				if err != nil || rciResultAccepted(result) != nil {
 					networkDeviceJSON(w, http.StatusBadGateway, map[string]string{"error": "MESH_RCI_OPERATION_FAILED"})
 					return
 				}
-				networkDeviceJSON(w, http.StatusAccepted, map[string]string{"state": "command_accepted", "operation": body.Operation})
+				networkDeviceJSON(w, http.StatusOK, map[string]any{"state": "command_applied", "operation": body.Operation, "result": result})
 				return
 			}
-			r.mu.Lock()
-			d, ok := r.devices[body.DeviceID]
-			supported := ok && containsString(d.Capabilities, "mesh."+body.Operation)
-			if supported {
-				for i := range d.MeshAPs {
-					if d.MeshAPs[i].ID == body.AccessPointID {
-						if body.Operation == "remove" {
-							d.MeshAPs = append(d.MeshAPs[:i], d.MeshAPs[i+1:]...)
-						} else {
-							d.MeshAPs[i].State = "action_requested"
-						}
-						break
-					}
-				}
-				d.State = "action_requested"
-				r.devices[d.ID] = d
-				_ = r.saveLocked()
-			}
-			r.mu.Unlock()
-			if !supported {
-				networkDeviceJSON(w, http.StatusConflict, map[string]string{"error": "MESH_CONTROLLER_OPERATION_REQUIRES_SUPPORTED_RCI_AND_HARDWARE", "state": "hardware_pending"})
-				return
-			}
-			networkDeviceJSON(w, 200, d)
+			networkDeviceJSON(w, http.StatusConflict, map[string]string{"error": "MESH_CONTROLLER_OPERATION_REQUIRES_SUPPORTED_RCI_AND_HARDWARE"})
 		case req.Method == http.MethodGet && strings.HasSuffix(path, "/metrics"):
 			id := strings.TrimSuffix(strings.TrimPrefix(path, "/"), "/metrics")
 			r.mu.Lock()
@@ -577,7 +608,7 @@ func networkDeviceHandler(r *networkDeviceRegistry, authorize func(*http.Request
 				networkDeviceJSON(w, 404, map[string]string{"error": "DEVICE_NOT_FOUND"})
 				return
 			}
-			if d.Adapter == "keenetic-rci" {
+			if d.Endpoint == "" && d.Adapter == "keenetic-rci" {
 				if aps, metrics, err := nativeMeshSnapshot(req.Context()); err == nil {
 					d.MeshAPs = aps
 					d.Metrics = metrics
@@ -591,6 +622,33 @@ func networkDeviceHandler(r *networkDeviceRegistry, authorize func(*http.Request
 					networkDeviceJSON(w, http.StatusBadGateway, map[string]string{"error": "NATIVE_RCI_UNAVAILABLE"})
 					return
 				}
+			} else if d.Endpoint != "" && (d.Adapter == "keenetic-rci" || d.Adapter == "rci") {
+				code, data, err := remoteRequest(req.Context(), d, http.MethodGet, "/rci/show/mws/member", nil)
+				if err != nil || code < 200 || code >= 300 {
+					networkDeviceJSON(w, http.StatusBadGateway, map[string]string{"error": "REMOTE_RCI_UNAVAILABLE"})
+					return
+				}
+				aps, metrics, err := parseMeshSnapshot(data)
+				if err != nil {
+					networkDeviceJSON(w, http.StatusBadGateway, map[string]string{"error": "REMOTE_RCI_INVALID_TOPOLOGY"})
+					return
+				}
+				d.MeshAPs, d.Metrics, d.State, d.LastSeen = aps, metrics, "topology_observed", time.Now().UTC()
+				r.mu.Lock()
+				r.devices[d.ID] = d
+				_ = r.saveLocked()
+				r.mu.Unlock()
+			} else if d.Endpoint != "" && d.Adapter == "routerforge-core" {
+				code, data, err := remoteRequest(req.Context(), d, http.MethodGet, "/api/native-gateway/v1/interfaces", nil)
+				if err != nil || code < 200 || code >= 300 {
+					networkDeviceJSON(w, http.StatusBadGateway, map[string]string{"error": "REMOTE_NATIVE_GATEWAY_UNAVAILABLE"})
+					return
+				}
+				d.Metrics, d.State, d.LastSeen = data, "reachable", time.Now().UTC()
+				r.mu.Lock()
+				r.devices[d.ID] = d
+				_ = r.saveLocked()
+				r.mu.Unlock()
 			}
 			networkDeviceJSON(w, 200, map[string]any{"id": d.ID, "state": d.State, "management": d.Management, "auth_state": d.AuthState, "capabilities": d.Capabilities, "metrics": d.Metrics})
 		case (req.Method == http.MethodPatch || req.Method == http.MethodDelete) && strings.HasPrefix(path, "/"):
@@ -653,13 +711,37 @@ func validNetworkEndpoint(raw string) bool {
 	return u.Scheme == "https" || u.Scheme == "vpn+https"
 }
 
-func probeRemoteEndpoint(ctx context.Context, endpoint string) (string, map[string]any, error) {
+func networkEndpointURL(endpoint, path string) (*url.URL, error) {
 	if !validNetworkEndpoint(endpoint) {
+		return nil, errors.New("invalid endpoint")
+	}
+	u, err := url.Parse(strings.TrimSpace(endpoint))
+	if err != nil {
+		return nil, err
+	}
+	// vpn+https is a persisted label for an HTTPS endpoint reached through the
+	// host's existing VPN route. The OS routing table, not a second transport,
+	// selects the tunnel.
+	if u.Scheme == "vpn+https" {
+		u.Scheme = "https"
+	}
+	u.Path = path
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u, nil
+}
+
+func probeRemoteEndpoint(ctx context.Context, d networkDevice) (string, map[string]any, error) {
+	path := "/api/v1/capabilities"
+	if d.Adapter == "keenetic-rci" || d.Adapter == "rci" {
+		path = "/rci/show/version"
+	} else if d.Adapter == "routerforge-core" {
+		path = "/api/native-gateway/v1/interfaces"
+	}
+	u, err := networkEndpointURL(d.Endpoint, path)
+	if err != nil {
 		return "invalid_endpoint", nil, errors.New("invalid endpoint")
 	}
-	u, _ := url.Parse(endpoint)
-	u.Path = "/api/v1/capabilities"
-	u.RawQuery = ""
 	client := &http.Client{Timeout: 6 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
@@ -689,11 +771,16 @@ func probeRemoteEndpoint(ctx context.Context, endpoint string) (string, map[stri
 }
 
 func remoteRequest(ctx context.Context, d networkDevice, method, path string, payload any) (int, map[string]any, error) {
-	u, err := url.Parse(d.Endpoint)
-	if err != nil || u.Host == "" {
-		return 0, nil, errors.New("invalid endpoint")
+	u, err := networkEndpointURL(d.Endpoint, strings.TrimRight(func() string {
+		x, _ := url.Parse(d.Endpoint)
+		if x == nil {
+			return ""
+		}
+		return x.Path
+	}(), "/")+path)
+	if err != nil {
+		return 0, nil, err
 	}
-	u.Path = strings.TrimRight(u.Path, "/") + path
 	cred, err := (keeneticrci.DefaultStore()).LoadNamed(d.CredentialRef)
 	if err != nil || cred.Token == "" {
 		return http.StatusUnauthorized, nil, keeneticrci.ErrCredential
@@ -726,7 +813,7 @@ func remoteRequest(ctx context.Context, d networkDevice, method, path string, pa
 		return res.StatusCode, nil, errors.New("response unavailable")
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return res.StatusCode, nil, nil
+		return res.StatusCode, nil, fmt.Errorf("remote HTTP %d", res.StatusCode)
 	}
 	var data map[string]any
 	if json.Unmarshal(raw, &data) != nil {

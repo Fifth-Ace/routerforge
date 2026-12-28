@@ -51,8 +51,18 @@ func fakePIDOf(t *testing.T, exit string, output string) string {
 	return path
 }
 
+func shortRuntimeTestDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "rfh2-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
 func TestLegacyServerManagerCleanupRemovesOnlyProvenStaleRuntime(t *testing.T) {
-	dir := t.TempDir()
+	dir := shortRuntimeTestDir(t)
 	socket := filepath.Join(dir, "routerforge-server-manager.sock")
 	pid := filepath.Join(dir, "server-manager.pid")
 	listener, err := net.Listen("unix", socket)
@@ -78,7 +88,7 @@ func TestLegacyServerManagerCleanupRemovesOnlyProvenStaleRuntime(t *testing.T) {
 }
 
 func TestLegacyServerManagerCleanupPreservesLiveRuntime(t *testing.T) {
-	dir := t.TempDir()
+	dir := shortRuntimeTestDir(t)
 	socket := filepath.Join(dir, "routerforge-server-manager.sock")
 	pid := filepath.Join(dir, "server-manager.pid")
 	listener, err := net.Listen("unix", socket)

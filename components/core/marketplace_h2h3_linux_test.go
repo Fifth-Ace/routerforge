@@ -87,7 +87,7 @@ func TestLegacyServerManagerCleanupRemovesOnlyProvenStaleRuntime(t *testing.T) {
 	}
 }
 
-func TestLegacyServerManagerCleanupPreservesLiveRuntime(t *testing.T) {
+func TestLegacyServerManagerUpgradeAllowsRunningService(t *testing.T) {
 	dir := shortRuntimeTestDir(t)
 	socket := filepath.Join(dir, "routerforge-server-manager.sock")
 	pid := filepath.Join(dir, "server-manager.pid")
@@ -105,7 +105,13 @@ func TestLegacyServerManagerCleanupPreservesLiveRuntime(t *testing.T) {
 	if _, err := os.Lstat(socket); err != nil {
 		t.Fatalf("live socket was removed: %v", err)
 	}
-	if err := cleanStaleServerManagerRuntime(fakePIDOf(t, "0", "123\n"), socket, pid); err == nil {
-		t.Fatal("live process was accepted as stopped")
+	if err := cleanStaleServerManagerRuntime(fakePIDOf(t, "0", "123\n"), socket, pid); err != nil {
+		t.Fatalf("running service blocked update preflight: %v", err)
+	}
+	if _, err := os.Lstat(socket); err != nil {
+		t.Fatalf("running service socket was removed: %v", err)
+	}
+	if _, err := os.Lstat(pid); err != nil {
+		t.Fatalf("running service pid was removed: %v", err)
 	}
 }

@@ -22,7 +22,8 @@ const (
 // prepareLegacyServerManagerUpgrade runs before OPKG invokes the previous
 // package's prerm. Older Server Manager packages fail on a stale socket even
 // when the daemon is already stopped. We remove only a proven-stale endpoint:
-// pidof must prove that no daemon exists and a socket connect must not succeed.
+// A running daemon is left to OPKG's normal lifecycle. Cleanup is attempted
+// only after pidof proves that no daemon exists and a socket connect fails.
 func prepareLegacyServerManagerUpgrade(pkg string, args []string) error {
 	if pkg != "routerforge-server-manager" || len(args) == 0 {
 		return nil
@@ -38,7 +39,9 @@ func cleanStaleServerManagerRuntime(pidof, socket, pidPath string) error {
 	cmd := exec.Command(pidof, "routerforge-server-manager")
 	output, err := cmd.CombinedOutput()
 	if err == nil && strings.TrimSpace(string(output)) != "" {
-		return errors.New("server-manager process is still running")
+		// The live service owns its normal prerm/stop sequence. Do not preempt
+		// it or reject an otherwise valid update here.
+		return nil
 	}
 	if err != nil {
 		var exitErr *exec.ExitError

@@ -62,6 +62,7 @@ local_script.go
 catalog_ecosystem.go
 catalog_official_script_overrides.go
 marketplace_install.go
+server_manager_runtime_cleanup_linux.go
 marketplace_install_http.go
 app_center_entware.go
 app_center_jobs.go

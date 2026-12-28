@@ -11,7 +11,7 @@ func ReleasePlanTargetSupported(channel, target string) bool {
 	if channel == "dev" {
 		return target == "aarch64-3.10"
 	}
-	return channel == "beta" && (target == "aarch64-3.10" || target == "mips-3.4" || target == "mipsel-3.4")
+	return (channel == "beta" || channel == "stable") && (target == "aarch64-3.10" || target == "mips-3.4" || target == "mipsel-3.4")
 }
 
 func workerBuildChannelTarget(version, arch string) (channel, target string) {
@@ -19,15 +19,24 @@ func workerBuildChannelTarget(version, arch string) (channel, target string) {
 		return "dev", "aarch64-3.10"
 	}
 	v, err := parseVersionedRelease(version)
-	if err != nil || v.base[0] < 1 || v.stable {
+	if err != nil || v.base[0] < 1 {
 		return "", ""
 	}
 	switch arch {
 	case "arm64":
+		if v.stable {
+			return "stable", "aarch64-3.10"
+		}
 		return "beta", "aarch64-3.10"
 	case "mips":
+		if v.stable {
+			return "stable", "mips-3.4"
+		}
 		return "beta", "mips-3.4"
 	case "mipsle":
+		if v.stable {
+			return "stable", "mipsel-3.4"
+		}
 		return "beta", "mipsel-3.4"
 	default:
 		return "", ""

@@ -24,6 +24,7 @@ type ReplacementPreview struct {
 	Opkg              bool                 `json:"opkg_present"`
 	RecreateTmp       bool                 `json:"recreate_tmp"`
 	RuntimeSockets    int                  `json:"runtime_sockets"`
+	RuntimePIDFiles   int                  `json:"runtime_pid_files"`
 	PrivilegedEntries int                  `json:"privileged_entries"`
 	BlockerCount      int                  `json:"blocker_count"`
 	Blockers          []ReplacementBlocker `json:"blockers,omitempty"`
@@ -51,8 +52,19 @@ func replacementRuntimeSocket(h *tar.Header) bool {
 	return err == nil && len(attrs) == 0 && len(h.Xattrs) == 0
 }
 
+func replacementRuntimePID(h *tar.Header) bool {
+	if h.PAXRecords["RF.omit"] != "runtime-pid" || h.Typeflag != tar.TypeReg || h.Size != 0 || h.Linkname != "" || len(h.Name) > 4096 || path.Clean(h.Name) != h.Name {
+		return false
+	}
+	if !(strings.HasPrefix(h.Name, "opt/var/run/") || strings.HasPrefix(h.Name, "opt/run/")) || !strings.HasSuffix(path.Base(h.Name), ".pid") {
+		return false
+	}
+	attrs, err := workerAttributes(h)
+	return err == nil && len(attrs) == 0 && len(h.Xattrs) == 0
+}
+
 func replacementEntry(h *tar.Header) (bool, error) {
-	if replacementRuntimeSocket(h) {
+	if replacementRuntimeSocket(h) || replacementRuntimePID(h) {
 		return false, nil
 	}
 	keep, err := workerEntryWithPrivileges(h, true)
@@ -126,6 +138,9 @@ func InspectRFFReplacement(ctx context.Context, archive, digest, key string, pro
 		if !keep {
 			if replacementRuntimeSocket(h) {
 				out.RuntimeSockets++
+			}
+			if replacementRuntimePID(h) {
+				out.RuntimePIDFiles++
 			}
 			if h.Name == "opt/tmp" {
 				out.RecreateTmp = true

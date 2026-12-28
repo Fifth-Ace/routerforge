@@ -398,6 +398,7 @@ func TestRFFReplacementRuntimeSocketPolicy(t *testing.T) {
 		skip, keep bool
 	}{
 		{"opt/var/run/service.sock", "socket", tar.TypeReg, 0, true, false},
+		{"opt/var/run/routerforge.pid", "runtime-pid", tar.TypeReg, 0, true, false},
 		{"opt/run/daemon", "socket", tar.TypeReg, 0, true, false},
 		{"opt/var/run/ordinary.sock", "", tar.TypeReg, 0, false, true},
 		{"opt/var/run/ordinary.sock", "socket", tar.TypeReg, 1, false, false},

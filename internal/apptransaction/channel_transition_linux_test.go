@@ -13,7 +13,8 @@ import (
 func TestWorkerChannelTargetTransition(t *testing.T) {
 	dev := "1~dev.r1560.4188c19c0a6e"
 	beta := "1.1.0~beta.1"
-	if !WorkerCanTarget(beta, "arm64", "dev", "aarch64-3.10") || !WorkerCanTarget(dev, "arm64", "beta", "aarch64-3.10") || !WorkerCanTarget(beta, "mipsle", "beta", "mipsel-3.4") {
+	stable := "1.2.0"
+	if !WorkerCanTarget(beta, "arm64", "dev", "aarch64-3.10") || !WorkerCanTarget(dev, "arm64", "beta", "aarch64-3.10") || !WorkerCanTarget(beta, "mipsle", "beta", "mipsel-3.4") || !WorkerCanTarget(stable, "arm64", "beta", "aarch64-3.10") || !WorkerCanTarget(stable, "arm64", "stable", "aarch64-3.10") {
 		t.Fatal("supported transition unavailable")
 	}
 	if WorkerCanTarget(beta, "mipsle", "dev", "aarch64-3.10") || WorkerCanTarget(beta, "mipsle", "beta", "mips-3.4") || WorkerCanTarget("1.0.0", "arm64", "dev", "aarch64-3.10") {
@@ -35,6 +36,14 @@ func TestWorkerChannelTargetTransition(t *testing.T) {
 	p.DowngradeFrom["routerforge-foreign"] = beta
 	if _, e := p.Hash(); e == nil {
 		t.Fatal("unselected package admitted")
+	}
+}
+
+func TestStablePlanIsSupportedForAllTargets(t *testing.T) {
+	for _, target := range []string{"aarch64-3.10", "mips-3.4", "mipsel-3.4"} {
+		if !ReleasePlanTargetSupported("stable", target) {
+			t.Fatalf("stable target %s rejected", target)
+		}
 	}
 }
 

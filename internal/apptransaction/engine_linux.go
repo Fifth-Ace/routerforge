@@ -72,7 +72,12 @@ func (p Plan) validate() error {
 			priority = 2
 		}
 		expected := v.Name + "_" + strings.ReplaceAll(v.Version, "~", "-") + "_" + p.Target + ".ipk"
-		if !releasePackageAllowed(v.Name) || seen[v.Name] || (p.Channel == "dev" && v.Version != version) || (p.Channel == "beta" && !betaPackageVersion(v.Version)) || v.Asset != expected || !digest.MatchString(v.SHA256) || v.Size <= 0 || v.Size > 64<<20 || priority < last {
+		stableVersion := true
+		if p.Channel == "stable" {
+			parsed, parseErr := parseVersionedRelease(v.Version)
+			stableVersion = parseErr == nil && parsed.stable
+		}
+		if !releasePackageAllowed(v.Name) || seen[v.Name] || (p.Channel == "dev" && v.Version != version) || (p.Channel == "beta" && !betaPackageVersion(v.Version)) || (p.Channel == "stable" && !stableVersion) || v.Asset != expected || !digest.MatchString(v.SHA256) || v.Size <= 0 || v.Size > 64<<20 || priority < last {
 			return fmt.Errorf("invalid package plan: %s", v.Name)
 		}
 		if from, ok := p.DowngradeFrom[v.Name]; ok {

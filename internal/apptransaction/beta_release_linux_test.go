@@ -104,8 +104,8 @@ func TestBetaVersionUpgradeTransitions(t *testing.T) {
 		if !WorkerBuildMatches("1.1.0~beta.1", arch, "beta", target) || WorkerBuildMatches("1.1.0~beta.1", arch, "dev", target) {
 			t.Fatal(arch)
 		}
-		if WorkerBuildSupported("1.0.0", arch) {
-			t.Fatal("Stable worker enabled")
+		if !WorkerBuildSupported("1.0.0", arch) {
+			t.Fatal("Stable worker unavailable")
 		}
 	}
 	p := Package{Name: "routerforge-dns", Version: "1.0.1~beta.1"}

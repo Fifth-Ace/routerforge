@@ -2,17 +2,18 @@
 # The package manager retains its locks. Do not pass them to service processes.
 exec 3>&- 4>&-
 # Stop via the normal service helper; an already stopped service is success.
-# Never remove the socket, bypass a live process, or ignore pidof errors.
+# A dead helper may leave a pathname behind. Remove only a proven-stale socket;
+# never remove the IPC endpoint of a process that is still alive.
 status=0
 if [ -x /opt/etc/init.d/S99routerforge-server-manager ]; then
     /opt/etc/init.d/S99routerforge-server-manager stop || status=$?
 fi
 pids=$(pidof routerforge-server-manager 2>/dev/null)
 probe=$?
-if [ "$probe" -eq 1 ] && [ -z "$pids" ] &&
-   [ ! -e /opt/var/run/routerforge-server-manager.sock ] &&
-   [ ! -L /opt/var/run/routerforge-server-manager.sock ]; then
-    echo "RF_SERVER_PRERM: STOPPED / helper_exit=$status"
+if [ "$probe" -eq 1 ] && [ -z "$pids" ]; then
+    rm -f /opt/var/run/routerforge-server-manager.sock
+    rm -f /opt/var/run/routerforge-server-manager.pid
+    echo "RF_SERVER_PRERM: STOPPED / helper_exit=$status stale_socket=cleaned"
     exit 0
 fi
 echo "RF_SERVER_PRERM: STOP_NOT_PROVEN / helper_exit=$status pidof_exit=$probe" >&2

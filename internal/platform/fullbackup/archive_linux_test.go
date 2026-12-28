@@ -71,13 +71,20 @@ func TestMetadataAndOmissions(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer sock.Close()
+	if err := os.Mkdir(filepath.Join(p, "var"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(p, "var", "run"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(p, "var", "run", "routerforge.pid"), []byte("1234\n"))
 	attr := []byte{0, 255, 42}
 	e = syscall.Setxattr(filepath.Join(p, "data"), "user.test", attr, 0)
 	if e != nil {
 		t.Fatal(e)
 	}
 	r, raw := round(t, f, Options{Budget: budget(), Exclude: []string{"opt/excluded"}, Native: []byte("native-config")})
-	if r.Entries != 9 || r.Hardlinks != 1 || r.Symlinks != 1 || r.Omitted != 2 || r.Xattrs != 2 || !r.Native || r.Bytes != 16 {
+	if r.Entries != 12 || r.Hardlinks != 1 || r.Symlinks != 1 || r.Omitted != 3 || r.Xattrs != 2 || !r.Native || r.Bytes != 16 {
 		t.Fatalf("%+v", r)
 	}
 	gz, _ := gzip.NewReader(bytes.NewReader(raw))
@@ -100,6 +107,9 @@ func TestMetadataAndOmissions(t *testing.T) {
 		}
 		if h.Name == "opt/link" && h.Linkname != "/etc/hosts" {
 			t.Fatal("wrong link")
+		}
+		if h.Name == "opt/var/run/routerforge.pid" && h.PAXRecords["RF.omit"] != "runtime-pid" {
+			t.Fatal("pid file was not omitted as runtime state")
 		}
 	}
 	if found != 2 {

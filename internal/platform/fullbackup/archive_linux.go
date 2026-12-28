@@ -263,6 +263,14 @@ func (c *capture) omission(n, why string) error {
 	c.r.Omitted++
 	return nil
 }
+
+func runtimePIDPath(name string) bool {
+	clean := path.Clean(name)
+	return clean == name &&
+		(strings.HasPrefix(clean, "opt/var/run/") || strings.HasPrefix(clean, "opt/run/")) &&
+		path.Base(clean) != "." && strings.HasSuffix(path.Base(clean), ".pid")
+}
+
 func (c *capture) visit(f, parent *os.File, name, leaf string) error {
 	if e := c.ctx.Err(); e != nil {
 		return captureFailure("cancelled", name, e)
@@ -293,6 +301,12 @@ func (c *capture) visit(f, parent *os.File, name, leaf string) error {
 	if st.Mode()&os.ModeSocket != 0 {
 		if e := c.omission(name, "socket"); e != nil {
 			return captureFailure("socket omission record", name, e)
+		}
+		return nil
+	}
+	if st.Mode().IsRegular() && runtimePIDPath(name) {
+		if e := c.omission(name, "runtime-pid"); e != nil {
+			return captureFailure("runtime pid omission record", name, e)
 		}
 		return nil
 	}
@@ -623,7 +637,7 @@ func validHeader(h *tar.Header) (int, string, error) {
 		}
 	}
 	if omission != "" {
-		if omission != "explicit" && omission != "nested-mount" && omission != "socket" {
+		if omission != "explicit" && omission != "nested-mount" && omission != "socket" && omission != "runtime-pid" {
 			return 0, "", ErrInvalid
 		}
 		if h.Typeflag != tar.TypeReg || h.Size != 0 || h.Linkname != "" || len(attrs) != 0 {

@@ -62,7 +62,7 @@ func TestServerManagerPrermStopIdempotence(t *testing.T) {
 				}
 			}
 			if strings.Contains(tc.name, "live-after") {
-				if _, statErr := os.Lstat(sock); !os.IsNotExist(statErr) {
+				if _, statErr := os.Lstat(sock); os.IsNotExist(statErr) {
 					t.Fatalf("live socket unexpectedly changed: %v", statErr)
 				}
 			}

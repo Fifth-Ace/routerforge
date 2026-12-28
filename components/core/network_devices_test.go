@@ -45,7 +45,7 @@ func TestNetworkEndpointAndMeshImport(t *testing.T) {
 	}
 	act := httptest.NewRecorder()
 	h(act, httptest.NewRequest(http.MethodPost, "/api/network/devices/mesh/action", bytes.NewBufferString(`{"device_id":"router-1","operation":"restart","access_point_id":"ap-1"}`)))
-	if act.Code != http.StatusConflict {
+	if act.Code != http.StatusBadGateway {
 		t.Fatalf("mesh action status=%d", act.Code)
 	}
 }

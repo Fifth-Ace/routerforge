@@ -13,6 +13,11 @@
     catch (e) { error = e.message; }
     finally { busy = false; }
   }
+  async function probe(id) {
+    busy = true; error = '';
+    try { const r = await fetch('/api/network/devices/remote/probe', { method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id}) }); if (!r.ok) throw new Error('HTTP '+r.status); await load(); }
+    catch (e) { error = e.message; } finally { busy = false; }
+  }
   onMount(load);
 </script>
 
@@ -24,7 +29,7 @@
   <div class="legend">{tr('Локальные устройства · Mesh/AP · самостоятельные роутеры','Local devices · Mesh/AP · standalone routers')}</div>
   <section class="grid" aria-label={tr('Реестр устройств','Device registry')}>
     {#each devices as d (d.id)}
-      <article><div class="title"><strong>{d.name || d.id}</strong><span class="state">{d.state}</span></div><div class="meta">{d.kind} · {d.management}{#if d.adapter} · {d.adapter}{/if}</div>{#if d.endpoint}<code>{d.endpoint}</code>{/if}{#if d.auth_state}<div>{tr('Авторизация','Authorization')}: {d.auth_state}</div>{/if}{#if d.mac}<code>{d.mac}</code>{/if}{#if d.ipv4?.length}<div>{d.ipv4.join(', ')}</div>{/if}{#if d.ipv6?.length}<div>{d.ipv6.join(', ')}</div>{/if}{#if d.mesh_access_points?.length}<h3>{tr('Точки доступа Mesh','Mesh access points')}</h3>{#each d.mesh_access_points as ap}<div class="ap"><b>{ap.name || ap.id}</b> · {ap.state} · {ap.backhaul || tr('канал не указан','backhaul unknown')}<small>{ap.model || ''} {ap.firmware || ''} · {ap.clients || 0} {tr('клиентов','clients')}</small></div>{/each}{/if}{#if d.capabilities?.length}<small>{tr('Возможности','Capabilities')}: {d.capabilities.join(', ')}</small>{/if}<small>{tr('Источник','Source')}: {(d.source || []).join(', ') || tr('неизвестен','unknown')}</small></article>
+      <article><div class="title"><strong>{d.name || d.id}</strong><span class="state">{d.state}</span></div><div class="meta">{d.kind} · {d.management}{#if d.adapter} · {d.adapter}{/if}</div>{#if d.endpoint}<code>{d.endpoint}</code><button type="button" disabled={busy} onclick={() => probe(d.id)}>{tr('Проверить подключение','Probe connection')}</button>{/if}{#if d.auth_state}<div>{tr('Авторизация','Authorization')}: {d.auth_state}</div>{/if}{#if d.mac}<code>{d.mac}</code>{/if}{#if d.ipv4?.length}<div>{d.ipv4.join(', ')}</div>{/if}{#if d.ipv6?.length}<div>{d.ipv6.join(', ')}</div>{/if}{#if d.mesh_access_points?.length}<h3>{tr('Точки доступа Mesh','Mesh access points')}</h3>{#each d.mesh_access_points as ap}<div class="ap"><b>{ap.name || ap.id}</b> · {ap.state} · {ap.backhaul || tr('канал не указан','backhaul unknown')}<small>{ap.model || ''} {ap.firmware || ''} · {ap.clients || 0} {tr('клиентов','clients')}</small></div>{/each}{/if}{#if d.capabilities?.length}<small>{tr('Возможности','Capabilities')}: {d.capabilities.join(', ')}</small>{/if}<small>{tr('Источник','Source')}: {(d.source || []).join(', ') || tr('неизвестен','unknown')}</small></article>
     {/each}
   </section>
 </main>

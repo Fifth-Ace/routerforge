@@ -159,8 +159,7 @@ func (m *Manager) statusLocked() map[string]any {
 		}
 	}
 	if m.Gate != nil {
-		gate := m.Gate.Status()
-		s["system_gate"] = gate
+		s["system_gate"] = m.Gate.Status()
 		s["interception"] = gate["active"]
 		switch {
 		case gate["state"] != "STOCK" && m.native.configured():

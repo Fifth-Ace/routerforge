@@ -3,6 +3,7 @@
 package keeneticrci
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -95,6 +96,53 @@ func NewRequiredClient(timeout time.Duration) *http.Client {
 		}
 		return c, nil
 	})
+}
+
+// RequestJSON is the shared authenticated RCI transport for bounded native
+// integrations. Mutations are sent only to the loopback RCI origin and never
+// follow redirects; callers remain responsible for an allow-listed command.
+func RequestJSON(ctx context.Context, method, path string, payload any) (any, error) {
+	if path == "" || !strings.HasPrefix(path, "/") || strings.Contains(path, "..") || strings.ContainsAny(path, "\r\n") {
+		return nil, errors.New("invalid RCI path")
+	}
+	var body io.Reader
+	if payload != nil {
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			return nil, err
+		}
+		body = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, BaseURL+path, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	client := NewRequiredClient(8 * time.Second)
+	defer client.CloseIdleConnections()
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20+1))
+	if err != nil || len(raw) > 1<<20 {
+		return nil, errors.New("RCI response unavailable")
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("RCI HTTP %d", resp.StatusCode)
+	}
+	var out any
+	if json.Unmarshal(raw, &out) != nil {
+		return nil, errors.New("RCI invalid JSON")
+	}
+	if hasApplicationError(out) {
+		return nil, errors.New("RCI application error")
+	}
+	return out, nil
 }
 
 type ProbeResult struct {

@@ -2,9 +2,11 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -14,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Fifth-Ace/routerforge/internal/platform/keeneticrci"
 )
 
 const networkDevicesPath = "/opt/etc/routerforge/network-devices.json"
@@ -184,6 +188,75 @@ func discoverNetworkDevices(now time.Time) []networkDevice {
 	return out
 }
 
+func nativeMeshSnapshot(ctx context.Context) ([]meshAccessPoint, map[string]any, error) {
+	// MWS is the native Keenetic/Netcraze mesh controller tree. The response is
+	// intentionally kept bounded and parsed as evidence, never inferred from ARP.
+	v, err := keeneticrci.RequestJSON(ctx, http.MethodGet, "/show/mws/member", nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	aps := make([]meshAccessPoint, 0, 16)
+	var walk func(any)
+	walk = func(x any) {
+		switch v := x.(type) {
+		case []any:
+			for _, item := range v {
+				walk(item)
+			}
+		case map[string]any:
+			id, _ := v["id"].(string)
+			if id == "" {
+				id, _ = v["mac"].(string)
+			}
+			if id != "" {
+				ap := meshAccessPoint{ID: id, State: "online"}
+				ap.Name, _ = v["name"].(string)
+				ap.Model, _ = v["model"].(string)
+				ap.Firmware, _ = v["firmware"].(string)
+				ap.Backhaul, _ = v["backhaul"].(string)
+				ap.Uplink, _ = v["uplink"].(string)
+				if n, ok := v["clients"].(float64); ok && n >= 0 && n <= 100000 {
+					ap.Clients = int(n)
+				}
+				aps = append(aps, ap)
+			}
+			for _, child := range v {
+				walk(child)
+			}
+		}
+	}
+	walk(v)
+	unique := make(map[string]meshAccessPoint)
+	for _, ap := range aps {
+		unique[ap.ID] = ap
+	}
+	aps = aps[:0]
+	for _, ap := range unique {
+		aps = append(aps, ap)
+	}
+	sort.Slice(aps, func(i, j int) bool { return aps[i].ID < aps[j].ID })
+	return aps, map[string]any{"source": "/show/mws/member", "observed_at": time.Now().UTC()}, nil
+}
+
+func nativeMeshAction(ctx context.Context, operation, id string) (any, error) {
+	if operation != "add" && operation != "remove" && operation != "restart" {
+		return nil, errors.New("unsupported mesh operation")
+	}
+	if id == "" || len(id) > 128 {
+		return nil, errors.New("invalid access point")
+	}
+	var command any
+	switch operation {
+	case "add":
+		command = map[string]any{"mws": map[string]any{"acquire": map[string]any{"id": id}}}
+	case "remove":
+		command = map[string]any{"no": map[string]any{"mws": map[string]any{"member": map[string]any{"id": id}}}}
+	case "restart":
+		return nil, errors.New("mesh restart is not a supported RCI operation")
+	}
+	return keeneticrci.RequestJSON(ctx, http.MethodPost, "/", command)
+}
+
 func appendUnique(items []string, values ...string) []string {
 	for _, value := range values {
 		found := false
@@ -246,6 +319,23 @@ func networkDeviceHandler(r *networkDeviceRegistry, authorize func(*http.Request
 				}
 				r.devices[d.ID] = d
 			}
+			// Native MWS discovery is a real RCI read. If the optional Keenetic
+			// component is unavailable, retain neighbor discovery and report it.
+			if aps, metrics, nativeErr := nativeMeshSnapshot(req.Context()); nativeErr == nil {
+				d := r.devices["native:keenetic"]
+				if d.ID == "" {
+					d = networkDevice{ID: "native:keenetic", Kind: "mesh-controller"}
+				}
+				d.Adapter = "keenetic-rci"
+				d.MeshAPs = aps
+				d.State = "topology_observed"
+				d.Management = "authorized"
+				d.Capabilities = appendUnique(d.Capabilities, "mesh.read", "mesh.topology.read", "mesh.add", "mesh.remove")
+				d.Metrics = metrics
+				d.LastSeen = time.Now().UTC()
+				d.Source = appendUnique(d.Source, "keenetic-rci")
+				r.devices[d.ID] = d
+			}
 			items := make([]networkDevice, 0, len(r.devices))
 			for _, d := range r.devices {
 				items = append(items, d)
@@ -295,6 +385,42 @@ func networkDeviceHandler(r *networkDeviceRegistry, authorize func(*http.Request
 				return
 			}
 			networkDeviceJSON(w, 201, d)
+		case req.Method == http.MethodPost && path == "/remote/probe":
+			var body struct {
+				ID string `json:"id"`
+			}
+			if json.NewDecoder(http.MaxBytesReader(w, req.Body, 2048)).Decode(&body) != nil || body.ID == "" {
+				networkDeviceJSON(w, 400, map[string]string{"error": "INVALID_REMOTE_DEVICE"})
+				return
+			}
+			r.mu.Lock()
+			d, ok := r.devices[body.ID]
+			r.mu.Unlock()
+			if !ok || d.Endpoint == "" {
+				networkDeviceJSON(w, 404, map[string]string{"error": "DEVICE_NOT_FOUND"})
+				return
+			}
+			state, metrics, err := probeRemoteEndpoint(req.Context(), d.Endpoint)
+			d.AuthState = state
+			d.State = state
+			d.Metrics = metrics
+			d.LastSeen = time.Now().UTC()
+			if err != nil {
+				d.Management = "unavailable"
+			} else if state == "reachable" {
+				d.Management = "connected"
+			} else {
+				d.Management = state
+			}
+			r.mu.Lock()
+			r.devices[d.ID] = d
+			saveErr := r.saveLocked()
+			r.mu.Unlock()
+			if saveErr != nil {
+				networkDeviceJSON(w, 500, map[string]string{"error": "REGISTRY_SAVE_FAILED"})
+				return
+			}
+			networkDeviceJSON(w, 200, d)
 		case req.Method == http.MethodPost && path == "/mesh/import":
 			var body struct {
 				DeviceID            string            `json:"device_id"`
@@ -350,6 +476,14 @@ func networkDeviceHandler(r *networkDeviceRegistry, authorize func(*http.Request
 				networkDeviceJSON(w, 400, map[string]string{"error": "INVALID_MESH_ACTION"})
 				return
 			}
+			if d, ok := r.devices[body.DeviceID]; ok && d.Adapter == "keenetic-rci" {
+				if _, err := nativeMeshAction(req.Context(), body.Operation, body.AccessPointID); err != nil {
+					networkDeviceJSON(w, http.StatusBadGateway, map[string]string{"error": "MESH_RCI_OPERATION_FAILED", "detail": err.Error()})
+					return
+				}
+				networkDeviceJSON(w, http.StatusAccepted, map[string]string{"state": "command_accepted", "operation": body.Operation})
+				return
+			}
 			r.mu.Lock()
 			d, ok := r.devices[body.DeviceID]
 			supported := ok && containsString(d.Capabilities, "mesh."+body.Operation)
@@ -382,6 +516,21 @@ func networkDeviceHandler(r *networkDeviceRegistry, authorize func(*http.Request
 			if !ok {
 				networkDeviceJSON(w, 404, map[string]string{"error": "DEVICE_NOT_FOUND"})
 				return
+			}
+			if d.Adapter == "keenetic-rci" {
+				if aps, metrics, err := nativeMeshSnapshot(req.Context()); err == nil {
+					d.MeshAPs = aps
+					d.Metrics = metrics
+					d.State = "topology_observed"
+					d.LastSeen = time.Now().UTC()
+					r.mu.Lock()
+					r.devices[d.ID] = d
+					_ = r.saveLocked()
+					r.mu.Unlock()
+				} else {
+					networkDeviceJSON(w, http.StatusBadGateway, map[string]string{"error": "NATIVE_RCI_UNAVAILABLE"})
+					return
+				}
 			}
 			networkDeviceJSON(w, 200, map[string]any{"id": d.ID, "state": d.State, "management": d.Management, "auth_state": d.AuthState, "capabilities": d.Capabilities, "metrics": d.Metrics})
 		case (req.Method == http.MethodPatch || req.Method == http.MethodDelete) && strings.HasPrefix(path, "/"):
@@ -442,4 +591,39 @@ func validNetworkEndpoint(raw string) bool {
 		return false
 	}
 	return u.Scheme == "https" || u.Scheme == "vpn+https"
+}
+
+func probeRemoteEndpoint(ctx context.Context, endpoint string) (string, map[string]any, error) {
+	if !validNetworkEndpoint(endpoint) {
+		return "invalid_endpoint", nil, errors.New("invalid endpoint")
+	}
+	u, _ := url.Parse(endpoint)
+	u.Path = "/api/v1/capabilities"
+	u.RawQuery = ""
+	client := &http.Client{Timeout: 6 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return "unavailable", nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	res, err := client.Do(req)
+	if err != nil {
+		return "unavailable", nil, err
+	}
+	defer res.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(res.Body, 65537))
+	if err != nil || len(raw) > 65536 {
+		return "invalid_response", nil, errors.New("response unavailable")
+	}
+	if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
+		return "authorization_required", nil, nil
+	}
+	if res.StatusCode != http.StatusOK {
+		return "unavailable", nil, fmt.Errorf("remote HTTP %d", res.StatusCode)
+	}
+	var data map[string]any
+	if json.Unmarshal(raw, &data) != nil {
+		return "invalid_response", nil, errors.New("invalid JSON")
+	}
+	return "reachable", data, nil
 }

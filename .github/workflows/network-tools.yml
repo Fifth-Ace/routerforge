@@ -91,6 +91,7 @@ jobs:
               "crowdsec-manager",
               "dns-router",
               "profiling",
+            "server-manager",
           ]
           actual = [item.get("id") for item in doc.get("components", [])]
           if actual != expected:

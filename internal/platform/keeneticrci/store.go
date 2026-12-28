@@ -89,6 +89,65 @@ func (s Store) Load() (Credential, error) {
 	return c, nil
 }
 
+func validCredentialRef(ref string) bool {
+	if len(ref) < 1 || len(ref) > 64 {
+		return false
+	}
+	for _, c := range ref {
+		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+// LoadNamed/SaveNamed use the existing private Keenetic credential vault for
+// remote RCI references; they do not create a second secret store.
+func (s Store) LoadNamed(ref string) (Credential, error) {
+	if !validCredentialRef(ref) || s.directory(false) != nil {
+		return Credential{}, ErrCredential
+	}
+	p := filepath.Join(s.Dir, ref+".json")
+	info, err := os.Lstat(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return Credential{}, nil
+	}
+	if err != nil || !info.Mode().IsRegular() || !ownedByProcess(info) || info.Mode().Perm()&0077 != 0 || info.Size() > 8192 {
+		return Credential{}, ErrCredential
+	}
+	b, err := os.ReadFile(p)
+	var c Credential
+	if err != nil || json.Unmarshal(b, &c) != nil || !validCredential(c) {
+		return Credential{}, ErrCredential
+	}
+	return c, nil
+}
+
+func (s Store) SaveNamed(ref string, c Credential) error {
+	if !validCredentialRef(ref) || !validCredential(c) || s.directory(true) != nil {
+		return ErrCredential
+	}
+	f, err := os.CreateTemp(s.Dir, ".remote-credential-*")
+	if err != nil {
+		return ErrCredential
+	}
+	name := f.Name()
+	defer os.Remove(name)
+	if err = f.Chmod(0600); err == nil {
+		err = json.NewEncoder(f).Encode(c)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil || os.Rename(name, filepath.Join(s.Dir, ref+".json")) != nil {
+		return ErrCredential
+	}
+	return nil
+}
+
 func (s Store) Save(c Credential) error {
 	if !validCredential(c) || s.directory(true) != nil {
 		return ErrCredential

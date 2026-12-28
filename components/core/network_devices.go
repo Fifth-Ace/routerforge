@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -373,11 +374,18 @@ func networkDeviceHandler(r *networkDeviceRegistry, authorize func(*http.Request
 				Endpoint      string   `json:"endpoint"`
 				Adapter       string   `json:"adapter"`
 				CredentialRef string   `json:"credential_ref"`
+				Token         string   `json:"token"`
 				Capabilities  []string `json:"capabilities"`
 			}
 			if json.NewDecoder(http.MaxBytesReader(w, req.Body, 8192)).Decode(&body) != nil || body.ID == "" || body.Adapter == "" || body.CredentialRef == "" || !validNetworkEndpoint(body.Endpoint) {
 				networkDeviceJSON(w, 400, map[string]string{"error": "INVALID_REMOTE_DEVICE"})
 				return
+			}
+			if body.Token != "" {
+				if err := (keeneticrci.DefaultStore()).SaveNamed(body.CredentialRef, keeneticrci.Credential{Token: body.Token, Source: "manual"}); err != nil {
+					networkDeviceJSON(w, 400, map[string]string{"error": "INVALID_REMOTE_CREDENTIAL"})
+					return
+				}
 			}
 			d := networkDevice{ID: body.ID, Name: body.Name, Kind: "router", State: "added", Management: "capability_probe_pending", Adapter: body.Adapter, Endpoint: body.Endpoint, CredentialRef: body.CredentialRef, AuthState: "configured", Capabilities: body.Capabilities, LastSeen: time.Now().UTC(), Source: []string{"network-manager"}}
 			r.mu.Lock()
@@ -405,6 +413,32 @@ func networkDeviceHandler(r *networkDeviceRegistry, authorize func(*http.Request
 				return
 			}
 			state, metrics, err := probeRemoteEndpoint(req.Context(), d.Endpoint)
+			if d.Adapter == "keenetic-rci" || d.Adapter == "rci" {
+				code, data, e := remoteRequest(req.Context(), d, http.MethodGet, "/rci/show/version", nil)
+				if e != nil {
+					err = e
+				} else if code == 401 || code == 403 {
+					state = "authorization_required"
+				} else if code == 200 {
+					state = "reachable"
+					metrics = data
+				} else {
+					state = "unavailable"
+				}
+			}
+			if d.Adapter == "routerforge-core" {
+				code, data, e := remoteRequest(req.Context(), d, http.MethodGet, "/api/native-gateway/v1/interfaces", nil)
+				if e != nil {
+					err = e
+				} else if code == 401 || code == 403 {
+					state = "authorization_required"
+				} else if code == 200 {
+					state = "reachable"
+					metrics = data
+				} else {
+					state = "unavailable"
+				}
+			}
 			d.AuthState = state
 			d.State = state
 			d.Metrics = metrics
@@ -480,9 +514,31 @@ func networkDeviceHandler(r *networkDeviceRegistry, authorize func(*http.Request
 				networkDeviceJSON(w, 400, map[string]string{"error": "INVALID_MESH_ACTION"})
 				return
 			}
+			if d, ok := r.devices[body.DeviceID]; ok && d.Endpoint != "" && (d.Adapter == "keenetic-rci" || d.Adapter == "rci") {
+				var command any
+				if body.Operation == "add" {
+					command = map[string]any{"mws": map[string]any{"acquire": map[string]any{"id": body.AccessPointID}}}
+				} else if body.Operation == "remove" {
+					command = map[string]any{"no": map[string]any{"mws": map[string]any{"member": map[string]any{"id": body.AccessPointID}}}}
+				} else {
+					networkDeviceJSON(w, http.StatusBadRequest, map[string]string{"error": "UNSUPPORTED_REMOTE_MESH_OPERATION"})
+					return
+				}
+				code, _, err := remoteRequest(req.Context(), d, http.MethodPost, "/rci/", command)
+				if err != nil || code == 401 || code == 403 {
+					networkDeviceJSON(w, http.StatusBadGateway, map[string]string{"error": "REMOTE_RCI_OPERATION_FAILED"})
+					return
+				}
+				networkDeviceJSON(w, http.StatusAccepted, map[string]string{"state": "command_accepted", "operation": body.Operation})
+				return
+			}
+			if d, ok := r.devices[body.DeviceID]; ok && d.Adapter == "routerforge-core" {
+				networkDeviceJSON(w, http.StatusConflict, map[string]string{"error": "REMOTE_NATIVE_GATEWAY_IS_READ_ONLY_FOR_THIS_CAPABILITY"})
+				return
+			}
 			if d, ok := r.devices[body.DeviceID]; ok && d.Adapter == "keenetic-rci" {
 				if _, err := nativeMeshAction(req.Context(), body.Operation, body.AccessPointID); err != nil {
-					networkDeviceJSON(w, http.StatusBadGateway, map[string]string{"error": "MESH_RCI_OPERATION_FAILED", "detail": err.Error()})
+					networkDeviceJSON(w, http.StatusBadGateway, map[string]string{"error": "MESH_RCI_OPERATION_FAILED"})
 					return
 				}
 				networkDeviceJSON(w, http.StatusAccepted, map[string]string{"state": "command_accepted", "operation": body.Operation})
@@ -630,4 +686,51 @@ func probeRemoteEndpoint(ctx context.Context, endpoint string) (string, map[stri
 		return "invalid_response", nil, errors.New("invalid JSON")
 	}
 	return "reachable", data, nil
+}
+
+func remoteRequest(ctx context.Context, d networkDevice, method, path string, payload any) (int, map[string]any, error) {
+	u, err := url.Parse(d.Endpoint)
+	if err != nil || u.Host == "" {
+		return 0, nil, errors.New("invalid endpoint")
+	}
+	u.Path = strings.TrimRight(u.Path, "/") + path
+	cred, err := (keeneticrci.DefaultStore()).LoadNamed(d.CredentialRef)
+	if err != nil || cred.Token == "" {
+		return http.StatusUnauthorized, nil, keeneticrci.ErrCredential
+	}
+	var body io.Reader
+	if payload != nil {
+		raw, e := json.Marshal(payload)
+		if e != nil {
+			return 0, nil, e
+		}
+		body = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+cred.Token)
+	req.Header.Set("Accept", "application/json")
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	client := &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer res.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(res.Body, 1<<20+1))
+	if err != nil || len(raw) > 1<<20 {
+		return res.StatusCode, nil, errors.New("response unavailable")
+	}
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return res.StatusCode, nil, nil
+	}
+	var data map[string]any
+	if json.Unmarshal(raw, &data) != nil {
+		return res.StatusCode, nil, errors.New("invalid JSON")
+	}
+	return res.StatusCode, data, nil
 }

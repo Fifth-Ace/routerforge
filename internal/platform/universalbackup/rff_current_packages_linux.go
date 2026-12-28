@@ -538,6 +538,10 @@ func currentInstallControlPackages(ctx context.Context, l currentSwapLayout, key
 		return err
 	}
 	phase = "move-stage-into-sandbox"
+	links, err := currentLinkManifest(l.work, l.mount)
+	if err != nil {
+		return err
+	}
 	if err = unix.Renameat2(int(l.work.Fd()), "opt", int(sandbox.Fd()), "opt", unix.RENAME_NOREPLACE); err != nil {
 		return err
 	}
@@ -549,6 +553,14 @@ func currentInstallControlPackages(ctx context.Context, l currentSwapLayout, key
 	installErr := currentRunOfflineOPKG(ctx, sandbox, names, plan.Target)
 	moveErr := unix.Renameat2(int(sandbox.Fd()), "opt", int(l.work.Fd()), "opt", unix.RENAME_NOREPLACE)
 	if err = errors.Join(installErr, moveErr, sandbox.Sync(), l.work.Sync()); err != nil {
+		return err
+	}
+	phase = "restore-entware-links"
+	if err = currentRestoreLinkManifest(l.work, l.mount, links); err != nil {
+		return fmt.Errorf("restore Entware link topology: %w", err)
+	}
+	phase = "validate-entware-base"
+	if err = currentValidateEntwareBase(l, l.work); err != nil {
 		return err
 	}
 	phase = "check-stage-identity-after-opkg"

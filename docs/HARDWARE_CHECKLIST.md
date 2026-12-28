@@ -15,6 +15,8 @@ Run only on an isolated test device/server with a rollback path. Record model, f
 - [ ] Check DNS Router enabled/disabled states, UDP/TCP, upstream/fallback, cache and domain policy behavior.
 - [ ] Rebuild or update firewall externally and restart DNS services; confirm only RouterForge-owned objects recover.
 - [ ] Reboot and repeat the minimum smoke checks; inspect RAM, descriptors, listener ports and logs.
+- [ ] Restore an RFF containing BusyBox absolute `/opt/...` links onto a different Entware version; verify `/opt/bin/sh`, `opkg`, applets, hardlinks and executable modes before starting applications.
+- [ ] Confirm an optional third-party service failure is reported explicitly without rolling back an otherwise working Entware/Core restore; a missing shell or base runtime remains a blocking failure.
 
 ## RouterForge Server
 

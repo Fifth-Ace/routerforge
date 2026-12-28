@@ -368,8 +368,12 @@ func networkDeviceHandler(r *networkDeviceRegistry, authorize func(*http.Request
 			networkDeviceJSON(w, 201, d)
 		case req.Method == http.MethodPost && path == "/remote":
 			var body struct {
-				ID, Name, Endpoint, Adapter, CredentialRef string
-				Capabilities                               []string `json:"capabilities"`
+				ID            string   `json:"id"`
+				Name          string   `json:"name"`
+				Endpoint      string   `json:"endpoint"`
+				Adapter       string   `json:"adapter"`
+				CredentialRef string   `json:"credential_ref"`
+				Capabilities  []string `json:"capabilities"`
 			}
 			if json.NewDecoder(http.MaxBytesReader(w, req.Body, 8192)).Decode(&body) != nil || body.ID == "" || body.Adapter == "" || body.CredentialRef == "" || !validNetworkEndpoint(body.Endpoint) {
 				networkDeviceJSON(w, 400, map[string]string{"error": "INVALID_REMOTE_DEVICE"})

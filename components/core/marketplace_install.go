@@ -261,7 +261,7 @@ func validateCatalogActionCompletion(item, updated catalogItem, found bool, acti
 	if !installed {
 		return &catalogInstallFailure{Status: 500, Message: "lifecycle completed but catalog still reports item as not installed"}
 	}
-	if action == "update" {
+	if action == "update" || action == "install" {
 		expected := strings.TrimSpace(item.Release.Version)
 		if expected == "" && item.Kind == "integration" {
 			expected = strings.TrimSpace(item.AvailableVersion)
@@ -317,6 +317,24 @@ func catalogPlanForAction(item catalogItem, action string) catalogInstallPlan {
 	}
 	return plan
 }
+
+func routerForgeReleaseArgs(action, pkg, local, channel, catalogVersion, targetVersion, current string) ([]string, error) {
+	if current == "" {
+		return routerForgeIPKOpkgArgs(action, pkg, local), nil
+	}
+	if action == "update" && current != catalogVersion {
+		return nil, fmt.Errorf("installed release version changed: %s", pkg)
+	}
+	force, err := apptransaction.ReleaseUpgradeDecision(channel, current, targetVersion)
+	if err != nil {
+		return nil, err
+	}
+	if current == targetVersion {
+		return nil, nil
+	}
+	return apptransaction.ReleaseInstallArgs(force, local), nil
+}
+
 func runRouterForgeReleasePlan(ctx context.Context, item catalogItem, action string, plan catalogInstallPlan, result *catalogActionResult, log *catalogActionLog) error {
 	if action == "remove" {
 		return fmt.Errorf("routerforge-release does not implement remove")
@@ -371,20 +389,16 @@ func runRouterForgeReleasePlan(ctx context.Context, item catalogItem, action str
 	result.Packages = []string{release.Package}
 	result.Sources = append(result.Sources, "routerforge-"+release.Channel+":"+sourceURL+"#sha256="+actual)
 
-	args := routerForgeIPKOpkgArgs(action, release.Package, local)
-	if action == "update" {
-		current := readInstalledPackages()[release.Package]
-		if current != item.Version {
-			return fmt.Errorf("installed release version changed: %s", release.Package)
-		}
-		force, err := apptransaction.ReleaseUpgradeDecision(release.Channel, current, release.Version)
-		if err != nil {
-			return err
-		}
-		if current == release.Version {
-			return nil
-		}
-		args = apptransaction.ReleaseInstallArgs(force, local)
+	current := readInstalledPackages()[release.Package]
+	args, err := routerForgeReleaseArgs(action, release.Package, local, release.Channel, item.Version, release.Version, current)
+	if err != nil {
+		return err
+	}
+	if len(args) == 0 {
+		return nil
+	}
+	if err := prepareLegacyServerManagerUpgrade(release.Package, args); err != nil {
+		return err
 	}
 	opkgStarted := time.Now()
 	output, runErr := runCommandStreaming(ctx, opkg, args, log.EmitLine)

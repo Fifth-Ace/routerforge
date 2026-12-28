@@ -33,3 +33,9 @@
 - [История выпусков](https://github.com/Fifth-Ace/routerforge/releases)
 
 Доступность функций определяется установленным выпуском и возможностями его API.
+
+## План и приёмка
+
+- [Master Plan v11.0 — DEV checkpoint](MASTER_PLAN_v11.0.md)
+- [DEV handoff](HANDOFF.md)
+- [Аппаратный чек-лист RouterForge / RFS](RELEASE_ACCEPTANCE_CHECKLIST.md)

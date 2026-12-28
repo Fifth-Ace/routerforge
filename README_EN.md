@@ -132,6 +132,9 @@ CPU, memory, thermals, storage and network interface status. **Use it for** devi
 
 Network Doctor, Route Inspector, Flow Explorer and Active Probes. **Use it for** WAN, VPN and routing investigations.
 
+### Network Manager — unified device registry
+Network Manager combines local discovery, Keenetic/Netcraze Mesh and independent routers. Remote routers can use the native RCI transport without RouterForge, or Native Gateway when RouterForge Core is installed; credentials stay in the existing Vault. Physical Mesh acceptance remains model/firmware-specific and is not replaced by fixture results.
+
 ### NFQWS Manager — nfqws2 management
 `routerforge-nfqws-manager`
 
@@ -187,10 +190,13 @@ Ideas, feedback and questions: **[Telegram @RouterForge](https://t.me/RouterForg
 - [Versioning](docs/VERSIONING.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Changelog](CHANGELOG.md)
+- [Master Plan v11.0 checkpoint](docs/MASTER_PLAN_v11.0.md)
+- [DEV handoff](docs/HANDOFF.md)
+- [RouterForge / RFS hardware acceptance checklist](docs/RELEASE_ACCEPTANCE_CHECKLIST.md)
 
 ## Development
 
-Backend: **Go 1.21+**. Frontend: **Node.js 22.x**.
+Backend: **Go 1.27+**. Frontend: **Node.js 22.x**.
 
 ```sh
 sh scripts/build-frontend.sh
@@ -209,7 +215,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Dev ARM64 — platform development
 
-[Rolling Dev](https://github.com/Fifth-Ace/routerforge/releases/tag/routerforge-dev) is a separate ARM64 testing channel. Stable 1.0.0 and Beta retain 11 packages; Dev also includes `routerforge-server-manager` (12 packages). Published Dev r1510 includes the server dashboard, a 60-sample resource history and native DNS readiness checks. W4.G unifies Core, DNS and Network Tools charts; it becomes available only when the corresponding build is published.
+[Rolling Dev](https://github.com/Fifth-Ace/routerforge/releases/tag/routerforge-dev) is a separate ARM64 testing channel. Stable 1.0.0 and Beta retain 11 packages; Dev also includes `routerforge-server-manager` (12 packages). The current accepted checkpoint is Dev r1755 (`19f8f7023b36`): Network Manager, Native Gateway transport and Global Network Doctor use the existing registries, Vault and observers. Physical Mesh acceptance remains a separate procedure.
 
 - [Server monitoring](docs/SERVER_MANAGER.md)
 - [Backup Center](docs/BACKUP_CENTER_EN.md)

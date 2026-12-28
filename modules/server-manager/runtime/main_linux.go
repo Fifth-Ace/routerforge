@@ -81,6 +81,17 @@ func main() {
 	backupHelper := flag.Bool("backup-helper", false, "internal isolated RFS backup control")
 	backupCredentialsHelper := flag.Bool("backup-credentials-helper", false, "internal isolated RFS backup credentials")
 	doctorHelper := flag.Bool("doctor-helper", false, "internal isolated distributed diagnostic observer")
+	flag.Usage = func() {
+		fmt.Fprintln(os.Stderr, "RouterForge Server Manager")
+		fmt.Fprintln(os.Stderr, "Usage: routerforge-server-manager [options]")
+		fmt.Fprintln(os.Stderr, "")
+		fmt.Fprintln(os.Stderr, "Daemon options: -socket PATH -catalog PATH")
+		fmt.Fprintln(os.Stderr, "RFS credential: -rfs-bind CONNECTION_ID (token from stdin), -rfs-remove CONNECTION_ID")
+		fmt.Fprintln(os.Stderr, "SSH trust: -ssh-host-trust ID [-ssh-host-action status|probe|trust|forget]")
+		fmt.Fprintln(os.Stderr, "Internal helper flags are reserved for supervised module workers.")
+		fmt.Fprintln(os.Stderr, "")
+		flag.PrintDefaults()
+	}
 	flag.Parse()
 	if *backupHelper || *backupCredentialsHelper {
 		mode := "backup"

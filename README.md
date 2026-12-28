@@ -143,6 +143,9 @@ CPU, память, температура, накопители, сетевые 
 
 Network Doctor, Route Inspector, Flow Explorer и Active Probes: маршруты, соединения, доступность и сетевой путь. **Нужен, если:** используете несколько WAN, VPN или сложную маршрутизацию.
 
+### Network Manager — единый реестр устройств
+Network Manager объединяет обнаружение локальных устройств, Keenetic/Netcraze Mesh и самостоятельные роутеры. Для удалённых роутеров поддерживаются штатный RCI без RouterForge и Native Gateway для установленного RouterForge Core; учётные данные хранятся в существующем Vault. Физическая Mesh-приёмка зависит от модели и прошивки и не подменяется стендовыми результатами.
+
 ### NFQWS Manager — управление nfqws2
 `routerforge-nfqws-manager`
 
@@ -201,7 +204,7 @@ RouterForge разрабатывается для Keenetic / Netcraze с Entware
 
 ## Для разработчиков
 
-Backend: **Go 1.21+**. Frontend: **Node.js 22.x**.
+Backend: **Go 1.27+**. Frontend: **Node.js 22.x**.
 
 ```sh
 sh scripts/build-frontend.sh
@@ -220,7 +223,7 @@ go vet ./...
 
 ## Dev ARM64 — развитие платформы
 
-[Rolling Dev](https://github.com/Fifth-Ace/routerforge/releases/tag/routerforge-dev) — отдельный канал для тестирования на ARM64. Stable 1.0.0 и Beta сохраняют 11 пакетов; Dev включает также `routerforge-server-manager` (12 пакетов). Опубликованный Dev r1510 включает серверный дашборд, историю ресурсов на 60 замеров и нативную проверку готовности DNS. Следующий этап W4.G унифицирует графики Core, DNS и Network Tools; он доступен только после публикации соответствующей сборки.
+[Rolling Dev](https://github.com/Fifth-Ace/routerforge/releases/tag/routerforge-dev) — отдельный канал для тестирования на ARM64. Stable 1.0.0 и Beta сохраняют 11 пакетов; Dev включает также `routerforge-server-manager` (12 пакетов). Текущий принятый checkpoint — Dev r1755 (`19f8f7023b36`): Network Manager, Native Gateway transport и Global Network Doctor используют существующие реестры, Vault и наблюдателей. Физическая Mesh-приёмка остаётся отдельной процедурой.
 
 - [Серверный мониторинг](docs/SERVER_MANAGER.md)
 - [Резервное копирование](docs/BACKUP_CENTER.md)

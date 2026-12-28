@@ -190,9 +190,8 @@ Ideas, feedback and questions: **[Telegram @RouterForge](https://t.me/RouterForg
 - [Versioning](docs/VERSIONING.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Changelog](CHANGELOG.md)
-- [Master Plan v11.0 checkpoint](docs/MASTER_PLAN_v11.0.md)
-- [DEV handoff](docs/HANDOFF.md)
-- [RouterForge / RFS hardware acceptance checklist](docs/RELEASE_ACCEPTANCE_CHECKLIST.md)
+- [Project status and MP11.0](docs/RELEASE_STATUS.md)
+- [RouterForge / RFS hardware acceptance checklist](docs/HARDWARE_CHECKLIST.md)
 
 ## Development
 

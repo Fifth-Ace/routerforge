@@ -36,6 +36,5 @@
 
 ## План и приёмка
 
-- [Master Plan v11.0 — DEV checkpoint](MASTER_PLAN_v11.0.md)
-- [DEV handoff](HANDOFF.md)
-- [Аппаратный чек-лист RouterForge / RFS](RELEASE_ACCEPTANCE_CHECKLIST.md)
+- [Состояние проекта и MP11.0 — DEV checkpoint](RELEASE_STATUS.md)
+- [Аппаратный чек-лист RouterForge / RFS](HARDWARE_CHECKLIST.md)

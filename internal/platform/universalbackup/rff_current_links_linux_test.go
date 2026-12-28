@@ -41,6 +41,9 @@ func TestCurrentLinkManifestRepairsBusyBoxTopology(t *testing.T) {
 	if err := os.Remove(filepath.Join(rootPath, "opt", "bin", "sh")); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Remove(filepath.Join(rootPath, "opt", "bin", "ls")); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(rootPath, "opt", "bin", "ls"), []byte("wrong"), 0600); err != nil {
 		t.Fatal(err)
 	}

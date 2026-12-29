@@ -5,12 +5,14 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -268,6 +270,97 @@ func (u *brokenUpstream) Exchange(context.Context, *dns.Msg) (*dns.Msg, error) {
 	u.calls.Add(1)
 	return nil, fmt.Errorf("offline")
 }
+
+type blockingLocalUpstream struct {
+	active  atomic.Int32
+	reached chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (u *blockingLocalUpstream) Address() string { return "127.0.0.1:53" }
+func (u *blockingLocalUpstream) Close() error {
+	u.once.Do(func() { close(u.release) })
+	return nil
+}
+func (u *blockingLocalUpstream) Exchange(ctx context.Context, _ *dns.Msg) (*dns.Msg, error) {
+	if u.active.Add(1) == 32 {
+		close(u.reached)
+	}
+	defer u.active.Add(-1)
+	select {
+	case <-u.release:
+		return nil, errors.New("native resolver timeout fixture")
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestReadinessSurvivesNativeResolverSaturation(t *testing.T) {
+	cfg := fixtureConfig(t)
+	cfg.Service.CacheBytes = 0
+	cfg.Service.Performance = &dr.DNSPerformanceConfig{Enabled: true, MaxConcurrent: dnsProxyDefaultGoroutines}
+	e, err := NewEngine(cfg, func(u dr.Upstream) (upstream.Upstream, error) {
+		return &brokenUpstream{calls: new(atomic.Int32), id: u.ID}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := &blockingLocalUpstream{reached: make(chan struct{}), release: make(chan struct{})}
+	if e.local != nil {
+		_ = e.local.Close()
+	}
+	e.local = local
+	if err = e.Start(context.Background()); err != nil {
+		_ = local.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = local.Close()
+		_ = e.Close(context.Background())
+	})
+
+	const clients = dnsProxyDefaultGoroutines
+	var wg sync.WaitGroup
+	wg.Add(clients)
+	results := make(chan error, clients)
+	for i := 0; i < clients; i++ {
+		go func(i int) {
+			defer wg.Done()
+			q := new(dns.Msg)
+			q.SetQuestion(fmt.Sprintf("native-%d.local.", i), dns.TypeA)
+			_, _, requestErr := (&dns.Client{Net: "udp", Timeout: 5 * time.Second}).Exchange(q, cfg.Service.Listen)
+			results <- requestErr
+		}(i)
+	}
+	select {
+	case <-local.reached:
+	case <-time.After(5 * time.Second):
+		_ = local.Close()
+		t.Fatal("local resolver fixture did not saturate 32 request slots")
+	}
+
+	readyCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	err = e.GateReady(readyCtx, cfg.Service.Listen, e.readinessPlan())
+	cancel()
+	if err != nil {
+		_ = local.Close()
+		t.Fatalf("readiness was blocked by local resolver saturation: %v", err)
+	}
+	if len(e.readiness) == 0 || !e.readiness[len(e.readiness)-1].Success {
+		_ = local.Close()
+		t.Fatal("readiness response was not attributed as successful")
+	}
+
+	_ = local.Close()
+	wg.Wait()
+	for i := 0; i < clients; i++ {
+		if requestErr := <-results; requestErr != nil {
+			t.Fatalf("local request transport failed: %v", requestErr)
+		}
+	}
+}
+
 func TestIndependentDNSExplicitFailover(t *testing.T) {
 	var failed, backup atomic.Int32
 	dest := dnsFixture(t, "BACKUP", &backup)

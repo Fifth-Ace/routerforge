@@ -61,6 +61,11 @@ type clientRoute struct {
 
 type Factory func(dr.Upstream) (upstream.Upstream, error)
 
+const (
+	dnsProxyDefaultGoroutines = 32
+	dnsProxyReadinessHeadroom = 1
+)
+
 type Engine struct {
 	proxy         *proxy.Proxy
 	policy        *dr.Engine
@@ -258,11 +263,15 @@ func newEngineWithTopology(c dr.Config, factory Factory, discover func() (string
 		tcpSockets = append(tcpSockets, tcp6)
 	}
 	e.listenV6 = len(udpSockets) > 1
+	// Keep one request slot available for the real listener readiness probe.
+	// Local namespace requests can wait on Keenetic's resolver for up to the
+	// configured upstream timeout; without this headroom, a burst filling the
+	// normal 32-request limit makes readiness look like a dead listener.
 	proxyConfig := &proxy.Config{
 		UDPListenAddr: udpSockets, TCPListenAddr: tcpSockets,
 		UpstreamConfig: &proxy.UpstreamConfig{Upstreams: []upstream.Upstream{&routingUpstream{e}}},
 		CacheEnabled:   c.Service.CacheBytes > 0 && !policy.DevicePoliciesActive(), CacheSizeBytes: c.Service.CacheBytes,
-		MaxGoroutines: 32, RequestHandler: proxy.HandlerFunc(e.handle),
+		MaxGoroutines: dnsProxyDefaultGoroutines + dnsProxyReadinessHeadroom, RequestHandler: proxy.HandlerFunc(e.handle),
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	if perf := c.Service.Performance; perf != nil && perf.Enabled {
@@ -278,7 +287,7 @@ func newEngineWithTopology(c dr.Config, factory Factory, discover func() (string
 			}
 		}
 		if perf.MaxConcurrent > 0 {
-			proxyConfig.MaxGoroutines = uint(perf.MaxConcurrent)
+			proxyConfig.MaxGoroutines = uint(perf.MaxConcurrent + dnsProxyReadinessHeadroom)
 		}
 		if perf.PendingRequests == "off" {
 			proxyConfig.PendingRequests = &proxy.PendingRequestsConfig{Enabled: false}

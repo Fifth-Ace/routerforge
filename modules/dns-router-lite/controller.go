@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	dr "github.com/Fifth-Ace/routerforge/modules/dns-router-runtime"
@@ -51,6 +52,18 @@ func (m *Manager) controllerTick(ctx context.Context) (err error) {
 			}
 		}
 		failure = eng.GateReady(ctx, eng.cfg.Service.Listen, plan)
+		if failure != nil && eng.ListenerReady() {
+			// The sockets are still bound.  Keep the applied engine and let the
+			// Gate worker retry its own readiness/reconcile path; a probe timeout
+			// is not proof that the listener died.
+			if s.InterceptionEnabled && !nativeEnabled && m.Gate != nil {
+				m.Gate.Notify()
+			}
+			m.mu.Lock()
+			m.lastError = fmt.Sprintf("listener readiness transient: %v", failure)
+			m.mu.Unlock()
+			return nil
+		}
 		if failure == nil {
 			if s.InterceptionEnabled && !nativeEnabled && m.Gate != nil {
 				m.Gate.mu.Lock()
@@ -62,7 +75,7 @@ func (m *Manager) controllerTick(ctx context.Context) (err error) {
 				}
 			}
 			m.mu.Lock()
-			if m.recoveryAttempts > 0 {
+			if m.recoveryAttempts > 0 || strings.HasPrefix(m.lastError, "listener readiness transient:") {
 				log.Printf("RF_DNS_LISTENER: ACTIVE recovered after %d attempts", m.recoveryAttempts)
 				m.recoveryAttempts = 0
 				m.lastError = ""

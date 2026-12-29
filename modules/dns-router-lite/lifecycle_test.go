@@ -208,6 +208,28 @@ func TestP19ListenerCrashRecoversAppliedNotDraft(t *testing.T) {
 	}
 	ask(t, m.applied.Service.Listen, "udp", "outside.example")
 }
+
+func TestControllerKeepsBoundListenerOnTransientReadinessFailure(t *testing.T) {
+	m, rev, _ := lifecycleFixture(t)
+	if err := m.control("start", rev); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.gateControl(context.Background(), "enable", rev); err != nil {
+		t.Fatal(err)
+	}
+	engine := m.engine
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := m.controllerTick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if m.engine != engine || !engine.ListenerReady() {
+		t.Fatal("transient readiness failure restarted a live listener")
+	}
+	if status := m.Gate.Status(); status["active"] != true {
+		t.Fatalf("transient readiness failure removed interception: %v", status)
+	}
+}
 func TestP19OFFHookCannotEnableAndFailedApplyRestoresGate(t *testing.T) {
 	m, rev, k := lifecycleFixture(t)
 	if e := m.Resume(); e != nil {

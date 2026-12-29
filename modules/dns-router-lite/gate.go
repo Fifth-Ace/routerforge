@@ -28,6 +28,12 @@ const (
 	gateRetryBackoff    = 30 * time.Second
 )
 
+// errGateListenerUnavailable is reserved for a probe which established that
+// the DNS listener itself is no longer bound.  A readiness timeout is not
+// enough evidence to tear down a live interception: it can be caused by a
+// transient scheduler, topology or upstream condition.
+var errGateListenerUnavailable = errors.New("DNS listener sockets unavailable")
+
 type GateManager struct {
 	mu             sync.Mutex
 	op             sync.Mutex
@@ -351,19 +357,28 @@ func (g *GateManager) Reconcile(ctx context.Context, explicit bool) error {
 		listen = probeListen
 	}
 	next, e := g.makePlan(listen)
+	probeAttempted := false
+	probeFailed := false
 	if e != nil {
 		e = fmt.Errorf("gate topology: %w", e)
 	}
 	if e == nil {
+		probeAttempted = true
 		g.mu.Lock()
 		probe := g.probe
 		g.mu.Unlock()
 		e = probe(ctx, listen, next)
 		if e != nil {
+			probeFailed = true
 			e = fmt.Errorf("gate listener readiness: %w", e)
 		}
 	}
-	if e != nil && len(p.Families) > 0 {
+	// Only a confirmed listener failure justifies removing the existing
+	// interception before the next retry.  Readiness probes can time out while
+	// the socket remains open; keep the applied gate for the first two ordinary
+	// failures so stock DNS is not selected by a transient blip.
+	confirmedListenerFailure := e != nil && probeFailed && gateListenerUnavailable(e)
+	if e != nil && len(p.Families) > 0 && confirmedListenerFailure {
 		if d, ok := g.kernel.(interface {
 			Deactivate(context.Context, GatePlan) error
 		}); ok {
@@ -383,10 +398,25 @@ func (g *GateManager) Reconcile(ctx context.Context, explicit bool) error {
 		}
 	}
 	if e != nil {
+		g.mu.Lock()
+		wasActive := g.active && g.now().Before(g.leaseUntil)
+		g.mu.Unlock()
 		g.failed(e)
 		g.mu.Lock()
+		transientTopology := e != nil && !probeAttempted && g.state != "CONFLICT"
+		ordinaryReadiness := probeFailed && !confirmedListenerFailure && g.state != "CONFLICT"
+		if (transientTopology || ordinaryReadiness) && wasActive && (transientTopology || g.failures < 3) {
+			g.active = true
+			g.state = "DEGRADED"
+		}
 		cleanupNeeded := g.failures == 3 || g.state == "CONFLICT"
 		g.mu.Unlock()
+		if transientTopology {
+			return e
+		}
+		if ordinaryReadiness && wasActive && !cleanupNeeded {
+			return e
+		}
 		if cleanupNeeded {
 			cleanup, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			if removeErr := g.kernel.Remove(cleanup, p, false); removeErr != nil {
@@ -410,6 +440,21 @@ func (g *GateManager) Reconcile(ctx context.Context, explicit bool) error {
 	g.verifiedAt = g.now()
 	g.mu.Unlock()
 	return nil
+}
+
+func gateListenerUnavailable(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, errGateListenerUnavailable) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "dead dns listener") ||
+		strings.Contains(msg, "listener sockets unavailable") ||
+		strings.Contains(msg, "use of closed network connection") ||
+		strings.Contains(msg, "connection refused") ||
+		strings.Contains(msg, "no such socket")
 }
 func (g *GateManager) Suspend(ctx context.Context) error {
 	if e := g.acquire(ctx); e != nil {

@@ -356,6 +356,25 @@ func (e *Engine) Close(ctx context.Context) error {
 	}
 	return e.proxy.Shutdown(ctx)
 }
+
+// ListenerReady reports socket liveness only.  It intentionally does not send
+// a DNS query: query readiness also depends on the scheduler and upstreams and
+// must not be used as evidence that the listener should be restarted.
+func (e *Engine) ListenerReady() bool {
+	if e == nil || e.proxy == nil {
+		return false
+	}
+	wanted := e.cfg.Service.Listen
+	has := func(proto proxy.Proto) bool {
+		for _, addr := range e.proxy.Addrs(proto) {
+			if addr.String() == wanted {
+				return true
+			}
+		}
+		return false
+	}
+	return has(proxy.ProtoUDP) && has(proxy.ProtoTCP)
+}
 func (e *Engine) closeServers() {
 	for _, s := range e.servers {
 		_ = s.Close()
@@ -659,6 +678,9 @@ func (r *routingUpstream) Exchange(ctx context.Context, q *dns.Msg) (*dns.Msg, e
 }
 
 func (e *Engine) GateReady(ctx context.Context, listen string, p GatePlan) error {
+	if !e.ListenerReady() {
+		return fmt.Errorf("%w: listener is not bound", errGateListenerUnavailable)
+	}
 	for _, family := range p.Families {
 		for _, raw := range family.Prefixes {
 			_, target, err := net.ParseCIDR(raw)

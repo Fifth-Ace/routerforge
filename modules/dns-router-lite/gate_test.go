@@ -781,6 +781,9 @@ func TestGateAutomaticallyRecoversAfterRepeatedListenerTimeouts(t *testing.T) {
 		if err := g.Reconcile(ctx, false); err == nil {
 			t.Fatal("listener timeout unexpectedly succeeded")
 		}
+		if i < 2 && g.Status()["active"] != true {
+			t.Fatalf("transient readiness failure removed interception on attempt %d: %v", i+1, g.Status())
+		}
 	}
 	if status := g.Status(); status["state"] != "DEGRADED" || status["active"] != false || status["desired"] != true {
 		t.Fatalf("outage lost desired state or disabled recovery: %v", status)

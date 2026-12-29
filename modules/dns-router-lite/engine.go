@@ -324,20 +324,33 @@ func newEngineWithTopology(c dr.Config, factory Factory, discover func() (string
 	return e, nil
 }
 
-// admitRequest keeps the proxy's extra transport slot reserved for the
-// internal readiness exchange.  AdGuard acquires its transport semaphore
-// before invoking the handler, so ordinary overflow must fail immediately;
-// waiting there would consume the very slot that readiness needs.
+// admitRequest keeps the proxy's extra transport slot available for the
+// internal readiness exchange. Ordinary requests retain their normal queue
+// semantics, but local-resolver work beyond the ordinary limit is rejected
+// before it can hold the proxy's reserved readiness slot. Public/external work
+// may still wait for an ordinary slot.
 func (e *Engine) admitRequest(ctx context.Context, p *proxy.Proxy, d *proxy.DNSContext) error {
 	if e.isReadinessRequest(d) {
 		return e.handle(ctx, p, d)
 	}
-	select {
-	case e.ordinarySlots <- struct{}{}:
-		defer func() { <-e.ordinarySlots }()
-		return e.handle(ctx, p, d)
-	default:
-		return e.rejectCapacity(d)
+	usesNative := e.usesNativeResolver(d)
+	for {
+		select {
+		case e.ordinarySlots <- struct{}{}:
+			defer func() { <-e.ordinarySlots }()
+			return e.handle(ctx, p, d)
+		default:
+			if usesNative {
+				return e.rejectCapacity(d)
+			}
+		}
+		select {
+		case e.ordinarySlots <- struct{}{}:
+			defer func() { <-e.ordinarySlots }()
+			return e.handle(ctx, p, d)
+		case <-ctx.Done():
+			return e.rejectCapacity(d)
+		}
 	}
 }
 
@@ -474,6 +487,20 @@ func (e *Engine) isReadinessRequest(d *proxy.DNSContext) bool {
 	localPeer := d.Addr.Addr().IsLoopback() || d.Addr.Addr().String() == host
 	name := strings.ToLower(d.Req.Question[0].Name)
 	return localPeer && d.Req.Question[0].Qtype == dns.TypeTXT && strings.HasPrefix(name, "rf-ready-") && strings.HasSuffix(name, ".invalid.")
+}
+
+func (e *Engine) usesNativeResolver(d *proxy.DNSContext) bool {
+	if d == nil || d.Req == nil || len(d.Req.Question) != 1 {
+		return false
+	}
+	name := strings.TrimSuffix(strings.ToLower(d.Req.Question[0].Name), ".")
+	if localName(name) {
+		return true
+	}
+	if strings.HasSuffix(name, ".in-addr.arpa") || strings.HasSuffix(name, ".ip6.arpa") {
+		return !e.publicReverse(d.Req)
+	}
+	return false
 }
 
 func (e *Engine) Traces(name string) []Trace {

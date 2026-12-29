@@ -273,6 +273,7 @@ func (u *brokenUpstream) Exchange(context.Context, *dns.Msg) (*dns.Msg, error) {
 
 type blockingLocalUpstream struct {
 	active  atomic.Int32
+	max     atomic.Int32
 	reached chan struct{}
 	release chan struct{}
 	once    sync.Once
@@ -284,7 +285,14 @@ func (u *blockingLocalUpstream) Close() error {
 	return nil
 }
 func (u *blockingLocalUpstream) Exchange(ctx context.Context, _ *dns.Msg) (*dns.Msg, error) {
-	if u.active.Add(1) == 32 {
+	active := u.active.Add(1)
+	for {
+		max := u.max.Load()
+		if active <= max || u.max.CompareAndSwap(max, active) {
+			break
+		}
+	}
+	if active == 32 {
 		close(u.reached)
 	}
 	defer u.active.Add(-1)
@@ -296,68 +304,84 @@ func (u *blockingLocalUpstream) Exchange(ctx context.Context, _ *dns.Msg) (*dns.
 	}
 }
 
-func TestReadinessSurvivesNativeResolverSaturation(t *testing.T) {
-	cfg := fixtureConfig(t)
-	cfg.Service.CacheBytes = 0
-	cfg.Service.Performance = &dr.DNSPerformanceConfig{Enabled: true, MaxConcurrent: dnsProxyDefaultGoroutines}
-	e, err := NewEngine(cfg, func(u dr.Upstream) (upstream.Upstream, error) {
-		return &brokenUpstream{calls: new(atomic.Int32), id: u.ID}, nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	local := &blockingLocalUpstream{reached: make(chan struct{}), release: make(chan struct{})}
-	if e.local != nil {
-		_ = e.local.Close()
-	}
-	e.local = local
-	if err = e.Start(context.Background()); err != nil {
-		_ = local.Close()
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_ = local.Close()
-		_ = e.Close(context.Background())
-	})
+func TestReadinessReservationUnderNativeResolverSaturation(t *testing.T) {
+	for _, clients := range []int{33, 64, 128} {
+		t.Run(fmt.Sprintf("clients-%d", clients), func(t *testing.T) {
+			cfg := fixtureConfig(t)
+			cfg.Service.CacheBytes = 0
+			cfg.Service.Performance = &dr.DNSPerformanceConfig{Enabled: true, MaxConcurrent: dnsProxyDefaultGoroutines}
+			e, err := NewEngine(cfg, func(u dr.Upstream) (upstream.Upstream, error) {
+				return &brokenUpstream{calls: new(atomic.Int32), id: u.ID}, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			local := &blockingLocalUpstream{reached: make(chan struct{}), release: make(chan struct{})}
+			if e.local != nil {
+				_ = e.local.Close()
+			}
+			e.local = local
+			if err = e.Start(context.Background()); err != nil {
+				_ = local.Close()
+				t.Fatal(err)
+			}
+			proxyBefore := e.proxy
+			t.Cleanup(func() {
+				_ = local.Close()
+				_ = e.Close(context.Background())
+			})
 
-	const clients = dnsProxyDefaultGoroutines
-	var wg sync.WaitGroup
-	wg.Add(clients)
-	results := make(chan error, clients)
-	for i := 0; i < clients; i++ {
-		go func(i int) {
-			defer wg.Done()
-			q := new(dns.Msg)
-			q.SetQuestion(fmt.Sprintf("native-%d.local.", i), dns.TypeA)
-			_, _, requestErr := (&dns.Client{Net: "udp", Timeout: 5 * time.Second}).Exchange(q, cfg.Service.Listen)
-			results <- requestErr
-		}(i)
-	}
-	select {
-	case <-local.reached:
-	case <-time.After(5 * time.Second):
-		_ = local.Close()
-		t.Fatal("local resolver fixture did not saturate 32 request slots")
-	}
+			var wg sync.WaitGroup
+			wg.Add(clients)
+			results := make(chan error, clients)
+			for i := 0; i < clients; i++ {
+				go func(i int) {
+					defer wg.Done()
+					q := new(dns.Msg)
+					q.SetQuestion(fmt.Sprintf("native-%d.local.", i), dns.TypeA)
+					_, _, requestErr := (&dns.Client{Net: "udp", Timeout: 5 * time.Second}).Exchange(q, cfg.Service.Listen)
+					results <- requestErr
+				}(i)
+			}
+			select {
+			case <-local.reached:
+			case <-time.After(5 * time.Second):
+				_ = local.Close()
+				t.Fatal("local resolver fixture did not saturate 32 ordinary request slots")
+			}
 
-	readyCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	err = e.GateReady(readyCtx, cfg.Service.Listen, e.readinessPlan())
-	cancel()
-	if err != nil {
-		_ = local.Close()
-		t.Fatalf("readiness was blocked by local resolver saturation: %v", err)
-	}
-	if len(e.readiness) == 0 || !e.readiness[len(e.readiness)-1].Success {
-		_ = local.Close()
-		t.Fatal("readiness response was not attributed as successful")
-	}
+			readyCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			err = e.GateReady(readyCtx, cfg.Service.Listen, e.readinessPlan())
+			cancel()
+			if err != nil {
+				_ = local.Close()
+				t.Fatalf("readiness was blocked by %d ordinary requests: %v", clients, err)
+			}
+			if local.max.Load() > dnsProxyDefaultGoroutines {
+				_ = local.Close()
+				t.Fatalf("ordinary resolver concurrency exceeded limit: %d", local.max.Load())
+			}
+			if !e.ListenerReady() {
+				_ = local.Close()
+				t.Fatal("listener was not ready after service probe")
+			}
+			if e.proxy != proxyBefore {
+				_ = local.Close()
+				t.Fatal("readiness probe replaced the working listener")
+			}
+			if len(e.readiness) == 0 || !e.readiness[len(e.readiness)-1].Success {
+				_ = local.Close()
+				t.Fatal("readiness response was not attributed as successful")
+			}
 
-	_ = local.Close()
-	wg.Wait()
-	for i := 0; i < clients; i++ {
-		if requestErr := <-results; requestErr != nil {
-			t.Fatalf("local request transport failed: %v", requestErr)
-		}
+			_ = local.Close()
+			wg.Wait()
+			for i := 0; i < clients; i++ {
+				if requestErr := <-results; requestErr != nil {
+					t.Fatalf("ordinary request transport failed: %v", requestErr)
+				}
+			}
+		})
 	}
 }
 

@@ -67,11 +67,15 @@ const (
 )
 
 type Engine struct {
-	proxy         *proxy.Proxy
-	policy        *dr.Engine
-	cfg           dr.Config
-	servers       map[string]upstream.Upstream
-	local         upstream.Upstream
+	proxy   *proxy.Proxy
+	policy  *dr.Engine
+	cfg     dr.Config
+	servers map[string]upstream.Upstream
+	local   upstream.Upstream
+	// ordinarySlots bounds normal DNS work separately from the proxy's one
+	// readiness headroom slot.  Requests beyond this limit fail fast instead
+	// of occupying the slot while waiting for a blocked local resolver.
+	ordinarySlots chan struct{}
 	localRecords  *localRecordsP35
 	allowed       []*net.IPNet
 	mu            sync.Mutex
@@ -263,6 +267,11 @@ func newEngineWithTopology(c dr.Config, factory Factory, discover func() (string
 		tcpSockets = append(tcpSockets, tcp6)
 	}
 	e.listenV6 = len(udpSockets) > 1
+	ordinaryLimit := dnsProxyDefaultGoroutines
+	if perf := c.Service.Performance; perf != nil && perf.Enabled && perf.MaxConcurrent > 0 {
+		ordinaryLimit = perf.MaxConcurrent
+	}
+	e.ordinarySlots = make(chan struct{}, ordinaryLimit)
 	// Keep one request slot available for the real listener readiness probe.
 	// Local namespace requests can wait on Keenetic's resolver for up to the
 	// configured upstream timeout; without this headroom, a burst filling the
@@ -271,7 +280,7 @@ func newEngineWithTopology(c dr.Config, factory Factory, discover func() (string
 		UDPListenAddr: udpSockets, TCPListenAddr: tcpSockets,
 		UpstreamConfig: &proxy.UpstreamConfig{Upstreams: []upstream.Upstream{&routingUpstream{e}}},
 		CacheEnabled:   c.Service.CacheBytes > 0 && !policy.DevicePoliciesActive(), CacheSizeBytes: c.Service.CacheBytes,
-		MaxGoroutines: dnsProxyDefaultGoroutines + dnsProxyReadinessHeadroom, RequestHandler: proxy.HandlerFunc(e.handle),
+		MaxGoroutines: uint(ordinaryLimit + dnsProxyReadinessHeadroom), RequestHandler: proxy.HandlerFunc(e.admitRequest),
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	if perf := c.Service.Performance; perf != nil && perf.Enabled {
@@ -287,7 +296,7 @@ func newEngineWithTopology(c dr.Config, factory Factory, discover func() (string
 			}
 		}
 		if perf.MaxConcurrent > 0 {
-			proxyConfig.MaxGoroutines = uint(perf.MaxConcurrent + dnsProxyReadinessHeadroom)
+			proxyConfig.MaxGoroutines = uint(ordinaryLimit + dnsProxyReadinessHeadroom)
 		}
 		if perf.PendingRequests == "off" {
 			proxyConfig.PendingRequests = &proxy.PendingRequestsConfig{Enabled: false}
@@ -313,6 +322,35 @@ func newEngineWithTopology(c dr.Config, factory Factory, discover func() (string
 		return nil, err
 	}
 	return e, nil
+}
+
+// admitRequest keeps the proxy's extra transport slot reserved for the
+// internal readiness exchange.  AdGuard acquires its transport semaphore
+// before invoking the handler, so ordinary overflow must fail immediately;
+// waiting there would consume the very slot that readiness needs.
+func (e *Engine) admitRequest(ctx context.Context, p *proxy.Proxy, d *proxy.DNSContext) error {
+	if e.isReadinessRequest(d) {
+		return e.handle(ctx, p, d)
+	}
+	select {
+	case e.ordinarySlots <- struct{}{}:
+		defer func() { <-e.ordinarySlots }()
+		return e.handle(ctx, p, d)
+	default:
+		return e.rejectCapacity(d)
+	}
+}
+
+func (e *Engine) rejectCapacity(d *proxy.DNSContext) error {
+	e.requests.Add(1)
+	e.failures.Add(1)
+	if len(d.Req.Question) == 1 {
+		name := strings.TrimSuffix(strings.ToLower(d.Req.Question[0].Name), ".")
+		e.addTrace(Trace{Time: time.Now().UTC(), Client: d.Addr.Addr().String(), Name: name, Type: d.Req.Question[0].Qtype, Assigned: "service-capacity", Used: "service-capacity", Success: false, RCode: dns.RcodeServerFailure})
+	}
+	d.Res = new(dns.Msg)
+	d.Res.SetRcode(d.Req, dns.RcodeServerFailure)
+	return nil
 }
 
 func usedUpstreams(c dr.Config) (map[string]bool, error) {
@@ -427,6 +465,17 @@ func (e *Engine) fromNativeProxy(client string) bool {
 	ip := net.ParseIP(client)
 	return ip != nil && (ip.IsLoopback() || ip.Equal(net.ParseIP(host)))
 }
+
+func (e *Engine) isReadinessRequest(d *proxy.DNSContext) bool {
+	if d == nil || d.Req == nil || len(d.Req.Question) != 1 {
+		return false
+	}
+	host, _, _ := net.SplitHostPort(e.cfg.Service.Listen)
+	localPeer := d.Addr.Addr().IsLoopback() || d.Addr.Addr().String() == host
+	name := strings.ToLower(d.Req.Question[0].Name)
+	return localPeer && d.Req.Question[0].Qtype == dns.TypeTXT && strings.HasPrefix(name, "rf-ready-") && strings.HasSuffix(name, ".invalid.")
+}
+
 func (e *Engine) Traces(name string) []Trace {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -466,13 +515,7 @@ func (e *Engine) publicReverse(q *dns.Msg) bool {
 	return true
 }
 func (e *Engine) handle(ctx context.Context, p *proxy.Proxy, d *proxy.DNSContext) error {
-	internal := false
-	if len(d.Req.Question) == 1 {
-		host, _, _ := net.SplitHostPort(e.cfg.Service.Listen)
-		localPeer := d.Addr.Addr().IsLoopback() || d.Addr.Addr().String() == host
-		name := strings.ToLower(d.Req.Question[0].Name)
-		internal = localPeer && d.Req.Question[0].Qtype == dns.TypeTXT && strings.HasPrefix(name, "rf-ready-") && strings.HasSuffix(name, ".invalid.")
-	}
+	internal := e.isReadinessRequest(d)
 	synthesized := false
 	if !internal {
 		defer func() { e.f10Responses.observe(d.Req, d.Res, synthesized) }()

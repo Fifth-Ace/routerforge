@@ -25,10 +25,12 @@
       const response = await fetch(indexURL, { cache: 'no-store', credentials: 'same-origin' });
       if (!response.ok) throw Error(`MODULE_UI_${response.status}`);
       const html = await response.text();
+      let modulePreload = '';
       for (const match of html.matchAll(/<link\b[^>]*>/gi)) {
         const tag = match[0];
         const rel = tag.match(/\brel=["']([^"']+)["']/i)?.[1]?.toLowerCase();
         const href = tag.match(/\bhref=["']([^"']+)["']/i)?.[1];
+        if (rel === 'modulepreload' && href && !modulePreload) modulePreload = href;
         if (rel !== 'stylesheet' || !href) continue;
         const styleURL = moduleURL(new URL(href, indexURL).pathname);
         const link = document.createElement('link');
@@ -39,8 +41,9 @@
         styles.push(link);
       }
       const match = html.match(/<script[^>]+type=["']module["'][^>]+src=["']([^"']+)["'][^>]*>/i);
-      if (!match) throw Error('MODULE_UI_ENTRY_MISSING');
-      const scriptURL = moduleURL(new URL(match[1], indexURL).pathname);
+      const entryHref = modulePreload || match?.[1];
+      if (!entryHref) throw Error('MODULE_UI_ENTRY_MISSING');
+      const scriptURL = moduleURL(new URL(entryHref, indexURL).pathname);
       const entry = await import(/* @vite-ignore */ scriptURL.href);
       if (typeof entry.mountModule !== 'function') throw Error('MODULE_UI_MOUNT_MISSING');
       mounted = entry.mountModule(host);

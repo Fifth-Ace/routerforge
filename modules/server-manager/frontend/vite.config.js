@@ -24,6 +24,16 @@ export default defineConfig({
     outDir: path.join(here, 'build'),
     emptyOutDir: true,
     sourcemap: false,
-    rollupOptions: { input: path.join(here, 'index.html') }
+    // Keep the HTML application entry and expose the same entry as a real
+    // module entry. Core's loader imports the packaged asset and calls the
+    // exported mountModule function; an HTML-only Rollup entry tree-shakes
+    // that export because the page itself does not consume it.
+    rollupOptions: {
+      input: {
+        index: path.join(here, 'index.html'),
+        module: path.join(here, 'module-entry.js')
+      },
+      output: { minifyInternalExports: false }
+    }
   }
 });

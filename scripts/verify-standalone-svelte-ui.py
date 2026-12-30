@@ -56,7 +56,12 @@ def verify_source(module: str, root: Path) -> None:
     source = (front / source_name).read_text(encoding='utf-8')
     entry = (front / 'main.js').read_text(encoding='utf-8')
     html = (front / 'index.html').read_text(encoding='utf-8')
-    if "from 'svelte'" not in entry or f"from './{source_name}'" not in entry:
+    mount_entry = entry
+    if module == 'server-manager' and (front / 'module-entry.js').is_file():
+        mount_entry = (front / 'module-entry.js').read_text(encoding='utf-8')
+        if "from './module-entry.js'" not in entry:
+            raise ValueError(f'SVELTE_MOUNT_CONTRACT_FAIL: {module}')
+    if "from 'svelte'" not in mount_entry or f"from './{source_name}'" not in mount_entry:
         raise ValueError(f'SVELTE_MOUNT_CONTRACT_FAIL: {module}')
     if 'id="app"' not in html or 'app.js' in html:
         raise ValueError(f'SVELTE_HTML_CONTRACT_FAIL: {module}')

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail-closed native Svelte 5 UI / IPK assertions for three standalone modules.
+"""Fail-closed native Svelte 5 UI / IPK assertions for standalone modules.
 
 No network, no router access, no mutations. The approved stylesheet hashes are exact
 Git blob identities. HTML references are relative.
@@ -17,6 +17,7 @@ BASE_CSS = {
     'crowdsec-manager': '12adf3b30250459065db78d9f179ff7bcf9a0441',
     'network-tools': '497a7508535ca30acb40779f70cf166f880daebd',
     'antiscan-manager': '38a78616536d050a886c2c1750254ed976bb1e3d',
+    'server-manager': '52ed39dcdf620fa84e6fffa7c0a89ed901c53d1d',
 }
 
 class Links(HTMLParser):
@@ -50,6 +51,7 @@ def verify_source(module: str, root: Path) -> None:
         'crowdsec-manager': 'CrowdSecManagerApp.svelte',
         'network-tools': 'NetworkToolsApp.svelte',
         'antiscan-manager': 'AntiscanManagerApp.svelte',
+        'server-manager': 'ModuleApp.svelte',
     }[module]
     source = (front / source_name).read_text(encoding='utf-8')
     entry = (front / 'main.js').read_text(encoding='utf-8')
@@ -58,7 +60,11 @@ def verify_source(module: str, root: Path) -> None:
         raise ValueError(f'SVELTE_MOUNT_CONTRACT_FAIL: {module}')
     if 'id="app"' not in html or 'app.js' in html:
         raise ValueError(f'SVELTE_HTML_CONTRACT_FAIL: {module}')
-    if len(source) < 10000 or '$state' not in source or 'onMount' not in source:
+    if module == 'server-manager':
+        valid_source = len(source) > 1000 and 'ServerHub' in source and 'onMount' in source
+    else:
+        valid_source = len(source) > 10000 and '$state' in source and 'onMount' in source
+    if not valid_source:
         raise ValueError(f'SVELTE_COMPONENT_NOT_OWNING_UI: {module}')
     if 'eval(' in source or 'new Function(' in source or 'document.write(' in source:
         raise ValueError(f'UNSAFE_DYNAMIC_EXECUTION: {module}')

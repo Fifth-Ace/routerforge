@@ -368,8 +368,13 @@ build_server_manager() {
     sh "$ROOT/scripts/upx-pack.sh" "$TARGET" "$WORK/data/opt/bin/$PACKAGE"
     cp "$ROOT/modules/server-manager/packaging/S99routerforge-server-manager" "$WORK/data/opt/etc/init.d/"
     chmod 0755 "$WORK/data/opt/etc/init.d/S99routerforge-server-manager"
+    mkdir -p "$WORK/data/opt/share/routerforge/modules/server-manager/ui"
+    sh "$ROOT/scripts/build-standalone-svelte-frontend.sh" server-manager
+    UI_BUILD="$ROOT/modules/server-manager/frontend/build"
+    cp -R "$UI_BUILD"/. "$WORK/data/opt/share/routerforge/modules/server-manager/ui/"
+    python3 "$ROOT/scripts/verify-standalone-svelte-ui.py" --module server-manager --dir "$WORK/data/opt/share/routerforge/modules/server-manager/ui"
     cat > "$WORK/data/opt/share/routerforge/modules/server-manager/manifest.json" <<MANIFEST
-{"schema_version":1,"id":"server-manager","version":"$VERSION","api_version":1,"socket":"/opt/var/run/routerforge-server-manager.sock","api_base":"/api/modules/server-manager","ui_entry":"/server-hub","mode":"catalog-read-only","lifecycle_version":2}
+{"schema_version":1,"id":"server-manager","version":"$VERSION","api_version":1,"socket":"/opt/var/run/routerforge-server-manager.sock","api_base":"/api/modules/server-manager","ui_entry":"/api/modules/server-manager/ui/index.html","mode":"catalog-read-only","lifecycle_version":2}
 MANIFEST
     cp "$ROOT/LICENSE" "$WORK/data/opt/share/licenses/$PACKAGE/LICENSE"
     cp "$ROOT/modules/server-manager/packaging/X-CRYPTO-LICENSE" "$WORK/data/opt/share/licenses/$PACKAGE/X-CRYPTO-LICENSE"

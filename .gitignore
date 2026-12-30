@@ -30,6 +30,8 @@ modules/network-tools/frontend/node_modules/
 modules/network-tools/frontend/build/
 modules/antiscan-manager/frontend/node_modules/
 modules/antiscan-manager/frontend/build/
+modules/server-manager/frontend/node_modules/
+modules/server-manager/frontend/build/
 
 # Python cache
 __pycache__/

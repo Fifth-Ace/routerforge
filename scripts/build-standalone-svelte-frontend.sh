@@ -2,7 +2,7 @@
 set -eu
 MODULE="${1:?standalone module required}"
 case "$MODULE" in
-    crowdsec-manager|network-tools|antiscan-manager) ;;
+    crowdsec-manager|network-tools|antiscan-manager|server-manager) ;;
     *) echo "UNSUPPORTED_SVELTE_MODULE: $MODULE" >&2; exit 1 ;;
 esac
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"

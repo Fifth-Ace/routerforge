@@ -11,7 +11,7 @@
   $: sshSources=devices.filter(d=>d.enabled&&d.id!==current?.device).flatMap(d=>d.connections.filter(c=>c.enabled&&c.adapterId==='ssh-linux').map(c=>({id:c.id,name:d.name,endpoint:c.endpoints?.[0]})));
   $: locked=!!status?.id&&status.phase!=='cancelled';
   $: labels={restart:tr('Запустить отказавшие приложения','Start failed applications'),verify:tr('Повторить итоговую проверку','Repeat final checks'),activate:tr('Запустить приложения на назначении','Start destination apps'),pause:tr('Приостановить','Pause'),check:tr('Проверить связь','Test connection'),prepare:tr('Подготовить','Prepare'),start:tr('Запустить миграцию','Start migration'),resume:tr('Продолжить','Resume'),retry:tr('Повторить','Retry'),cancel:tr('Отменить и очистить','Cancel and clean up'),cleanup:tr('Освободить место после приёмки','Free accepted migration artifacts'),stop:tr('Отменить после синхронизации','Cancel after sync'),return:tr('Вернуть на источник','Return to source'),source:tr('Запустить источник без остановки назначения','Start source without stopping destination')};
-  $: phases={reboot:tr('Перезагрузка назначения','Destination reboot'),checks:tr('Итоговая проверка','Final checks'),dependencies:tr('Согласование пакетов APT','Resolving APT dependencies'),install:tr('Установка пакетов','Installing packages'),dkms:tr('Сборка DKMS','Building DKMS'),systemd:tr('Запуск служб systemd','Starting systemd services'),deferred:tr('Запуск отложен','Activation deferred'),unchanged:tr('Без изменений','Unchanged'),staging:tr('Подготовка данных','Staging data'),check:labels.check,stopping:tr('Остановка','Stopping'),'legacy-source':labels.source,'restart-source':labels.source,idle:tr('Ожидание','Idle'),inventory:tr('Инвентаризация','Inventory'),initial:tr('Первая синхронизация','Initial sync'),prepare:tr('Подготовка','Preparing'),ready:tr('Готов к переносу','Ready to migrate'),final:tr('Финальная синхронизация','Final sync'),'resume-source':tr('Возврат источника','Restarting source'),publish:tr('Развёртывание','Deploying'),start:tr('Запуск приложений','Starting apps'),retry:tr('Нужен повтор','Retry needed'),done:tr('Итоговая проверка','Final checks'),returned:tr('Возвращено на источник','Returned to source'),returning:tr('Возврат','Returning'),cancelled:tr('Отменено','Cancelled'),undo:tr('Откат','Rolling back'),recovering:tr('Восстановление','Recovering'),unknown:tr('Нет данных','Unknown'),stopped:tr('Остановлен','Stopped'),verified:tr('Проверен','Verified'),unverified:tr('Не проверен','Unverified'),restored:tr('Восстановлен','Restored')};
+  $: phases={reboot:tr('Перезагрузка назначения','Destination reboot'),checks:tr('Итоговая проверка','Final checks'),dependencies:tr('Согласование пакетов APT','Resolving APT dependencies'),install:tr('Установка пакетов','Installing packages'),dkms:tr('Сборка DKMS','Building DKMS'),systemd:tr('Запуск служб systemd','Starting systemd services'),deferred:tr('Запуск отложен','Activation deferred'),unchanged:tr('Без изменений','Unchanged'),staging:tr('Подготовка данных','Staging data'),cleanup:tr('Очистка временных данных','Temporary data cleanup'),check:labels.check,stopping:tr('Остановка','Stopping'),'legacy-source':labels.source,'restart-source':labels.source,idle:tr('Ожидание','Idle'),inventory:tr('Инвентаризация','Inventory'),initial:tr('Первая синхронизация','Initial sync'),prepare:tr('Подготовка','Preparing'),ready:tr('Готов к переносу','Ready to migrate'),final:tr('Финальная синхронизация','Final sync'),'resume-source':tr('Возврат источника','Restarting source'),publish:tr('Развёртывание','Deploying'),start:tr('Запуск приложений','Starting apps'),retry:tr('Нужен повтор','Retry needed'),done:tr('Итоговая проверка','Final checks'),returned:tr('Возвращено на источник','Returned to source'),returning:tr('Возврат','Returning'),cancelled:tr('Отменено','Cancelled'),undo:tr('Откат','Rolling back'),recovering:tr('Восстановление','Recovering'),unknown:tr('Нет данных','Unknown'),stopped:tr('Остановлен','Stopped'),verified:tr('Проверен','Verified'),unverified:tr('Не проверен','Unverified'),restored:tr('Восстановлен','Restored')};
   $: errors={
     MIGRATION_KERNEL_PREPARATION_FAILED:tr('Не удалось подготовить ядро после перезагрузки. Проверь журнал.','Kernel preparation failed after reboot. Review the log.'),
     RFS_MANAGEMENT_UPDATE_REQUIRED:tr('Нужна версия RFS с Migration API.','Update RFS to a version with Migration API.'),
@@ -91,6 +91,9 @@
   $: activeName=pending?labels[pending]:task.op==='check'?labels.check:stage==='done'?tr('Формирование отчёта','Preparing report'):phases[stage]||labels[task.op];
   $: failedStep=summary.failedStep||(stage==='idle'||task.op==='check'?'check':stage);
   $: transfer=['running','paused'].includes(state)&&!problem&&(status?.transfer?.mode||status?.transfer?.bytes!=null)&&['initial','final','ready','retry'].includes(stage)&&status.transfer.mode!=='complete'?status.transfer:null;
+  $: cleanupProgress=!edited&&status?.transfer?.op==='cleanup'?status.transfer:null;
+  $: cleanupPercent=cleanupProgress?.totalBytes>0?Math.min(100,Math.max(0,cleanupProgress.removedBytes*100/cleanupProgress.totalBytes)):null;
+  $: cleanupStages={queued:tr('Поставлено в очередь','Queued'),scanning:tr('Проверка временных данных','Scanning temporary data'),removing:tr('Удаление временных данных','Removing temporary data'),removed:tr('Удалено','Removed'),refreshing:tr('Обновление учёта диска','Refreshing disk accounting'),complete:tr('Очистка завершена','Cleanup complete'),failed:tr('Очистка остановлена, можно продолжить','Cleanup stopped; resume is available')};
   $: modes={probe:tr('Измерение пропускной способности','Measuring throughput'),reconcile:tr('Сверка файлов и метаданных','Reconciling files and metadata'),scan:tr('Подсчёт файлов','Scanning files'),waiting:tr('Ожидание данных','Waiting for data'),transfer:tr('Синхронизация','Transferring'),
     idle:tr('Нет активности','No activity'),verify:tr('Проверка контрольных сумм','Checking file checksums'),
     paused:title.paused,cancelled:title.cancelled,interrupted:tr('Передача прервана','Transfer interrupted'),complete:tr('Проход завершён','Pass complete')};
@@ -364,6 +367,22 @@
           {#if stage==='final'}<small>{tr('При паузе источник будет запущен снова. Потребуется повторная финальная проверка.','Pausing restarts the source. Final verification must run again.')}</small>{/if}
         </div>
       {/if}
+      {#if cleanupProgress}
+        <div class="transfer cleanup-progress" data-testid="cleanup-progress">
+          <div class="line"><strong>{tr('Очистка временных данных','Temporary data cleanup')}</strong><span>{cleanupStages[cleanupProgress.stage]||cleanupProgress.stage||'—'}</span></div>
+          {#if cleanupPercent!=null}<progress aria-label={tr('Прогресс очистки','Cleanup progress')} max="100" value={cleanupPercent}></progress>{:else}<progress aria-label={tr('Прогресс очистки','Cleanup progress')}></progress>{/if}
+          <div class="line"><strong>{bytes(cleanupProgress.removedBytes,locale)} / {bytes(cleanupProgress.totalBytes,locale)}</strong><span>{cleanupPercent!=null?Math.round(cleanupPercent)+'%':tr('Измерение','Measuring')}</span></div>
+          <div class="rates">
+            <div><small>{tr('Освобождено','Freed')}</small><strong>{bytes(cleanupProgress.removedBytes,locale)}</strong></div>
+            <div><small>{tr('Осталось удалить','Remaining')}</small><strong>{bytes(cleanupProgress.remainingBytes,locale)}</strong></div>
+            <div><small>{tr('Свободно сейчас','Free now')}</small><strong>{bytes(summary.disk?.free,locale)}</strong></div>
+            <div><small>{tr('Последний объект','Last item')}</small><strong>{cleanupProgress.current||'—'}</strong></div>
+            <div><small>{tr('Последняя активность','Last activity')}</small><strong>{stamp(cleanupProgress.lastActivity,locale)}</strong></div>
+          </div>
+          {#if cleanupProgress.error}<div class="issue">{cleanupProgress.error}</div>{/if}
+          <small>{tr('После успешной очистки учёт места обновляется автоматически. Повторный запуск удаляет только оставшиеся данные.','Disk accounting is refreshed after cleanup. A retry removes only remaining data.')}</small>
+        </div>
+      {/if}
     </article>
     {#if !locked&&!status.active}
       <div class="card setup">
@@ -493,7 +512,7 @@
         {/if}
         {#if summary.reviewCount}<div class="warning">{tr('Проверь ссылки на исходные IP и интерфейсы','Review references to source IPs and interfaces')} · {summary.reviewCount}</div>{/if}
         {#if stage==='done'}
-          <strong>{tr('DNS не изменялся','DNS unchanged')}</strong>
+          <strong data-testid="dns-cutover">{tr('DNS не переключался автоматически','DNS was not switched automatically')}</strong>
           {#each ['ipv4','ipv6'] as k}
             {#if hosts.source?.[k]?.length}
               <div class="dns"><b>{k==='ipv4'?'A':'AAAA'}</b> {hosts.source[k].join(', ')} → {hosts.destination?.[k]?.join(', ')||tr('проверь адрес','check address')}</div>
@@ -577,8 +596,8 @@
 
 <style>
   .migration,.card,.setup label,.command label,.route div,.transfer{display:grid;gap:10px;grid-template-columns:minmax(0,1fr);min-width:0;align-content:start}
-  .migration{--muted:var(--rf-muted,var(--rf-d2-muted));--edge:var(--rf-border,var(--rf-d2-border));--tone:var(--rf-accent,#3985ce);overflow-wrap:anywhere}
-  .card{padding:14px;border:1px solid var(--edge);border-radius:var(--rf-radius-card,10px);background:var(--rf-surface,var(--rf-panel,transparent))}
+  .migration{--muted:var(--rf-muted,var(--rf-d2-muted));--edge:var(--rf-border,var(--rf-d2-border));--tone:var(--rf-accent,#3985ce);overflow-wrap:anywhere;gap:8px}
+  .card{padding:11px;border:1px solid var(--edge);border-radius:var(--rf-radius-card,10px);background:var(--rf-surface,var(--rf-panel,transparent))}
   .cleanup-confirm{display:grid;gap:6px;padding:10px;border:1px solid var(--tone);border-radius:8px;background:color-mix(in srgb,var(--tone) 8%,transparent)}
   .clocks{grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr))}
   .clocks div{display:grid;gap:4px}
@@ -606,6 +625,7 @@
   .defer input{width:17px;height:17px;flex-shrink:0}
   .mode select{width:auto;flex:1}
   .transfer{border-top:1px solid var(--edge);padding-top:10px;font-variant-numeric:tabular-nums}
+  .cleanup-progress{border:1px solid color-mix(in srgb,var(--rf-success,#199569) 45%,var(--edge));border-radius:8px;padding:10px;background:color-mix(in srgb,var(--rf-success,#199569) 5%,transparent)}
   .rates{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr));gap:8px}
   .rates div{display:grid;gap:3px;align-content:start}
   [data-result=planned]{color:var(--muted)}

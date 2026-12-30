@@ -164,6 +164,8 @@ func handler(store catalogueReader, monitors ...*monitor) http.Handler {
 			return
 		}
 		switch r.URL.Path {
+		case "/v1/manifest":
+			reply(w, r, 200, map[string]any{"schema_version": 1, "id": "server-manager", "version": version, "api_version": 1, "ui_entry": "/api/modules/server-manager/ui/index.html", "mode": "catalog-read-only", "lifecycle_version": 2})
 		case "/v1/health":
 			reply(w, r, 200, map[string]any{"schema_version": 1, "api_version": 1, "id": "server-manager", "version": version, "status": "ok", "mode": "catalog-read-only", "monitoring": m != nil, "polling_enabled": m != nil && pollingEnabled(), "ssh": trust != nil, "ssh_terminal": trust != nil, "sftp": trust != nil, "reverse_proxy": trust != nil, "backup_engine": trust != nil, "ssh_host_trust": trust != nil, "ssh_credentials": trust != nil, "rfs_api": m != nil, "rfs_management": m != nil, "rfs_native_tools": m != nil, "manual_checks": m != nil, "distributed_doctor": m != nil && m.doctor != nil, "doctor_notifications": m != nil && m.doctor != nil})
 		case "/v1/checks":

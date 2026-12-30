@@ -35,7 +35,7 @@ func listen(socket string) (*net.UnixListener, error) {
 	}
 	return l, nil
 }
-func run(socket, catalog string) error {
+func run(socket, catalog, uiPath string) error {
 	l, err := listen(socket)
 	if err != nil {
 		return err
@@ -43,7 +43,10 @@ func run(socket, catalog string) error {
 	defer l.Close()
 	store := contract.NewStore(catalog)
 	m := newMonitor()
-	srv := &http.Server{Handler: handler(store, m), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 16 << 10}
+	mux := http.NewServeMux()
+	registerServerManagerUI(mux, uiPath)
+	mux.Handle("/", handler(store, m))
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 16 << 10}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go m.loop(ctx, store)
@@ -67,6 +70,7 @@ func run(socket, catalog string) error {
 func main() {
 	socket := flag.String("socket", "/opt/var/run/routerforge-server-manager.sock", "Unix socket")
 	catalogue := flag.String("catalog", "/opt/etc/routerforge/policy-catalog-v1.json", "existing Core catalogue")
+	uiPath := flag.String("ui", "/opt/share/routerforge/modules/server-manager/ui", "module UI directory")
 	bindID := flag.String("rfs-bind", "", "bind RFS token from stdin through local socket")
 	removeID := flag.String("rfs-remove", "", "remove locally bound RFS token")
 	hostID := flag.String("ssh-host-trust", "", "inspect or manage the SSH host key for a catalogue connection")
@@ -164,7 +168,7 @@ func main() {
 		}
 		return
 	}
-	if err := run(*socket, *catalogue); err != nil {
+	if err := run(*socket, *catalogue, *uiPath); err != nil {
 		fmt.Fprintln(os.Stderr, "server-manager:", err)
 		os.Exit(1)
 	}

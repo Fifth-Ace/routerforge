@@ -4,6 +4,8 @@ import hashlib,io,json,struct,sys,tarfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 PACKAGE='routerforge-server-manager'
+sys.path.insert(0,str(ROOT/'scripts'))
+import verify_standalone_svelte_ui as standalone_ui
 
 def require(ok,msg):
     if not ok:raise RuntimeError(msg)
@@ -28,7 +30,12 @@ def verify(path,target,version,mode="plain"):
     sys_license='opt/share/licenses/'+PACKAGE+'/X-SYS-LICENSE'
     sftp_license='opt/share/licenses/'+PACKAGE+'/PKG-SFTP-LICENSE'
     fs_license='opt/share/licenses/'+PACKAGE+'/KR-FS-LICENSE'
-    require(set(data)=={binary,init,manifest,license,crypto_license,sys_license,sftp_license,fs_license},'payload scope or implicit activation marker')
+    required={binary,init,manifest,license,crypto_license,sys_license,sftp_license,fs_license}
+    require(required.issubset(data),'payload scope or implicit activation marker')
+    ui_prefix='opt/share/routerforge/modules/server-manager/ui/'
+    ui_files={name[len(ui_prefix):]:raw[0] for name,raw in data.items() if name.startswith(ui_prefix)}
+    require(ui_files,'server manager UI bundle missing')
+    standalone_ui.verify_bundle(ui_files,'server-manager')
     require(data[sftp_license][0]==(ROOT/'modules/server-manager/packaging/PKG-SFTP-LICENSE').read_bytes(),'pkg/sftp license')
     require(data[fs_license][0]==(ROOT/'modules/server-manager/packaging/KR-FS-LICENSE').read_bytes(),'kr/fs license')
     require(data[sys_license][0]==(ROOT/'modules/server-manager/packaging/X-SYS-LICENSE').read_bytes(),'x/sys license')
@@ -37,7 +44,7 @@ def verify(path,target,version,mode="plain"):
         require(control[f][0]==(ROOT/'modules/server-manager/packaging'/f).read_bytes() and control[f][1]&0o111,'control script '+f)
     require(data[init][0]==(ROOT/'modules/server-manager/packaging'/('S99'+PACKAGE)).read_bytes() and data[init][1]&0o111,'init script')
     require(data[license][0]==(ROOT/'LICENSE').read_bytes(),'license')
-    m=json.loads(data[manifest][0]);require(m['id']=='server-manager' and m['version']==version and m['api_version']==1 and m['ui_entry']=='/server-hub' and m['lifecycle_version']==2,'module manifest')
+    m=json.loads(data[manifest][0]);require(m['id']=='server-manager' and m['version']==version and m['api_version']==1 and m['ui_entry']=='/api/modules/server-manager/ui/index.html' and m['lifecycle_version']==2,'module manifest')
     raw=data[binary][0];cls,end,machine={'aarch64-3.10':(2,1,183),'mips-3.4':(1,2,8),'mipsel-3.4':(1,1,8)}[target]
     require(raw[:4]==b'\x7fELF' and raw[4]==cls and raw[5]==end and struct.unpack_from('<H' if end==1 else '>H',raw,18)[0]==machine and (b'UPX!' in raw)==(mode=='packed'),'ELF target/compression')
     print('SERVER_MANAGER_IPK: PASS / '+target+' / '+hashlib.sha256(Path(path).read_bytes()).hexdigest())

@@ -19,7 +19,10 @@ export function actionsFor(row, outcome, blocked, edited) {
   if (!row) return [];
   const allowed = row.actions;
   if (row.active) return allowed.filter(a=>a==='stop'||a==='pause');
-  if (blocked && !edited) return allowed.filter(a=>a==='check'||a==='cancel');
+  // A completed migration can still need post-acceptance cleanup even when
+  // an old host compatibility warning keeps the general command set blocked.
+  // Cleanup is independently authorized by RFS and must remain visible.
+  if (blocked && !edited) return allowed.filter(a=>a==='check'||a==='cancel'||a==='cleanup');
   if (edited || ['idle','cancelled'].includes(row.phase)) {
     if (!edited && outcome==='connected') return allowed.filter(a=>a==='prepare'||a==='check').sort(a=>a==='prepare'?-1:1);
     return allowed.filter(a=>a==='check');

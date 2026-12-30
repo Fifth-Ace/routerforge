@@ -50,7 +50,7 @@
     MIGRATION_LISTENER_FAILED:tr('Не удалось запустить временный SSH источника.','Could not start temporary source SSH.'),
     MIGRATION_SSH_FAILED:tr('Не удалось подключиться по SSH. Проверь доступность порта, ключ хоста и данные входа.','SSH failed. Check port reachability, the host key and credentials.'),MIGRATION_ROOT_REQUIRED:tr('Нужен пользователь с UID 0.','A UID 0 account is required.'),RFS_FULL_ACCESS_DISABLED:tr('Включи полный доступ RFS.','Enable RFS full access.'),MIGRATION_INTERRUPTED:tr('Операция прервана. Можно продолжить.','Interrupted. Resume the operation.'),LEASE_EXPIRY_FALLBACK:tr('Источник не подтвердил закрытие временного порта. Срок действия до 12 ч.','Source cleanup unconfirmed. The temporary listener expires within 12 hours.')};
   let speed='auto',defer=true,spaceEfficient=true,diskExclusions=[],optionsEdited=false;
-  let edited=false, pending='', copied='', output, first=true,  cancelRequested=false;
+  let edited=false, pending='', copied='', output, first=true,  cancelRequested=false, cleanupConfirm=false;
   $: summary=status?.summary||{};
   $: task=status?.task||{};
   $: state=edited?'idle':outcomeOf(status);
@@ -61,6 +61,7 @@
   $: stage=status?.phase||'idle';
   $: showState=problem?'offline':operationError?'failed':pending?'submitting':state;
   $: actions=actionsFor(status,state,blocked,edited).filter(a=>labels[a]);
+  $: if (!actions.includes('cleanup')) cleanupConfirm=false;
   $: title={
     deferred:tr('Данные подготовлены · запуск отложен','Data staged · activation deferred'),
     submitting:tr('Отправка команды','Submitting command'),loading:tr('Получаем состояние','Loading status'),idle:tr('Не начато','Not started'),
@@ -425,9 +426,19 @@
           </div>
           <small>{tr('Первый ключ хоста запоминается. Данные входа нужны для каждого нового задания.','The first host key is remembered. Enter credentials for each new task.')}</small>
         {/if}
+        {#if cleanupConfirm}
+          <div class="cleanup-confirm" role="alert">
+            <strong>{tr('Очистить временные данные?','Remove temporary migration data?')}</strong>
+            <small>{tr('Будут удалены staging и резервные копии, которые больше не нужны после приёмки. Возможность возврата будет ограничена фактически сохранёнными данными.','Staging and rollback copies no longer needed after acceptance will be removed. Return capability will be limited to data that remains available.')}</small>
+            <div class="rf-actions">
+              <button type="button" class="button primary" disabled={busy||!!awaiting} onclick={()=>{cleanupConfirm=false;update('cleanup')}}>{tr('Подтвердить очистку','Confirm cleanup')}</button>
+              <button type="button" class="button" disabled={busy} onclick={()=>cleanupConfirm=false}>{tr('Отмена','Cancel')}</button>
+            </div>
+          </div>
+        {/if}
         <div class="rf-actions">
           {#each actions as action,i}
-            <button type="button" class="button" class:primary={i===0&&!['stop','cancel','return','cleanup'].includes(action)} data-migration-action={action} disabled={busy||!!awaiting||cancelRequested||(!['stop','pause','cleanup'].includes(action)&&(mode==='token'?!source:!host.trim()||!user||!port||!secret))} onclick={()=>update(action)}>{actionName(action)}</button>
+            <button type="button" class="button" class:primary={i===0&&!['stop','cancel','return','cleanup'].includes(action)} data-migration-action={action} disabled={busy||!!awaiting||cancelRequested||(!['stop','pause','cleanup'].includes(action)&&(mode==='token'?!source:!host.trim()||!user||!port||!secret))} onclick={()=>action==='cleanup'?(cleanupConfirm=true):update(action)}>{actionName(action)}</button>
           {/each}
           {#if cancelRequested}<small>{cancelRequested==='pause'?tr('Запрошена пауза','Pause requested'):tr('Отмена запрошена','Cancellation requested')}</small>{/if}
         </div>
@@ -439,22 +450,26 @@
         <div><small>{tr('Простой при переключении','Cutover downtime')}</small><strong>{duration(summary.downtimeSeconds)}</strong></div>
       </article>
     {/if}
-    {#if !edited&&!blocked&&(summary.planned!=null||summary.transferred!=null||summary.free!=null||status.workSeconds>0)}
+    {#if !edited&&(summary.planned!=null||summary.transferred!=null||summary.disk?.free!=null||summary.free!=null||status.workSeconds>0)}
       <div class="metrics">
           {#each [[tr('К переносу','Planned'),bytes(summary.planned,locale)],[tr('Передано за все проходы','All sync passes'),bytes(summary.transferred,locale)],[tr('Свободно на назначении','Destination free'),bytes(summary.disk?.free??summary.free??hosts.destination?.free,locale)],[tr('Время работы','Active time'),duration(status.workSeconds)]] as metric}
           <div class="card"><small>{metric[0]}</small><strong>{metric[1]}</strong></div>
         {/each}
       </div>
     {/if}
-    {#if !edited&&!blocked&&summary.disk}
+    {#if !edited&&summary.disk}
       <article class="card disk-accounting" data-testid="migration-disk-accounting">
         <strong>{tr('Учёт места на назначении','Destination disk accounting')}</strong>
         <div class="metrics">
-          {#each [[tr('Существующие данные','Existing data'),'existing'],[tr('Входящие данные','Incoming'),'incoming'],[tr('Staging','Staging'),'staging'],[tr('Опубликовано','Published'),'published'],[tr('Откат','Rollback'),'rollback'],[tr('Временные файлы','Temporary'),'temporary'],[tr('Управляемый SWAP','Managed SWAP'),'managedSwap']] as item}
+          {#each [[tr('Существующие данные','Existing data'),'existing'],[tr('Входящие данные','Incoming'),'incoming'],[tr('Staging','Staging'),'staging'],[tr('Опубликовано','Published'),'published'],[tr('Откат','Rollback'),'rollback'],[tr('Временные файлы','Temporary'),'temporary'],[tr('Управляемый SWAP','Managed SWAP'),'managedSwap'],[tr('Можно освободить','Reclaimable'),'reclaimable']] as item}
             <div><small>{item[0]}</small><strong>{bytes(summary.disk[item[1]],locale)}</strong></div>
           {/each}
         </div>
-        <small>{tr('Пик','Estimated peak')} · {bytes(summary.disk.estimatedPeak,locale)} · {tr('Свободно','Free')} · {bytes(summary.disk.free,locale)}{summary.disk.rollbackEstimate?` · ${tr('Резерв выборочного отката','Selective rollback reserve')} · ${bytes(summary.disk.rollbackEstimate,locale)}`:''}{summary.disk.reclaimable?` · ${tr('Можно освободить','Reclaimable')} · ${bytes(summary.disk.reclaimable,locale)}`:''}</small>
+        {#if stage==='done'}
+          <small>{tr('Фактическое использование','Measured usage')} · {bytes(summary.disk.used,locale)} · {tr('Свободно','Free')} · {bytes(summary.disk.free,locale)}</small>
+        {:else}
+          <small>{tr('Пик','Estimated peak')} · {bytes(summary.disk.estimatedPeak,locale)} · {tr('Свободно','Free')} · {bytes(summary.disk.free,locale)}{summary.disk.rollbackEstimate?` · ${tr('Резерв выборочного отката','Selective rollback reserve')} · ${bytes(summary.disk.rollbackEstimate,locale)}`:''}{summary.disk.deficit?` · ${tr('Дефицит','Deficit')} · ${bytes(summary.disk.deficit,locale)}`:''}</small>
+        {/if}
       </article>
     {/if}
     {#if !edited&&!blocked&&hosts.source?.version&&hosts.destination?.version&&hosts.source.version!==hosts.destination.version}
@@ -564,6 +579,7 @@
   .migration,.card,.setup label,.command label,.route div,.transfer{display:grid;gap:10px;grid-template-columns:minmax(0,1fr);min-width:0;align-content:start}
   .migration{--muted:var(--rf-muted,var(--rf-d2-muted));--edge:var(--rf-border,var(--rf-d2-border));--tone:var(--rf-accent,#3985ce);overflow-wrap:anywhere}
   .card{padding:14px;border:1px solid var(--edge);border-radius:var(--rf-radius-card,10px);background:var(--rf-surface,var(--rf-panel,transparent))}
+  .cleanup-confirm{display:grid;gap:6px;padding:10px;border:1px solid var(--tone);border-radius:8px;background:color-mix(in srgb,var(--tone) 8%,transparent)}
   .clocks{grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr))}
   .clocks div{display:grid;gap:4px}
   .clocks strong{font-size:clamp(1.25rem,3vw,1.8rem);font-variant-numeric:tabular-nums}

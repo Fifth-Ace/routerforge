@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import ServerHub from './ServerManager.svelte';
   import { settings } from '$lib/stores/settings.js';
+  import { refreshAuth } from '$lib/stores/auth.js';
 
   let locale = 'ru';
   let ready = false;
@@ -12,7 +13,14 @@
     settings.update((value) => ({ ...value, locale: locale === 'ru' ? 'en' : 'ru' }));
   }
 
-  onMount(() => { ready = true; });
+  // The standalone IPK bundle has its own compiled copy of the shared stores.
+  // Hydrate the existing panel session before Server Manager evaluates the
+  // protected credential and management capabilities.
+  onMount(() => {
+    let active = true;
+    refreshAuth().catch(() => {}).finally(() => { if (active) ready = true; });
+    return () => { active = false; };
+  });
 </script>
 
 <svelte:head>

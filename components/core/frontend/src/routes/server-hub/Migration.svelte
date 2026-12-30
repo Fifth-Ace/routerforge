@@ -10,7 +10,7 @@
   $: sources=targets.filter(t=>t.device!==current?.device);
   $: sshSources=devices.filter(d=>d.enabled&&d.id!==current?.device).flatMap(d=>d.connections.filter(c=>c.enabled&&c.adapterId==='ssh-linux').map(c=>({id:c.id,name:d.name,endpoint:c.endpoints?.[0]})));
   $: locked=!!status?.id&&status.phase!=='cancelled';
-  $: labels={restart:tr('Запустить отказавшие приложения','Start failed applications'),verify:tr('Повторить итоговую проверку','Repeat final checks'),activate:tr('Запустить приложения на назначении','Start destination apps'),pause:tr('Приостановить','Pause'),check:tr('Проверить связь','Test connection'),prepare:tr('Подготовить','Prepare'),start:tr('Запустить миграцию','Start migration'),resume:tr('Продолжить','Resume'),retry:tr('Повторить','Retry'),cancel:tr('Отменить и очистить','Cancel and clean up'),stop:tr('Отменить после синхронизации','Cancel after sync'),return:tr('Вернуть на источник','Return to source'),source:tr('Запустить источник без остановки назначения','Start source without stopping destination')};
+  $: labels={restart:tr('Запустить отказавшие приложения','Start failed applications'),verify:tr('Повторить итоговую проверку','Repeat final checks'),activate:tr('Запустить приложения на назначении','Start destination apps'),pause:tr('Приостановить','Pause'),check:tr('Проверить связь','Test connection'),prepare:tr('Подготовить','Prepare'),start:tr('Запустить миграцию','Start migration'),resume:tr('Продолжить','Resume'),retry:tr('Повторить','Retry'),cancel:tr('Отменить и очистить','Cancel and clean up'),cleanup:tr('Освободить место после приёмки','Free accepted migration artifacts'),stop:tr('Отменить после синхронизации','Cancel after sync'),return:tr('Вернуть на источник','Return to source'),source:tr('Запустить источник без остановки назначения','Start source without stopping destination')};
   $: phases={reboot:tr('Перезагрузка назначения','Destination reboot'),checks:tr('Итоговая проверка','Final checks'),dependencies:tr('Согласование пакетов APT','Resolving APT dependencies'),install:tr('Установка пакетов','Installing packages'),dkms:tr('Сборка DKMS','Building DKMS'),systemd:tr('Запуск служб systemd','Starting systemd services'),deferred:tr('Запуск отложен','Activation deferred'),unchanged:tr('Без изменений','Unchanged'),staging:tr('Подготовка данных','Staging data'),check:labels.check,stopping:tr('Остановка','Stopping'),'legacy-source':labels.source,'restart-source':labels.source,idle:tr('Ожидание','Idle'),inventory:tr('Инвентаризация','Inventory'),initial:tr('Первая синхронизация','Initial sync'),prepare:tr('Подготовка','Preparing'),ready:tr('Готов к переносу','Ready to migrate'),final:tr('Финальная синхронизация','Final sync'),'resume-source':tr('Возврат источника','Restarting source'),publish:tr('Развёртывание','Deploying'),start:tr('Запуск приложений','Starting apps'),retry:tr('Нужен повтор','Retry needed'),done:tr('Итоговая проверка','Final checks'),returned:tr('Возвращено на источник','Returned to source'),returning:tr('Возврат','Returning'),cancelled:tr('Отменено','Cancelled'),undo:tr('Откат','Rolling back'),recovering:tr('Восстановление','Recovering'),unknown:tr('Нет данных','Unknown'),stopped:tr('Остановлен','Stopped'),verified:tr('Проверен','Verified'),unverified:tr('Не проверен','Unverified'),restored:tr('Восстановлен','Restored')};
   $: errors={
     MIGRATION_KERNEL_PREPARATION_FAILED:tr('Не удалось подготовить ядро после перезагрузки. Проверь журнал.','Kernel preparation failed after reboot. Review the log.'),
@@ -29,6 +29,7 @@
     MIGRATION_FIREWALL_UNAVAILABLE:tr('Сетевой экран недоступен.','Firewall unavailable.'),
     MIGRATION_FIREWALL_UNSUPPORTED:tr('Конфигурация сетевого экрана не поддерживается.','Unsupported firewall configuration.'),
     MIGRATION_INCOMPLETE:tr('Перенос не завершён. Проверь этапы.','Migration incomplete. Review the steps.'),
+    MIGRATION_INSUFFICIENT_SPACE:tr('На назначении не хватает места для рассчитанного прямого переноса.','The destination lacks the calculated space for direct deployment.'),
     MIGRATION_NOT_CANCELLED:tr('Отмена не подтверждена.','Cancellation unconfirmed.'),
     MIGRATION_NOT_RETURNED:tr('Возврат на источник не подтверждён.','Return to source unconfirmed.'),
     'Same machine':tr('Источник и назначение совпадают.','Source and destination are the same machine.'),
@@ -43,11 +44,12 @@
     MIGRATION_SSH_AUTH_FAILED:tr('Источник не принял данные SSH.','SSH authentication failed.'),
     MIGRATION_SSH_UNREACHABLE:tr('Нет маршрута до источника.','Source network unreachable.'),
     MIGRATION_CLEANUP_FAILED:tr('Очистка временного доступа не подтверждена.','Temporary transport cleanup could not be verified.'),
+    MIGRATION_CLEANUP_NOT_READY:tr('Очистка доступна после подтверждённой приёмки миграции.','Cleanup is available after migration acceptance.'),
     MIGRATION_DESTINATION_IP:tr('Не удалось определить IPv4 назначения.','Destination IPv4 unavailable.'),
     MIGRATION_UPDATE_REQUIRED:tr('Обнови RFS на обоих серверах.','Update RFS on both servers.'),
     MIGRATION_LISTENER_FAILED:tr('Не удалось запустить временный SSH источника.','Could not start temporary source SSH.'),
     MIGRATION_SSH_FAILED:tr('Не удалось подключиться по SSH. Проверь доступность порта, ключ хоста и данные входа.','SSH failed. Check port reachability, the host key and credentials.'),MIGRATION_ROOT_REQUIRED:tr('Нужен пользователь с UID 0.','A UID 0 account is required.'),RFS_FULL_ACCESS_DISABLED:tr('Включи полный доступ RFS.','Enable RFS full access.'),MIGRATION_INTERRUPTED:tr('Операция прервана. Можно продолжить.','Interrupted. Resume the operation.'),LEASE_EXPIRY_FALLBACK:tr('Источник не подтвердил закрытие временного порта. Срок действия до 12 ч.','Source cleanup unconfirmed. The temporary listener expires within 12 hours.')};
-  let speed='auto',defer=true,optionsEdited=false;
+  let speed='auto',defer=true,spaceEfficient=true,diskExclusions=[],optionsEdited=false;
   let edited=false, pending='', copied='', output, first=true,  cancelRequested=false;
   $: summary=status?.summary||{};
   $: task=status?.task||{};
@@ -132,7 +134,15 @@
     if(platformError(code))return tr('Несовместимая платформа','Unsupported platform');
     if(/Insufficient staging space|Insufficient free space/.test(code))return tr('Недостаточно места на назначении.','Not enough space on the destination.');
     if(code.includes('Insufficient available memory'))return tr('Недостаточно свободной памяти.','Insufficient available memory.');
-    if(code.startsWith('Runtime missing:'))return tr('Не все сетевые проверки пройдены.','Some network checks failed.');
+    if(code.startsWith('Runtime missing:')){
+      const detail=code.slice('Runtime missing:'.length);
+      if(/\bVPN\s/.test(detail))return tr('На назначении отсутствует VPN-интерфейс. Проверь запуск VPN-приложения.','A VPN interface is missing on the destination. Check the VPN application startup.');
+      if(/\broute\s/.test(detail))return tr('На назначении отсутствует маршрут VPN. Проверь таблицу маршрутизации.','A VPN route is missing on the destination. Check the routing table.');
+      if(/\bpolicy\s/.test(detail))return tr('На назначении отсутствует policy rule VPN. Проверь правила маршрутизации.','A VPN policy rule is missing on the destination. Check the routing rules.');
+      if(/\bIPv[46]\s+(?:tcp|udp)\//.test(detail))return tr('Не восстановлен обязательный сетевой порт приложения.','A required application network port was not restored.');
+      return tr('Не все сетевые проверки пройдены.','Some network checks failed.');
+    }
+    if(/Network rollback incomplete|VPN rollback incomplete/.test(code))return tr('Откат сети завершён не полностью. Назначение оставлено остановленным.','Network rollback is incomplete. The destination remains stopped.');
     if(code.startsWith('MIGRATION_COMMAND_RC_'))return tr('Команда завершилась с ошибкой.','A command failed.');
     return errors[code]||tr('Операция не выполнена. Подробности в журнале.','Operation failed. See the log for details.');
   }
@@ -184,6 +194,7 @@
     const ep=sshSources.find(s=>s.id===id)?.endpoint;
     host=ep?.host||'';port=ep?.port||22;secret='';
   }
+  function toggleExclusion(path,checked){diskExclusions=checked?[...new Set([...diskExclusions,path])]:diskExclusions.filter(x=>x!==path);optionsEdited=true;}
   async function rpc(request){
     const signal=controller.signal;
     const cat=await req('/api/platform/foundation/catalog',{signal});
@@ -206,8 +217,8 @@
         const id=status.id||undefined;
         const control=['pause','stop'].includes(op);
         const requestId=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
-        const request=control?{action:'migration-'+op,id,run:task.streaming?task.run:undefined}:mode==='token'?{action:'migration-token',source,operation:op,id,requestId}:{action:'migration-'+op,id,host:host.trim(),port,user,[auth]:secret,requestId};
-        if(status.adaptive&&['prepare','resume','retry','start'].includes(op))Object.assign(request,{speed,defer});
+        const request=op==='cleanup'?{action:'migration-cleanup',id,requestId}:control?{action:'migration-'+op,id,run:task.streaming?task.run:undefined}:mode==='token'?{action:'migration-token',source,operation:op,id,requestId}:{action:'migration-'+op,id,host:host.trim(),port,user,[auth]:secret,requestId};
+        if(status.adaptive&&['prepare','resume','retry','start'].includes(op))Object.assign(request,{speed,defer,spaceEfficient,diskExclusions});
         const sent=Date.now();
         try{await rpc(request);}
         catch(e){
@@ -235,6 +246,8 @@
       if(next.adaptive&&!optionsEdited){
         speed=next.active&&next.task?.speed||next.speed||'auto';
         defer=(next.active?next.task?.defer:next.defer)??true;
+        spaceEfficient=(next.active?next.task?.spaceEfficient:next.spaceEfficient)??true;
+        diskExclusions=(next.active?next.task?.diskExclusions:next.diskExclusions)||[];
       }
       if(next.active||next.id&&next.phase!=='cancelled')edited=false;
       if(next.active||next.task?.run!==previousRun&&operationError!=='MIGRATION_REQUEST_NOT_CONFIRMED')operationError='';
@@ -391,6 +404,17 @@
           {/if}
           {#if ['idle','cancelled','inventory','initial','prepare','ready','retry'].includes(stage)}
             <label class="defer"><input type="checkbox" data-defer bind:checked={defer} onchange={()=>optionsEdited=true} disabled={busy}/>{tr('Отложить запуск приложений на назначении','Defer destination app activation')}</label>
+            {#if status.fullStaging||status.directDeployment||summary.directMode||status.directDeployment===undefined}
+              <label class="defer"><input type="checkbox" bind:checked={spaceEfficient} onchange={()=>optionsEdited=true} disabled={busy}/>{tr('Экономный перенос без полной копии staging','Space-efficient direct deployment')}</label>
+            {/if}
+            {#if summary.diskCandidates?.length}
+              <fieldset class="disk-options"><legend>{tr('Необязательный анализ больших каталогов','Optional large-directory analysis')}</legend>
+                <small>{tr('Ничего не исключается автоматически. Выбранные пути не переносятся и явно отображаются в плане.','Nothing is excluded automatically. Selected paths are omitted and shown explicitly in the plan.')}</small>
+                {#each summary.diskCandidates as candidate}
+                  <label class="defer"><input type="checkbox" checked={diskExclusions.includes(candidate.path)} onchange={e=>toggleExclusion(candidate.path,e.currentTarget.checked)} disabled={busy}/>{candidate.path} · {bytes(candidate.bytes,locale)}</label>
+                {/each}
+              </fieldset>
+            {/if}
             {#if !defer}<small class="warning">{tr('Приложения могут работать на двух серверах одновременно.','Apps may run on both servers simultaneously.')}</small>{/if}
           {/if}
         {/if}
@@ -403,7 +427,7 @@
         {/if}
         <div class="rf-actions">
           {#each actions as action,i}
-            <button type="button" class="button" class:primary={i===0&&!['stop','cancel','return'].includes(action)} data-migration-action={action} disabled={busy||!!awaiting||cancelRequested||(!['stop','pause'].includes(action)&&(mode==='token'?!source:!host.trim()||!user||!port||!secret))} onclick={()=>update(action)}>{actionName(action)}</button>
+            <button type="button" class="button" class:primary={i===0&&!['stop','cancel','return','cleanup'].includes(action)} data-migration-action={action} disabled={busy||!!awaiting||cancelRequested||(!['stop','pause','cleanup'].includes(action)&&(mode==='token'?!source:!host.trim()||!user||!port||!secret))} onclick={()=>update(action)}>{actionName(action)}</button>
           {/each}
           {#if cancelRequested}<small>{cancelRequested==='pause'?tr('Запрошена пауза','Pause requested'):tr('Отмена запрошена','Cancellation requested')}</small>{/if}
         </div>
@@ -421,6 +445,17 @@
           <div class="card"><small>{metric[0]}</small><strong>{metric[1]}</strong></div>
         {/each}
       </div>
+    {/if}
+    {#if !edited&&!blocked&&summary.disk}
+      <article class="card disk-accounting" data-testid="migration-disk-accounting">
+        <strong>{tr('Учёт места на назначении','Destination disk accounting')}</strong>
+        <div class="metrics">
+          {#each [[tr('Существующие данные','Existing data'),'existing'],[tr('Входящие данные','Incoming'),'incoming'],[tr('Staging','Staging'),'staging'],[tr('Опубликовано','Published'),'published'],[tr('Откат','Rollback'),'rollback'],[tr('Временные файлы','Temporary'),'temporary'],[tr('Управляемый SWAP','Managed SWAP'),'managedSwap']] as item}
+            <div><small>{item[0]}</small><strong>{bytes(summary.disk[item[1]],locale)}</strong></div>
+          {/each}
+        </div>
+        <small>{tr('Пик','Estimated peak')} · {bytes(summary.disk.estimatedPeak,locale)} · {tr('Свободно','Free')} · {bytes(summary.disk.free,locale)}{summary.disk.rollbackEstimate?` · ${tr('Резерв выборочного отката','Selective rollback reserve')} · ${bytes(summary.disk.rollbackEstimate,locale)}`:''}{summary.disk.reclaimable?` · ${tr('Можно освободить','Reclaimable')} · ${bytes(summary.disk.reclaimable,locale)}`:''}</small>
+      </article>
     {/if}
     {#if !edited&&!blocked&&hosts.source?.version&&hosts.destination?.version&&hosts.source.version!==hosts.destination.version}
       <small>{tr('Проверка приложений между выпусками Ubuntu','Ubuntu cross-release application checks')} · {hosts.source.version} → {hosts.destination.version}</small>

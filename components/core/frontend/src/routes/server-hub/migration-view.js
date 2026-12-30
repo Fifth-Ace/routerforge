@@ -24,14 +24,20 @@ export function actionsFor(row, outcome, blocked, edited) {
     if (!edited && outcome==='connected') return allowed.filter(a=>a==='prepare'||a==='check').sort(a=>a==='prepare'?-1:1);
     return allowed.filter(a=>a==='check');
   }
-  return allowed.filter(a=>{
+  const result=allowed.filter(a=>{
     if (a==='stop') return row.phase==='initial';
     if (a==='start') return row.phase==='ready' && row.summary?.prepared!==false && !row.reboot;
     if (a==='source') return row.sourceState!=='restored';
     if (a==='check') return !allowed.includes('resume');
     if (a==='cancel' && row.phase==='done') return false;
-    return ['restart','verify','activate','retry','return','resume','cancel'].includes(a);
+    return ['restart','verify','activate','retry','return','resume','cancel','cleanup'].includes(a);
   });
+  // A deferred publish is waiting for activation, not another generic
+  // "continue" action. Keep the server-provided set but make that next
+  // operation the visible primary button.
+  const priority=row.phase==='deferred'?['activate','resume','cancel']:
+    row.phase==='ready'?['start','cancel']:[];
+  return priority.length?result.sort((a,b)=>priority.indexOf(a)-priority.indexOf(b)):result;
 }
 
 export function duration(seconds) {

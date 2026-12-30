@@ -14,7 +14,8 @@ import (
 func (m *monitor) migrationToken(s contract.State, dst binding, token string, raw []byte, r *http.Request) managementResult {
 	var a struct {
 		Action, Source, Operation, ID, Speed, RequestID string
-		Defer                                           *bool
+		Defer, SpaceEfficient                           *bool
+		DiskExclusions                                  []string
 	}
 	if json.Unmarshal(raw, &a) != nil || !rfsID.MatchString(a.Source) {
 		return managementError("MIGRATION_SOURCE_REQUIRED", false)
@@ -45,6 +46,12 @@ func (m *monitor) migrationToken(s contract.State, dst binding, token string, ra
 			if a.Defer != nil {
 				req["defer"] = *a.Defer
 			}
+			if a.SpaceEfficient != nil {
+				req["spaceEfficient"] = *a.SpaceEfficient
+			}
+			if a.DiskExclusions != nil {
+				req["diskExclusions"] = a.DiskExclusions
+			}
 			if a.RequestID != "" {
 				req["requestId"] = a.RequestID
 			}
@@ -68,7 +75,7 @@ func (m *monitor) migrationToken(s contract.State, dst binding, token string, ra
 
 func migrationExchange(op, id string, src binding, destination string, send func(bool, map[string]any) managementResult) managementResult {
 	switch op {
-	case "restart", "verify", "activate", "prepare", "check", "start", "resume", "retry", "return", "source", "cancel":
+	case "restart", "verify", "activate", "prepare", "check", "start", "resume", "retry", "return", "source", "cancel", "cleanup":
 	default:
 		return managementError("MIGRATION_ACTION", false)
 	}

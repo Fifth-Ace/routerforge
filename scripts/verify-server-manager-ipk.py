@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """Verify the regular IPK and the Dev/Beta channel/registry contract."""
-import hashlib,io,json,struct,sys,tarfile
+import hashlib,importlib.util,io,json,struct,sys,tarfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 PACKAGE='routerforge-server-manager'
 sys.path.insert(0,str(ROOT/'scripts'))
-import verify_standalone_svelte_ui as standalone_ui
+_standalone_path=ROOT/'scripts'/'verify-standalone-svelte-ui.py'
+_standalone_spec=importlib.util.spec_from_file_location('routerforge_standalone_svelte_ui',_standalone_path)
+if _standalone_spec is None or _standalone_spec.loader is None:
+    raise RuntimeError('standalone UI verifier unavailable')
+standalone_ui=importlib.util.module_from_spec(_standalone_spec)
+_standalone_spec.loader.exec_module(standalone_ui)
 
 def require(ok,msg):
     if not ok:raise RuntimeError(msg)

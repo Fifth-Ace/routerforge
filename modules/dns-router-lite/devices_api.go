@@ -62,7 +62,7 @@ func (m *Manager) serveDevices(w http.ResponseWriter, r *http.Request) {
 			cacheMode = m.engine.cacheMode()
 		}
 		m.mu.Unlock()
-		jsonResponse(w, 200, map[string]any{"devices": rows, "issues": issues, "applied_revision": rev, "applied": applied, "device_policies_active": policyActive, "cache_mode": cacheMode, "identity_ttl_seconds": 20, "limitations": "Direct LAN neighbors only. MAC is not authentication. Clients behind NAT/VPN/another router cannot be distinguished.", "hardware_e2e": "HARDWARE_PENDING"})
+		jsonResponse(w, 200, map[string]any{"devices": rows, "issues": issues, "applied_revision": rev, "applied": applied, "device_policies_active": policyActive, "cache_mode": cacheMode, "identity_ttl_seconds": 20, "limitations": "Names come from the cached Keenetic client registry (user name, then hostname) and are display-only. MAC is not authentication. Clients behind NAT/VPN/another router, and clients hidden behind the native DNS proxy, cannot be attributed per query.", "hardware_e2e": "HARDWARE_PENDING"})
 	case "/v1/service/devices/evaluate":
 		var request struct {
 			Operation  string `json:"operation"`

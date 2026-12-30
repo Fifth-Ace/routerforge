@@ -17,15 +17,21 @@ import (
 
 const deviceFreshness = 20 * time.Second
 
+// Names are display metadata, not authorization evidence. Keep the last
+// successful native registry result briefly when ndmc/RCI is temporarily
+// unavailable, without extending the lifetime of a trusted MAC observation.
+const deviceNameCacheFreshness = 2 * time.Minute
+
 // An observation is evidence, not authentication. DHCP alone is never trusted.
 type DeviceObservation struct {
-	IP, MAC, Interface, State, Name, Source string
-	ObservedAt, ValidUntil                  time.Time
+	IP, MAC, Interface, State, Name, Hostname, Source string
+	ObservedAt, ValidUntil                            time.Time
 }
 type DeviceSnapshot struct {
-	Neighbors, Leases []DeviceObservation
-	Interfaces        []TopologyInterface
-	Errors            []string
+	Neighbors, Leases, Registry []DeviceObservation
+	Interfaces                  []TopologyInterface
+	Errors                      []string
+	RegistryAvailable           bool
 }
 type DeviceIdentity struct {
 	IP         string    `json:"ip"`
@@ -53,7 +59,9 @@ func NewDeviceDirectory() *DeviceDirectory {
 	return &DeviceDirectory{Read: readDeviceSnapshot, Now: time.Now, entries: map[string]DeviceIdentity{}}
 }
 func unknownDevice(ip, why string) DeviceIdentity {
-	return DeviceIdentity{IP: ip, State: "unknown", Reason: why}
+	// The IP is the only safe fallback when no cached identity exists. It is
+	// deliberately a display name only; no MAC or policy authority is implied.
+	return DeviceIdentity{IP: ip, Name: ip, State: "unknown", Reason: why}
 }
 func (d *DeviceDirectory) Resolve(ip string) DeviceIdentity {
 	if d == nil {
@@ -79,9 +87,9 @@ func (d *DeviceDirectory) Resolve(ip string) DeviceIdentity {
 	now := d.Now()
 	if !row.Trusted || !now.Before(row.ValidUntil) || row.ObservedAt.After(now) {
 		row.MAC = ""
-		row.Name = ""
 		row.Trusted = false
 		if !now.Before(row.ValidUntil) {
+			row.Name = ip
 			row.State = "expired"
 			row.Reason = "IP/MAC observation expired; common policy"
 		}
@@ -99,6 +107,8 @@ func (d *DeviceDirectory) Snapshot() ([]DeviceIdentity, []string) {
 	for _, r := range d.entries {
 		if !now.Before(r.ValidUntil) {
 			r.Trusted = false
+			r.MAC = ""
+			r.Name = r.IP
 			r.State = "expired"
 			r.Reason = "observation expired"
 		}
@@ -130,10 +140,61 @@ func (d *DeviceDirectory) Refresh(ctx context.Context) {
 	}
 	entries := buildDeviceIdentities(snapshot, now)
 	d.mu.Lock()
+	if !snapshot.RegistryAvailable {
+		entries = mergeCachedDeviceNames(d.entries, entries, now)
+	}
 	d.entries = entries
 	d.errors = append([]string{}, snapshot.Errors...)
 	d.lastAttempt = now
 	d.mu.Unlock()
+}
+
+func mergeCachedDeviceNames(previous, current map[string]DeviceIdentity, now time.Time) map[string]DeviceIdentity {
+	if len(previous) == 0 {
+		return current
+	}
+	byMAC := map[string]DeviceIdentity{}
+	for _, row := range previous {
+		if row.Name == "" || row.ObservedAt.IsZero() || now.Sub(row.ObservedAt) > deviceNameCacheFreshness {
+			continue
+		}
+		if mac, err := dr.CanonicalDeviceMAC(row.MAC); err == nil {
+			if old, ok := byMAC[mac]; !ok || old.ObservedAt.Before(row.ObservedAt) {
+				byMAC[mac] = row
+			}
+		}
+	}
+	for key, row := range current {
+		if row.Name != "" {
+			continue
+		}
+		var cached DeviceIdentity
+		if old, ok := previous[key]; ok && old.Name != "" && !old.ObservedAt.IsZero() && now.Sub(old.ObservedAt) <= deviceNameCacheFreshness {
+			cached = old
+		} else if mac, err := dr.CanonicalDeviceMAC(row.MAC); err == nil {
+			cached = byMAC[mac]
+		}
+		if cached.Name == "" {
+			continue
+		}
+		row.Name = cached.Name
+		row.Source = cached.Source + "+cached"
+		row.Reason = "Keenetic client registry temporarily unavailable; cached display name"
+		current[key] = row
+	}
+	for key, old := range previous {
+		if _, ok := current[key]; ok || old.Name == "" || old.ObservedAt.IsZero() || now.Sub(old.ObservedAt) > deviceNameCacheFreshness {
+			continue
+		}
+		old.MAC = ""
+		old.Trusted = false
+		old.State = "cached"
+		old.Source += "+cached"
+		old.Reason = "Keenetic client registry temporarily unavailable; cached display name"
+		old.ValidUntil = now.Add(deviceNameCacheFreshness)
+		current[key] = old
+	}
+	return current
 }
 
 // Replace is an injected snapshot entry point for tests; production uses Refresh.
@@ -268,7 +329,96 @@ func buildDeviceIdentities(s DeviceSnapshot, now time.Time) map[string]DeviceIde
 		}
 		out[key] = row
 	}
+	// Keenetic's native client registry is the authoritative source for
+	// human-readable names. It is intentionally an enrichment source: a
+	// registry row never establishes a trusted MAC/policy identity by itself.
+	for _, registry := range s.Registry {
+		key, addr, ok := deviceObservationAddress(registry)
+		if !ok || addr.IsUnspecified() || addr.IsMulticast() || addr.IsLoopback() || own[addr.String()] {
+			continue
+		}
+		name := strings.TrimSpace(registry.Name)
+		if name == "" {
+			name = strings.TrimSpace(registry.Hostname)
+		}
+		if len(name) > 160 {
+			name = ""
+		}
+		mac := ""
+		if registry.MAC != "" {
+			canonical, err := dr.CanonicalDeviceMAC(registry.MAC)
+			if err != nil {
+				continue
+			}
+			mac = canonical
+		}
+		if current, exists := out[key]; exists {
+			// Never apply a name across a contradictory IP/MAC observation.
+			if mac != "" && current.MAC != "" && mac != current.MAC {
+				continue
+			}
+			if name != "" {
+				current.Name = name
+				current.Source = current.Source + "+keenetic"
+				if registry.ValidUntil.Before(current.ValidUntil) && !registry.ValidUntil.IsZero() {
+					current.ValidUntil = registry.ValidUntil
+				}
+				out[key] = current
+			}
+			continue
+		}
+		// Registry-only rows are useful for display and for a later neighbor
+		// match, but remain untrusted and cannot select a device policy.
+		if !deviceRegistryLANAddress(addr, bridges) {
+			continue
+		}
+		if name == "" && mac == "" {
+			continue
+		}
+		expires := registry.ValidUntil
+		if expires.IsZero() || expires.After(now.Add(deviceFreshness)) {
+			expires = now.Add(deviceFreshness)
+		}
+		out[key] = DeviceIdentity{
+			IP: key, MAC: mac, Name: name, Interface: registry.Interface,
+			Trusted: false, State: "registry", Source: "keenetic-hotspot",
+			Reason:     "Keenetic client registry; display identity only",
+			ObservedAt: registry.ObservedAt, ValidUntil: expires,
+		}
+	}
 	return out
+}
+
+func deviceObservationAddress(o DeviceObservation) (string, netip.Addr, bool) {
+	a, err := netip.ParseAddr(strings.TrimSpace(o.IP))
+	if err != nil {
+		return "", netip.Addr{}, false
+	}
+	a = a.Unmap()
+	if a.IsLinkLocalUnicast() {
+		iface := strings.TrimSpace(o.Interface)
+		if iface == "" {
+			return "", netip.Addr{}, false
+		}
+		a = a.WithZone(iface)
+	} else {
+		a = a.WithZone("")
+	}
+	return a.String(), a.WithZone(""), true
+}
+
+func deviceRegistryLANAddress(addr netip.Addr, bridges map[string][]*net.IPNet) bool {
+	if addr.IsPrivate() || addr.IsLinkLocalUnicast() {
+		return true
+	}
+	for _, prefixes := range bridges {
+		for _, prefix := range prefixes {
+			if prefix.Contains(net.IP(addr.AsSlice())) {
+				return true
+			}
+		}
+	}
+	return false
 }
 func parseNeighborTable(raw string, now time.Time) ([]DeviceObservation, error) {
 	if len(raw) > 512<<10 {
@@ -332,7 +482,7 @@ func parseDHCPBindings(raw string, now time.Time) ([]DeviceObservation, error) {
 			if len(name) > 160 {
 				name = ""
 			}
-			rows = append(rows, DeviceObservation{IP: ip.String(), MAC: mac, Name: name, Source: "dhcp", State: "lease", ObservedAt: now, ValidUntil: now.Add(time.Duration(seconds) * time.Second)})
+			rows = append(rows, DeviceObservation{IP: ip.String(), MAC: mac, Name: name, Hostname: name, Source: "dhcp", State: "lease", ObservedAt: now, ValidUntil: now.Add(time.Duration(seconds) * time.Second)})
 		}
 	}
 	for _, line := range strings.Split(raw, "\n") {
@@ -350,6 +500,87 @@ func parseDHCPBindings(raw string, now time.Time) ([]DeviceObservation, error) {
 	flush()
 	if len(rows) > 4096 {
 		return nil, errors.New("too many DHCP bindings")
+	}
+	return rows, nil
+}
+
+// parseKeeneticHotspot consumes the read-only text emitted by the existing
+// native client registry command (`ndmc -c show ip hotspot`). The Core client
+// registry uses the same block format. A configured name wins over hostname;
+// no reverse-DNS lookup is involved.
+func parseKeeneticHotspot(raw string, now time.Time) ([]DeviceObservation, error) {
+	if len(raw) > 512<<10 {
+		return nil, errors.New("Keenetic client registry exceeds limit")
+	}
+	blocks := make([][]string, 0)
+	var current []string
+	flush := func() {
+		if len(current) > 0 {
+			blocks = append(blocks, current)
+		}
+		current = nil
+	}
+	for _, line := range strings.Split(raw, "\n") {
+		if strings.TrimSpace(line) == "host:" {
+			flush()
+			current = []string{line}
+			continue
+		}
+		if current != nil {
+			current = append(current, line)
+		}
+	}
+	flush()
+	rows := make([]DeviceObservation, 0, len(blocks))
+	for _, block := range blocks {
+		valueBefore := func(key string) string {
+			prefix := key + ":"
+			for _, rawLine := range block {
+				line := strings.TrimSpace(rawLine)
+				if line == "interface:" {
+					break
+				}
+				if strings.HasPrefix(line, prefix) {
+					return strings.TrimSpace(strings.TrimPrefix(line, prefix))
+				}
+			}
+			return ""
+		}
+		ip, err := netip.ParseAddr(valueBefore("ip"))
+		if err != nil {
+			continue
+		}
+		ip = ip.Unmap()
+		mac := ""
+		if rawMAC := valueBefore("mac"); rawMAC != "" {
+			mac, err = dr.CanonicalDeviceMAC(rawMAC)
+			if err != nil {
+				continue
+			}
+		}
+		name := valueBefore("name")
+		hostname := valueBefore("hostname")
+		if name == "" {
+			name = hostname
+		}
+		if len(name) > 160 {
+			name = ""
+		}
+		state := "registry"
+		for _, rawLine := range block {
+			if strings.EqualFold(strings.TrimSpace(rawLine), "active: yes") {
+				state = "active"
+				break
+			}
+		}
+		rows = append(rows, DeviceObservation{
+			IP: ip.String(), MAC: mac, Name: name, Hostname: hostname,
+			State: state, Source: "keenetic-hotspot", ObservedAt: now,
+			ValidUntil: now.Add(deviceFreshness),
+		})
+		if len(rows) > 4096 {
+			return nil, errors.New("too many Keenetic clients")
+		}
 	}
 	return rows, nil
 }
@@ -383,6 +614,21 @@ func readDeviceSnapshot(ctx context.Context) (DeviceSnapshot, error) {
 			s.Errors = append(s.Errors, e.Error())
 		} else {
 			s.Leases = rows
+		}
+	}
+	// This is the same read-only native registry used by Core/Monitoring. It
+	// supplies user names and hostnames without adding a discovery daemon or a
+	// request-path RCI call. Failure is reported but must not hide neighbors.
+	raw, e = systemFirewallIO(ctx, "ndmc", "-c", "show ip hotspot")
+	if e != nil {
+		s.Errors = append(s.Errors, "Keenetic client registry unavailable: "+e.Error())
+	} else {
+		rows, parseErr := parseKeeneticHotspot(raw, now)
+		if parseErr != nil {
+			s.Errors = append(s.Errors, parseErr.Error())
+		} else {
+			s.RegistryAvailable = true
+			s.Registry = rows
 		}
 	}
 	return s, nil

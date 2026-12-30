@@ -3,6 +3,7 @@ package lite
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -103,5 +104,75 @@ func TestP21NeighborAndDocumentedDHCPParsers(t *testing.T) {
 	leases, err := parseDHCPBindings("lease:\n ip: 192.168.10.22\n mac: 02:11:22:33:44:55\n expires: 289\n hostname: lenovo\nlease:\n ip: 192.168.10.99\n mac: 02:11:22:33:44:66\n expires: 0", now)
 	if err != nil || len(leases) != 1 || leases[0].Name != "lenovo" || leases[0].ValidUntil.Sub(now) != 20*time.Second {
 		t.Fatal(leases, err)
+	}
+}
+
+func TestKeeneticHotspotRegistryNamesAndAddressChanges(t *testing.T) {
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	raw := `
+             host:
+                  mac: 02:11:22:33:44:55
+                   ip: 192.168.10.22
+             hostname: DESKTOP-LDTB0SG
+                 name: Office Laptop
+            interface:
+                       id: Bridge0
+                     name: Home
+               active: yes
+             host:
+                  mac: 02:11:22:33:44:66
+                   ip: 192.168.10.23
+             hostname: media-box
+            interface:
+                       id: Bridge0
+                     name: Home
+               active: yes
+`
+	rows, err := parseKeeneticHotspot(raw, now)
+	if err != nil || len(rows) != 2 || rows[0].Name != "Office Laptop" || rows[0].Hostname != "DESKTOP-LDTB0SG" || rows[1].Name != "media-box" {
+		t.Fatalf("unexpected native registry: %#v %v", rows, err)
+	}
+	s := DeviceSnapshot{Interfaces: deviceTopology(), Neighbors: []DeviceObservation{
+		observed("192.168.10.23", testMACB, "br0", "REACHABLE", now),
+	}, Registry: rows, RegistryAvailable: true}
+	d := NewDeviceDirectory()
+	d.Now = func() time.Time { return now }
+	d.replace(s)
+	if got := d.Resolve("192.168.10.23"); got.Name != "media-box" || !got.Trusted || got.MAC != testMACB {
+		t.Fatalf("registry name was not joined to fresh neighbor: %+v", got)
+	}
+	// A registry-only entry is still useful for display, but can never become
+	// a trusted policy identity without a current kernel neighbor.
+	if got := d.Resolve("192.168.10.22"); got.Name != "Office Laptop" || got.Trusted || got.MAC != "" {
+		t.Fatalf("registry-only identity unsafe or unnamed: %+v", got)
+	}
+	// The DHCP address moved. A fresh registry record follows the new address;
+	// no reverse-DNS or per-query lookup is needed.
+	now = now.Add(5 * time.Second)
+	s.Neighbors = []DeviceObservation{observed("192.168.10.42", testMACB, "br0", "REACHABLE", now)}
+	s.Registry = []DeviceObservation{{IP: "192.168.10.42", MAC: testMACB, Name: "media-box", Hostname: "media-box", Source: "keenetic-hotspot", ObservedAt: now, ValidUntil: now.Add(deviceFreshness)}}
+	d.replace(s)
+	if got := d.Resolve("192.168.10.42"); got.Name != "media-box" || !got.Trusted {
+		t.Fatalf("renamed address not resolved: %+v", got)
+	}
+}
+
+func TestKeeneticRegistryTemporaryFailureKeepsDisplayNameOnly(t *testing.T) {
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	d := NewDeviceDirectory()
+	d.Now = func() time.Time { return now }
+	d.replace(DeviceSnapshot{Interfaces: deviceTopology(), Neighbors: []DeviceObservation{
+		observed("192.168.10.22", testMACA, "br0", "REACHABLE", now),
+	}, Registry: []DeviceObservation{{IP: "192.168.10.22", MAC: testMACA, Name: "Laptop", Source: "keenetic-hotspot", ObservedAt: now, ValidUntil: now.Add(deviceFreshness)}}, RegistryAvailable: true})
+	now = now.Add(6 * time.Second)
+	d.Read = func(context.Context) (DeviceSnapshot, error) {
+		return DeviceSnapshot{Interfaces: deviceTopology(), Neighbors: []DeviceObservation{
+			observed("192.168.10.22", testMACA, "br0", "REACHABLE", now),
+		}, Errors: []string{"Keenetic client registry unavailable"}}, nil
+	}
+	d.Refresh(context.Background())
+	got := d.Resolve("192.168.10.22")
+	if got.Name != "Laptop" || !got.Trusted || got.MAC != testMACA || !strings.Contains(got.Reason, "temporarily unavailable") {
+		t.Fatalf("temporary registry failure changed identity unsafely: %+v", got)
 	}
 }

@@ -505,12 +505,35 @@ func (e *Engine) usesNativeResolver(d *proxy.DNSContext) bool {
 
 func (e *Engine) Traces(name string) []Trace {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	out := []Trace{}
 	for i := range e.traces {
 		t := e.traces[(e.traceNext+i)%len(e.traces)]
 		if name == "" || strings.TrimSuffix(strings.ToLower(name), ".") == t.Name {
 			out = append(out, t)
+		}
+	}
+	e.mu.Unlock()
+	// Historical rows can be safely enriched only when they already carry a
+	// stable MAC. IP-only rows may belong to a different DHCP owner now, so
+	// leave those untouched rather than assigning a name to the wrong device.
+	if d := e.directory.Load(); d != nil && len(out) > 0 {
+		rows, _ := d.Snapshot()
+		byMAC := map[string]string{}
+		ambiguous := map[string]bool{}
+		for _, row := range rows {
+			if row.MAC == "" || row.Name == "" {
+				continue
+			}
+			if old, ok := byMAC[row.MAC]; ok && old != row.Name {
+				ambiguous[row.MAC] = true
+				continue
+			}
+			byMAC[row.MAC] = row.Name
+		}
+		for i := range out {
+			if out[i].DeviceName == "" && out[i].DeviceMAC != "" && !ambiguous[out[i].DeviceMAC] {
+				out[i].DeviceName = byMAC[out[i].DeviceMAC]
+			}
 		}
 	}
 	return out
@@ -541,6 +564,31 @@ func (e *Engine) publicReverse(q *dns.Msg) bool {
 	}
 	return true
 }
+
+func (e *Engine) clientIdentity(client string) DeviceIdentity {
+	identity := e.directory.Load().Resolve(client)
+	if e.identify != nil {
+		identity = e.identify(client)
+	}
+	if e.fromNativeProxy(client) {
+		return DeviceIdentity{IP: client, Source: "keenetic-dns-proxy", Reason: "original client is not visible"}
+	}
+	if !identity.Trusted {
+		// A name is safe display metadata. MAC remains policy evidence and is
+		// withheld unless the existing trusted neighbor checks passed.
+		identity.MAC = ""
+	}
+	if identity.Name == "" && identity.Trusted && e.cfg.Advanced != nil {
+		for _, device := range e.cfg.Advanced.Devices {
+			if device.MAC == identity.MAC && device.Name != "" {
+				identity.Name = device.Name
+				break
+			}
+		}
+	}
+	return identity
+}
+
 func (e *Engine) handle(ctx context.Context, p *proxy.Proxy, d *proxy.DNSContext) error {
 	internal := e.isReadinessRequest(d)
 	synthesized := false
@@ -560,7 +608,8 @@ func (e *Engine) handle(ctx context.Context, p *proxy.Proxy, d *proxy.DNSContext
 		e.aclDenied.Add(1)
 		e.failures.Add(1)
 		if len(d.Req.Question) == 1 {
-			e.addTrace(Trace{Time: time.Now().UTC(), Client: d.Addr.Addr().String(), Name: strings.TrimSuffix(strings.ToLower(d.Req.Question[0].Name), "."), Type: d.Req.Question[0].Qtype, Assigned: "client-acl", Used: "refused", Success: false, RCode: dns.RcodeRefused})
+			identity := e.clientIdentity(d.Addr.Addr().String())
+			e.addTrace(Trace{Time: time.Now().UTC(), Client: d.Addr.Addr().String(), Name: strings.TrimSuffix(strings.ToLower(d.Req.Question[0].Name), "."), Type: d.Req.Question[0].Qtype, Assigned: "client-acl", Used: "refused", Success: false, RCode: dns.RcodeRefused, DeviceMAC: identity.MAC, DeviceName: identity.Name, IdentitySource: identity.Source, IdentityReason: identity.Reason})
 		}
 		d.Res = new(dns.Msg)
 		d.Res.SetRcode(d.Req, dns.RcodeRefused)
@@ -582,7 +631,8 @@ func (e *Engine) handle(ctx context.Context, p *proxy.Proxy, d *proxy.DNSContext
 			}
 			d.Res = new(dns.Msg)
 			d.Res.SetRcode(d.Req, code)
-			e.addTrace(Trace{Time: time.Now().UTC(), Client: d.Addr.Addr().String(), Name: name, Type: d.Req.Question[0].Qtype, Assigned: "query-protection", Used: decision, Success: false, RCode: code})
+			identity := e.clientIdentity(d.Addr.Addr().String())
+			e.addTrace(Trace{Time: time.Now().UTC(), Client: d.Addr.Addr().String(), Name: name, Type: d.Req.Question[0].Qtype, Assigned: "query-protection", Used: decision, Success: false, RCode: code, DeviceMAC: identity.MAC, DeviceName: identity.Name, IdentitySource: identity.Source, IdentityReason: identity.Reason})
 			return nil
 		}
 	}
@@ -594,25 +644,7 @@ func (e *Engine) handle(ctx context.Context, p *proxy.Proxy, d *proxy.DNSContext
 		return nil
 	}
 	name := strings.TrimSuffix(strings.ToLower(d.Req.Question[0].Name), ".")
-	identity := e.directory.Load().Resolve(d.Addr.Addr().String())
-	if e.identify != nil {
-		identity = e.identify(d.Addr.Addr().String())
-	}
-	if e.fromNativeProxy(d.Addr.Addr().String()) {
-		identity = DeviceIdentity{IP: d.Addr.Addr().String(), Source: "keenetic-dns-proxy"}
-	}
-	if !identity.Trusted {
-		identity.MAC = ""
-		identity.Name = ""
-	}
-	if identity.Trusted && e.cfg.Advanced != nil {
-		for _, device := range e.cfg.Advanced.Devices {
-			if device.MAC == identity.MAC && device.Name != "" {
-				identity.Name = device.Name
-				break
-			}
-		}
-	}
+	identity := e.clientIdentity(d.Addr.Addr().String())
 	publicPTR := e.publicReverse(d.Req)
 	evaluate := e.policy.EvaluateClientDNSQuestion
 	if publicPTR {

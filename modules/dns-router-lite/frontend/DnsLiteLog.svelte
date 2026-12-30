@@ -16,7 +16,9 @@
   const response = t => t.rcode === 5 ? 'REFUSED' : t.rcode === 4 ? 'NOTIMP' : t.rcode === 3 ? 'NXDOMAIN' : t.success ? (t.rcode === 0 ? 'OK' : 'RCODE '+t.rcode) : t.rcode === -1 ? 'TIMEOUT / FAIL' : rfUi('Ошибка (RCODE ',"Error (RCODE")+t.rcode+')';
   const device = t => t.ingress==='keenetic-dns-proxy'
     ? rfUi('DNS-прокси Keenetic · клиент скрыт','Keenetic DNS proxy · client unavailable')
-    : t.device_mac ? `${t.device_name || t.device_mac} · ${t.client || ''}` : rfUi(`Неизвестное устройство · ${t.client || '—'}`,`Unknown device · ${t.client || '—'}`);
+    : t.device_name ? `${t.device_name} · ${t.client || ''}`
+    : t.device_mac ? `${t.device_mac} · ${t.client || ''}`
+    : rfUi(`Неизвестное устройство · ${t.client || '—'}`,`Unknown device · ${t.client || '—'}`);
   function when(value) {const dt=new Date(value);return Number.isFinite(dt.getTime()) ? dt.toLocaleTimeString('ru-RU',{hour12:false}) : '—';}
 </script>
 {#if view.error}<p class="muted" role="status">{rfUi("Журнал:","Log:")} {view.error}</p>{/if}

@@ -556,6 +556,9 @@ def browser_test(build, chrome, work, module_build=None):
                     model.update(mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7);start_mutations=len(model['mutations']);start_calls=len(model['calls']);ctx=b.new_context(viewport={'width':1280,'height':900},service_workers='block');ctx.route('**/*',route);ctx.add_init_script("if (window.top === window && ['http:', 'https:'].includes(window.location.protocol) && " + json.dumps([BASE_URL, 'http://192.168.10.1:2233', 'http://routerforge-denied.example']) + ".includes(window.location.origin)) { localStorage.setItem('routerforge.settings', JSON.stringify({locale:"+json.dumps(locale)+"})); localStorage.setItem('routerforge:announcement:server-intro:v1','dismissed'); }")
                     page=ctx.new_page();page.route_web_socket(re.compile(r'/api/modules/server-manager/(?:management-)?terminal/ws\?'),terminal_route);page.route_web_socket(re.compile(r'/api/modules/server-manager/(?:sftp|management-files)/ws\?'),sftp_route);page.route_web_socket(re.compile(r'/api/modules/server-manager/(?:management-)?proxy/ws\?'),proxy_route);page.route_web_socket(re.compile(r'/api/modules/server-manager/backup(?:-credentials)?/ws\?'),backup_route);errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept())
                     def capture_sections(prefix):
+                        # Force a fresh Core mount when toggling the fixture between
+                        # the explicit legacy fallback and the packaged module.
+                        page.goto('about:blank')
                         page.goto(origin+'/server-hub',wait_until='domcontentloaded')
                         pane=page.locator('.rf-server-hub-page')
                         expect(pane.get_by_role('heading',name='Fixture NAS',exact=True)).to_be_visible(timeout=15000)

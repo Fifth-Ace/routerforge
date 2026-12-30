@@ -433,18 +433,26 @@ jobs:
           "$PY" -m pip install --disable-pip-version-check --no-input 'playwright==1.56.0'
           OUT="$RUNNER_TEMP/rf-server-browser"
           mkdir -p "$OUT"
+          ROUTERFORGE_CHANNEL=dev ROUTERFORGE_UPX=0 ROUTERFORGE_TARGET=aarch64-3.10 sh scripts/build-module-opkg.sh server-manager 0.0.0-browser
+          MODULE_ROOT="$OUT/module-root"
+          mkdir -p "$MODULE_ROOT"
+          tar -xzOf dist/routerforge-server-manager_0.0.0-browser_aarch64-3.10.ipk ./data.tar.gz | tar -xzf - -C "$MODULE_ROOT"
+          MODULE_UI="$MODULE_ROOT/opt/share/routerforge/modules/server-manager/ui"
+          test -f "$MODULE_UI/index.html"
           CHROME="$(command -v google-chrome || command -v chromium || true)"
           if [ -n "$CHROME" ]; then
-            "$PY" -B -u scripts/verify-server-manager-browser.py components/core/frontend/build "$OUT" "$CHROME" | tee "$OUT/acceptance.log"
+            "$PY" -B -u scripts/verify-server-manager-browser.py components/core/frontend/build "$OUT" "$CHROME" "$MODULE_UI" | tee "$OUT/acceptance.log"
           else
             export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/rf-server-browsers"
             "$PY" -m playwright install --with-deps chromium
-            "$PY" -B -u scripts/verify-server-manager-browser.py components/core/frontend/build "$OUT" | tee "$OUT/acceptance.log"
+            "$PY" -B -u scripts/verify-server-manager-browser.py components/core/frontend/build "$OUT" '' "$MODULE_UI" | tee "$OUT/acceptance.log"
           fi
           grep -Fq 'W43_BROWSER_FIXTURE: PASS / RU EN' "$OUT/acceptance.log"
           test -s "$OUT/ru.png" && test -s "$OUT/en.png"
+          test -s "$OUT/before-overview-ru.png" && test -s "$OUT/after-overview-ru.png"
+          test -s "$OUT/before-migration-ru.png" && test -s "$OUT/after-migration-ru.png"
       - name: Preserve Server Module browser diagnostics
-        if: failure() && steps.scope.outputs.core_frontend == 'true'
+        if: always() && steps.scope.outputs.core_frontend == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: server-manager-browser-${{ github.run_id }}

@@ -4,7 +4,7 @@ from monitoring_browser_fixture import BASE_URL, fulfill_static
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
-def browser_test(build, chrome, work):
+def browser_test(build, chrome, work, module_build=None):
     def ago(seconds=0):return (datetime.now(timezone.utc)-timedelta(seconds=seconds)).isoformat()
     model={'mode':'ready','installed':True,'mutations':[],'calls':[],'running':True,'autostart':True,'polling':False,'generation':7}
     device={'id':'fixture-nas','name':'Fixture NAS','kind':'nas','tags':['storage'],'enabled':True,'revision':1,'connections':[{'id':'fixture-http','adapterId':'http','protocol':'https','transport':'direct','purpose':'monitor','enabled':True}]}
@@ -12,6 +12,7 @@ def browser_test(build, chrome, work):
     model['foundation']=copy.deepcopy(initial)
     item={'id':'server-manager','kind':'module','name':'RouterForge Server Module','category':'Monitoring','description':'Fixture catalogue only','source':'routerforge-official','managed':True,'installed':True,'enabled':False,'service_running':False,'lifecycle_managed':True,'version':'0.0.0~w4.2.local','service':'/opt/etc/init.d/S99routerforge-server-manager','detection':{'packages':['routerforge-server-manager']},'compatibility':{'status':'requirements'},'publisher':{'id':'routerforge','name':'RouterForge'},'trust':{'status':'official'},'actions':{'install':False,'update':False,'remove':False}}
     origin=BASE_URL
+    module_enabled=module_build is not None
     served=[];transport_errors=[]
     def catalogue():
         rows=[]
@@ -299,6 +300,19 @@ def browser_test(build, chrome, work):
         url=r.request.url;path=urllib.parse.urlsplit(url).path;method=r.request.method
         if not url.startswith(origin+'/'):
             transport_errors.append('OUTSIDE_FIXTURE_ORIGIN '+url);r.abort();return
+        module_prefix='/api/modules/server-manager/ui/'
+        if path.startswith(module_prefix):
+            if module_build is None or not module_enabled:
+                r.fulfill(status=404,body='Server Manager module fixture not installed')
+                return
+            logical=path[len(module_prefix):]
+            candidate=(module_build/logical).resolve()
+            root=module_build.resolve()
+            if root not in candidate.parents and candidate != root or not candidate.is_file():
+                r.fulfill(status=404,body='Server Manager module asset unavailable')
+            else:
+                r.fulfill(status=200,path=str(candidate));served.append('module-ui/'+logical)
+            return
         if not path.startswith('/api/'):
             try:
                 if path in ('/','/server-hub','/server-hub/','/apps','/apps/','/integrations','/integrations/') and method=='GET':
@@ -541,7 +555,32 @@ def browser_test(build, chrome, work):
                         {'id':'LS-HOTFIX','type':'HOTFIX','title':{'ru':'Тест исправления','en':'Hotfix fixture'},'message':{'ru':'Исправление','en':'Fix'},'target':{'module':'core'},'files':1,'bytes':1024,'dismissed':False,'applied':False}]
                     model.update(mode='ready',installed=True,available=False,running=True,autostart=True,polling=False,foundation=copy.deepcopy(initial),generation=7);start_mutations=len(model['mutations']);start_calls=len(model['calls']);ctx=b.new_context(viewport={'width':1280,'height':900},service_workers='block');ctx.route('**/*',route);ctx.add_init_script("if (window.top === window && ['http:', 'https:'].includes(window.location.protocol) && " + json.dumps([BASE_URL, 'http://192.168.10.1:2233', 'http://routerforge-denied.example']) + ".includes(window.location.origin)) { localStorage.setItem('routerforge.settings', JSON.stringify({locale:"+json.dumps(locale)+"})); localStorage.setItem('routerforge:announcement:server-intro:v1','dismissed'); }")
                     page=ctx.new_page();page.route_web_socket(re.compile(r'/api/modules/server-manager/(?:management-)?terminal/ws\?'),terminal_route);page.route_web_socket(re.compile(r'/api/modules/server-manager/(?:sftp|management-files)/ws\?'),sftp_route);page.route_web_socket(re.compile(r'/api/modules/server-manager/(?:management-)?proxy/ws\?'),proxy_route);page.route_web_socket(re.compile(r'/api/modules/server-manager/backup(?:-credentials)?/ws\?'),backup_route);errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept())
+                    def capture_sections(prefix):
+                        page.goto(origin+'/server-hub',wait_until='domcontentloaded')
+                        pane=page.locator('.rf-server-hub-page')
+                        expect(pane.get_by_role('heading',name='Fixture NAS',exact=True)).to_be_visible(timeout=15000)
+                        if prefix.startswith('before-'):
+                            expect(page.get_by_test_id('module-ui-fallback')).to_be_visible(timeout=15000)
+                        else:
+                            expect(page.get_by_test_id('module-ui-loaded')).to_be_visible(timeout=15000)
+                            expect(page.get_by_test_id('module-ui-fallback')).to_have_count(0)
+                        details=pane.get_by_role('button',name='Подробнее' if locale=='ru' else 'Details',exact=True)
+                        if details.count(): details.first.click()
+                        nav=pane.locator('nav.rf-workspace-tabs')
+                        labels=[('overview','Обзор','Overview'),('network','Сеть','Network'),('connections','Подключения','Connections'),('checks','Проверки','Checks'),('migration','Миграция','Migration'),('terminal','Терминал','Terminal'),('files','Файлы','Files'),('proxy','Reverse Proxy','Reverse Proxy'),('software','Приложения','Software'),('backup','Резервное копирование','Backup Center')]
+                        for section,ru_label,en_label in labels:
+                            button=nav.get_by_role('button',name=ru_label if locale=='ru' else en_label,exact=True)
+                            if button.count():
+                                try: button.first.click(timeout=5000)
+                                except Exception: pass
+                            page.screenshot(path=str(work/f'{prefix}{section}-{locale}.png'),full_page=True)
+
                     try:
+                        if module_build is not None:
+                            module_enabled=False
+                            capture_sections('before-')
+                            module_enabled=True
+                            capture_sections('after-')
                         page.goto(origin+'/integrations',wait_until='domcontentloaded');server_card=page.locator('.integration-card').filter(has=page.get_by_role('heading',name='Серверы' if locale=='ru' else 'Servers',exact=True));expect(server_card).to_be_visible(timeout=15000);server_card.locator('a[href="/server-hub"]').click();pane=page.locator('.rf-server-hub-page');expect(pane.get_by_role('heading',name='Fixture NAS')).to_be_visible(timeout=15000)
                         expect(pane.get_by_text('Доступность не проверялась' if locale=='ru' else 'Availability not checked',exact=True)).to_be_visible();expect(page.locator('.global-tree-row a[href="/server-hub"]')).to_be_visible()
                         # Wide: all tabs fit, no duplicate menu or clipped links.
@@ -1653,4 +1692,4 @@ def browser_test(build, chrome, work):
 
 if __name__=="__main__":
     out=Path(sys.argv[2]);out.mkdir(parents=True,exist_ok=True)
-    browser_test(Path(sys.argv[1]),sys.argv[3] if len(sys.argv)>3 else None,out)
+    browser_test(Path(sys.argv[1]),sys.argv[3] if len(sys.argv)>3 else None,out,Path(sys.argv[4]) if len(sys.argv)>4 else None)

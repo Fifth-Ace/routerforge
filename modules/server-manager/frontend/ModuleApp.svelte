@@ -1,6 +1,6 @@
 <script>
   import { onMount } from 'svelte';
-  import ServerHub from '../../../components/core/frontend/src/routes/server-hub/ServerManagerLegacy.svelte';
+  import ServerHub from './ServerManager.svelte';
   import { settings } from '$lib/stores/settings.js';
 
   let locale = 'ru';
@@ -19,7 +19,7 @@
   <title>{locale === 'ru' ? 'RouterForge · Управление серверами' : 'RouterForge · Server Manager'}</title>
 </svelte:head>
 
-<div class="rf-module-shell" data-module="server-manager" data-ready={ready}>
+<div class="rf-module-shell" data-module="server-manager" data-ready={ready} data-testid="module-ui-loaded" data-ui-source="server-manager-ipk">
   <header class="rf-module-header">
     <a class="rf-module-brand" href="/" aria-label="RouterForge">RouterForge</a>
     <span class="rf-module-title">{tr('Управление серверами', 'Server Manager')}</span>

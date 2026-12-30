@@ -65,11 +65,15 @@
 </script>
 
 {#if state === 'loading'}
-  <section class="rf-module-loading" role="status" aria-live="polite">{loading}</section>
+  <section class="rf-module-loading" role="status" aria-live="polite" data-testid="module-ui-loading">{loading}</section>
 {:else if state === 'error'}
-  <section class="rf-module-unavailable" role="alert"><strong>{unavailable}</strong><small>{detail}</small></section>
+  <section class="rf-module-unavailable" role="alert" data-testid="module-ui-error">
+    <strong>{unavailable}</strong>
+    <small>{detail}</small>
+    <small data-testid="module-ui-fallback-status">Будет показан совместимый интерфейс Core. / The compatible Core interface will be shown.</small>
+  </section>
 {/if}
-<div class="rf-module-host" bind:this={host} hidden={state !== 'ready'}></div>
+<div class="rf-module-host" bind:this={host} hidden={state !== 'ready'} data-testid="module-ui-host"></div>
 
 <style>
   .rf-module-loading,.rf-module-unavailable{display:grid;gap:6px;margin:12px auto;padding:18px;max-width:760px;border:1px solid var(--rf-border,#29313a);border-radius:10px;background:var(--rf-surface,#12151a)}

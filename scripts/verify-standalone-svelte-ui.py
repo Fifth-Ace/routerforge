@@ -28,8 +28,11 @@ class Links(HTMLParser):
         d = dict(attrs)
         if tag == 'script' and d.get('src'):
             self.references.append(('js', d['src']))
-        if tag == 'link' and d.get('rel') == 'stylesheet' and d.get('href'):
-            self.references.append(('css', d['href']))
+        if tag == 'link' and d.get('href'):
+            if d.get('rel') == 'stylesheet':
+                self.references.append(('css', d['href']))
+            elif d.get('rel') == 'modulepreload':
+                self.references.append(('js', d['href']))
 
 def git_blob(raw: bytes) -> str:
     header = b'blob ' + str(len(raw)).encode() + b'\0'

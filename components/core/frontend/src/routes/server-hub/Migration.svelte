@@ -441,7 +441,7 @@
     {/if}
     {#if !edited&&!blocked&&(summary.planned!=null||summary.transferred!=null||summary.free!=null||status.workSeconds>0)}
       <div class="metrics">
-        {#each [[tr('К переносу','Planned'),bytes(summary.planned,locale)],[tr('Передано за все проходы','All sync passes'),bytes(summary.transferred,locale)],[tr('Свободно на назначении','Destination free'),bytes(summary.free??hosts.destination?.free,locale)],[tr('Время работы','Active time'),duration(status.workSeconds)]] as metric}
+          {#each [[tr('К переносу','Planned'),bytes(summary.planned,locale)],[tr('Передано за все проходы','All sync passes'),bytes(summary.transferred,locale)],[tr('Свободно на назначении','Destination free'),bytes(summary.disk?.free??summary.free??hosts.destination?.free,locale)],[tr('Время работы','Active time'),duration(status.workSeconds)]] as metric}
           <div class="card"><small>{metric[0]}</small><strong>{metric[1]}</strong></div>
         {/each}
       </div>

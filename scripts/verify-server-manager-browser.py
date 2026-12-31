@@ -379,7 +379,7 @@ def browser_test(build, chrome, work, module_build=None):
                 elif action.startswith('migration-'):
                     if action=='migration-finalize':
                         assert a['id']=='b'*32 and a['applicationsConfirmed'] and a['sshConfirmed'] and a['dnsState']=='deferred' and a['cleanupChoice']=='keep',a
-                        model['mig_state']=model['mig_next'];data={'finalized':True}
+                        model['mig_state']='finalized';data={'finalized':True}
                     elif action in ('migration-stop','migration-pause'):assert a==dict(action=action,id='b'*32,run='d'*32)
                     else:
                         assert a['host']=='source.test' and a['password']=='sample-credential'

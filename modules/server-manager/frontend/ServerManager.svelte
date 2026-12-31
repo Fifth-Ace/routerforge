@@ -515,7 +515,13 @@
   @media(min-width:1100px){.rf-workspace-tabs button:not(.rf-workspace-expand){flex:1 0 auto;min-width:max-content;padding-inline:5px;gap:4px;}.rf-workspace-tabs .rf-tab-icon{width:17px;height:17px;}.rf-tab-label{white-space:nowrap;}.rf-workspace-tabs button[data-tool="proxy"]{flex-grow:1.2;}.rf-workspace-tabs button:nth-child(3){flex-grow:1.2;}}
   @media(max-width:600px){.rf-device-detail>.rf-device-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;}.rf-server-selected .rf-head-actions{grid-column:1/-1;width:100%;flex-wrap:wrap;justify-content:flex-end;}.rf-device-detail{padding:8px;gap:6px;}.rf-workspace-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;}.rf-workspace-tabs button:not(.rf-workspace-expand){min-height:36px;padding:5px 4px;gap:4px;font-size:.76rem;}.rf-workspace-tabs .rf-tab-icon{width:16px;height:16px;}.rf-tab-label{overflow-wrap:anywhere;}.rf-workspace-tabs .rf-workspace-expand{grid-column:3;justify-self:end;margin-left:0;}}
   /* H4C layout: the Core shell owns the page width; this module fills it. */
-  .rf-server-hub-page{width:100%;max-width:none;margin:0;}
+  /* The Core shell supplies the rail, theme and typography.  Keep the module
+     full-width while restoring the shell's content rhythm locally. */
+  .rf-server-hub-page{width:100%;max-width:none;margin:0;padding:var(--page-pad,18px);box-sizing:border-box;}
+  .rf-server-hub-page:not(.rf-server-selected) .rf-dashboard-head{margin-bottom:var(--rf-ui-gap,8px);}
+  .rf-server-hub-page:not(.rf-server-selected) .rf-service{margin-bottom:calc(var(--rf-ui-gap,8px) + 4px);}
+  .rf-server-hub-page:not(.rf-server-selected) .rf-overview{margin-bottom:calc(var(--rf-ui-gap,8px) + 4px);}
+  .rf-server-hub-page:not(.rf-server-selected) .rf-toolbar{margin-bottom:calc(var(--rf-ui-gap,8px) + 4px);}
   .rf-server-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,310px),440px));justify-content:start;}
   .rf-detail-grid{width:100%;max-width:none;}
   .rf-view-toggle{display:inline-flex;align-items:center;gap:2px;padding:2px;border:1px solid var(--rf-d2-border);border-radius:8px;min-width:0;}

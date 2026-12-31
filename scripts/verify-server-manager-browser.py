@@ -362,7 +362,8 @@ def browser_test(build, chrome, work, module_build=None):
                     else:hosts['destination'].update(version='26.04')
                     if state=='component':
                         phase='prepare';task.update(error='COMPAT_WHEEL / example==1.0');actions=['resume','cancel']
-                    summary=dict(hosts=hosts,planned=2048,prepared=phase in ('ready','done'),accepted=state=='success',reportReady=phase=='done',sshChecked=True,restored=['nginx.service'],restoredCount=1) if locked else {}
+                    disk=dict(total=100*1024**3,used=60*1024**3,free=40*1024**3,reclaimable=12*1024**3,estimatedPeak=90*1024**3,existing=20*1024**3,incoming=2048,staging=0,published=40*1024**3,rollback=2*1024**3,temporary=0,managedSwap=4*1024**3) if locked else None
+                    summary=dict(hosts=hosts,planned=2048,prepared=phase in ('ready','done'),accepted=state=='success',reportReady=phase=='done',sshChecked=True,restored=['nginx.service'],restoredCount=1,disk=disk,downtimeSeconds=17) if locked else {}
                     if state=='paused':summary['apt']=dict(phase='checked',available=12,replacements=['dnsutils → bind9-dnsutils'],warnings=['legacy-meta'],missing=[])
                     data=dict(adaptive=True,speed=model.get('mig_speed','auto'),defer=True,supported=dict(versions=['24.04','26.04']),id='b'*32 if locked else None,phase=phase,active=state=='running',actions=actions,mode='ssh',host='source.test',user='root',port=22,
                               sourceState='restored' if phase=='done' else 'unknown',destinationState='verified' if state=='success' else 'unverified',elapsed=42,task=task,summary=summary,
@@ -577,6 +578,12 @@ def browser_test(build, chrome, work, module_build=None):
                                 try: button.first.click(timeout=5000)
                                 except Exception: pass
                             page.screenshot(path=str(work/f'{prefix}{section}-{locale}.png'),full_page=True)
+                            if section=='overview':
+                                mode=pane.get_by_test_id('server-list-mode')
+                                if mode.count():
+                                    mode.get_by_role('button',name='Таблица' if locale=='ru' else 'Table',exact=True).click()
+                                    page.screenshot(path=str(work/f'{prefix}servers-table-{locale}.png'),full_page=True)
+                                    mode.get_by_role('button',name='Карточки' if locale=='ru' else 'Cards',exact=True).click()
 
                     try:
                         if module_build is not None:
@@ -1357,6 +1364,8 @@ def browser_test(build, chrome, work, module_build=None):
                                 model['mig_drop_reply']=True
                                 mig_action('start','running')
                                 assert model['native_calls'].count('migration-start')==calls+1
+                                if mig_width==1280:
+                                    page.screenshot(path=str(work/f'h4e-migration-active-{locale}.png'),full_page=True)
                                 live=migration.get_by_test_id('sync-live')
                                 expect(live.get_by_text('2.4MB/s',exact=True)).to_be_visible()
                                 expect(live).to_contain_text('00:01:13')
@@ -1396,6 +1405,11 @@ def browser_test(build, chrome, work, module_build=None):
                                 mig_action('retry','running')
                                 model['mig_state']='success';refresh.click();mig_expect('success')
                                 expect(migration.locator('.report')).to_contain_text('192.0.2.2')
+                                expect(migration.locator('.metric-tile').filter(has_text='Простой при переключении' if locale=='ru' else 'Cutover downtime')).to_contain_text('00:00:17')
+                                expect(migration.locator('.migration-overview')).not_to_contain_text('Расчётный пик' if locale=='ru' else 'Estimated peak')
+                                expect(migration.locator('.technical-details')).to_contain_text('Расчётный пик' if locale=='ru' else 'Estimated peak')
+                                page.set_viewport_size({'width':1920,'height':1080})
+                                page.screenshot(path=str(work/f'h4e-migration-complete-{locale}.png'),full_page=True)
                                 # Capture the actual new migration report, not another workspace tab.
                                 for shot_width,shot_height,shot_name in ((1920,1080,'1920x1080'),(2560,1440,'2560x1440'),(1366,768,'1366x768'),(390,844,'mobile')):
                                     page.set_viewport_size({'width':shot_width,'height':shot_height})

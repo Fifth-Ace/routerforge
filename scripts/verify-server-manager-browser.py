@@ -1605,10 +1605,10 @@ def browser_test(build, chrome, work, module_build=None):
                             assert nav.evaluate("e=>e.getBoundingClientRect().bottom-e.closest('.rf-server-hub-page').getBoundingClientRect().top<185"), 'tabs too far below module start'
                             settings_button=nas.locator('.rf-device-head .rf-head-actions').get_by_role('button',name='Настройки' if locale=='ru' else 'Settings',exact=True)
                             settings_button.click();expect(pane.locator('.rf-service>.rf-server-top')).to_be_visible();settings_button.click();expect(pane.locator('.rf-service>.rf-server-top')).to_be_hidden()
-                             for shot_width,shot_height,shot_name in ((1920,1080,'1920x1080'),(2560,1440,'2560x1440'),(1366,768,'1366x768'),(390,844,'mobile')):
-                                 page.set_viewport_size({'width':shot_width,'height':shot_height});assert pane.evaluate('(x)=>x.scrollWidth<=x.clientWidth+2'), 'H4C horizontal overflow '+shot_name
-                                 page.screenshot(path=str(work/f'h4c-after-{shot_name}-{locale}.png'),full_page=True)
-                             page.set_viewport_size({'width':1280,'height':900});assert nav.evaluate('(e)=>e.scrollWidth<=e.clientWidth+2'), 'icon tab overflow'
+                            for shot_width,shot_height,shot_name in ((1920,1080,'1920x1080'),(2560,1440,'2560x1440'),(1366,768,'1366x768'),(390,844,'mobile')):
+                                page.set_viewport_size({'width':shot_width,'height':shot_height});assert pane.evaluate('(x)=>x.scrollWidth<=x.clientWidth+2'), 'H4C horizontal overflow '+shot_name
+                                page.screenshot(path=str(work/f'h4c-after-{shot_name}-{locale}.png'),full_page=True)
+                            page.set_viewport_size({'width':1280,'height':900});assert nav.evaluate('(e)=>e.scrollWidth<=e.clientWidth+2'), 'icon tab overflow'
                             page.set_viewport_size({'width':1280,'height':900})
                             nav.get_by_role('button',name='Обзор' if locale=='ru' else 'Overview',exact=True).click();expect(backup).to_be_hidden();expect(nas.locator('.rf-tool-pane:visible')).to_have_count(0)
                             nav.get_by_role('button',name='Резервное копирование' if locale=='ru' else 'Backup Center',exact=True).click();expect(backup).to_be_visible();expect(nas.locator('.rf-metrics')).to_have_count(0)

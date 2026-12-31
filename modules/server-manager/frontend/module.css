@@ -1,32 +1,4 @@
-:root {
-  color-scheme: dark;
-  --rf-bg: #0b0d10;
-  --rf-surface: #12151a;
-  --rf-panel: #12151a;
-  --rf-text: #f5f7fa;
-  --rf-muted: #98a3b2;
-  --rf-border: #29313a;
-  --rf-accent: #38bdf8;
-  --rf-success: #42bc88;
-  --rf-danger: #d54a4a;
-  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-  background: var(--rf-bg);
-  color: var(--rf-text);
-}
-html, body { margin: 0; min-width: 320px; min-height: 100%; background: var(--rf-bg); color: var(--rf-text); }
-body { line-height: 1.4; }
-a { color: inherit; }
-button, input, select, textarea { font: inherit; }
-.rf-module-shell { min-height: 100vh; background: var(--rf-bg); }
-.rf-module-header { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 14px; min-height: 48px; padding: 0 20px; border-bottom: 1px solid var(--rf-border); background: color-mix(in srgb, var(--rf-bg) 92%, transparent); backdrop-filter: blur(12px); }
-.rf-module-brand { color: var(--rf-accent); font-weight: 700; text-decoration: none; }
-.rf-module-title { color: var(--rf-muted); font-size: .9rem; }
-.rf-module-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
-.rf-module-locale, .rf-module-back { padding: 5px 9px; border: 1px solid var(--rf-border); border-radius: 7px; background: transparent; color: inherit; text-decoration: none; cursor: pointer; }
-.rf-module-locale:hover, .rf-module-back:hover { border-color: var(--rf-accent); }
-.rf-module-content { width: min(100% - 32px, 1680px); margin: 0 auto; padding: 14px 0 28px; }
-.button { border: 1px solid var(--rf-border); border-radius: 7px; background: var(--rf-surface); color: inherit; padding: 7px 11px; cursor: pointer; }
-.button.primary { border-color: color-mix(in srgb, var(--rf-accent) 60%, var(--rf-border)); background: color-mix(in srgb, var(--rf-accent) 18%, var(--rf-surface)); }
-.button:disabled { opacity: .55; cursor: default; }
-.rfu-control { border: 1px solid var(--rf-border); border-radius: 7px; background: var(--rf-surface); color: inherit; padding: 7px 9px; }
-@media (max-width: 600px) { .rf-module-header { padding: 0 10px; gap: 8px; } .rf-module-title { display: none; } .rf-module-content { width: min(100% - 16px, 1680px); padding-top: 8px; } .rf-module-back { font-size: .8rem; } }
+/* The Core shell owns the theme, typography, header and navigation.  The IPK
+   module must only provide a full-width content surface. */
+.rf-module-root { min-width: 0; width: 100%; }
+.rf-module-root * { box-sizing: border-box; }

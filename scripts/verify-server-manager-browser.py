@@ -646,6 +646,11 @@ def browser_test(build, chrome, work, module_build=None):
                             model['mode']=mode;refresh.click();expect(pane.get_by_text(ru if locale=='ru' else en,exact=True)).to_be_visible(timeout=15000);expect(refresh).to_be_enabled();expect(pane.get_by_role('heading',name='Fixture NAS')).to_have_count(0)
                         model['mode']='ready';refresh.click();expect(pane.get_by_role('heading',name='Fixture NAS')).to_be_visible(timeout=15000)
                         assert len(model['mutations'])==start_mutations,model['mutations']
+                        expect(pane.locator('.rf-module-header')).to_have_count(0)
+                        view_mode=pane.get_by_test_id('server-list-mode');expect(view_mode).to_be_visible()
+                        view_mode.get_by_role('button',name='Таблица' if locale=='ru' else 'Table',exact=True).click();expect(pane.get_by_test_id('server-table-view')).to_be_visible();expect(pane.get_by_test_id('server-card-view')).to_have_count(0)
+                        page.reload(wait_until='domcontentloaded');expect(pane.get_by_test_id('server-table-view')).to_be_visible()
+                        pane.get_by_test_id('server-list-mode').get_by_role('button',name='Карточки' if locale=='ru' else 'Cards',exact=True).click();expect(pane.get_by_test_id('server-card-view')).to_be_visible()
                         def click(ru,en):pane.get_by_role('button',name=ru if locale=='ru' else en,exact=True).click()
                         expect(pane.get_by_role('button',name='Включить опрос' if locale=='ru' else 'Enable polling')).to_have_count(0)
                         click('Настройки','Settings')
@@ -676,6 +681,10 @@ def browser_test(build, chrome, work, module_build=None):
                         period=nas.get_by_label('Период' if locale=='ru' else 'Period',exact=True)
                         period.select_option('2');expect(period).to_have_value('2');expect(nas.locator('.rf-chart').first.locator('.chart-hit')).to_have_count(2);period.select_option('0');expect(nas.locator('.rf-chart').first.locator('.chart-hit')).to_have_count(3)
                         expect(nas.locator('.rf-chart').last.get_by_text('1.0 '+('МиБ' if locale=='ru' else 'MiB'),exact=True)).to_be_visible()
+                        overview_toggle=nas.get_by_test_id('overview-mode-toggle');expect(overview_toggle.get_by_role('button',name='Компактно' if locale=='ru' else 'Compact',exact=True)).to_have_class(re.compile(r'\bactive\b'))
+                        overview_toggle.get_by_role('button',name='Подробно' if locale=='ru' else 'Detailed',exact=True).click();expect(nas.get_by_test_id('server-resource-charts')).to_have_class(re.compile(r'\brf-charts-detailed\b'))
+                        page.reload(wait_until='domcontentloaded');expect(nas.get_by_test_id('server-resource-charts')).to_have_class(re.compile(r'\brf-charts-detailed\b') )
+                        nas.get_by_test_id('overview-mode-toggle').get_by_role('button',name='Компактно' if locale=='ru' else 'Compact',exact=True).click()
                         page.set_viewport_size({'width':390,'height':844});expect(nas.locator('.rf-chart').first).to_be_visible();assert pane.evaluate('(x)=>x.scrollWidth<=x.clientWidth+2'), 'horizontal overflow in resource charts'
                         page.set_viewport_size({'width':1280,'height':900})
                         print('W4R_CHARTS: PASS / '+locale,flush=True)
@@ -1379,7 +1388,8 @@ def browser_test(build, chrome, work, module_build=None):
                                 model['mig_state']='success';refresh.click();mig_expect('success')
                                 expect(migration.locator('.report')).to_contain_text('192.0.2.2')
                                 page.reload(wait_until='domcontentloaded');mig_expect('success')
-                                expect(migration.locator('.hero')).to_contain_text('Миграция завершена' if locale=='ru' else 'Migration complete')
+                                expect(migration.locator('[data-testid="migration-compact-summary"]')).to_contain_text('Миграция завершена' if locale=='ru' else 'Migration complete')
+                                expect(migration.locator('.hero')).to_have_count(0)
                                 print(f'MIG-UI lifecycle PASS locale={locale} width={mig_width}',flush=True)
                                 model['mig_state']='idle';page.reload(wait_until='domcontentloaded');mig_expect('idle')
                             page.set_viewport_size(dict(width=1280,height=900))
@@ -1592,8 +1602,10 @@ def browser_test(build, chrome, work, module_build=None):
                             assert nav.evaluate("e=>e.getBoundingClientRect().bottom-e.closest('.rf-server-hub-page').getBoundingClientRect().top<185"), 'tabs too far below module start'
                             settings_button=nas.locator('.rf-device-head .rf-head-actions').get_by_role('button',name='Настройки' if locale=='ru' else 'Settings',exact=True)
                             settings_button.click();expect(pane.locator('.rf-service>.rf-server-top')).to_be_visible();settings_button.click();expect(pane.locator('.rf-service>.rf-server-top')).to_be_hidden()
-                            page.screenshot(path=str(work/f'workspace-compact-{locale}.png'),full_page=True)
-                            page.set_viewport_size({'width':390,'height':844});assert nav.evaluate('(e)=>e.scrollWidth<=e.clientWidth+2'), 'icon tab overflow'
+                             for shot_width,shot_height,shot_name in ((1920,1080,'1920x1080'),(2560,1440,'2560x1440'),(1366,768,'1366x768'),(390,844,'mobile')):
+                                 page.set_viewport_size({'width':shot_width,'height':shot_height});assert pane.evaluate('(x)=>x.scrollWidth<=x.clientWidth+2'), 'H4C horizontal overflow '+shot_name
+                                 page.screenshot(path=str(work/f'h4c-after-{shot_name}-{locale}.png'),full_page=True)
+                             page.set_viewport_size({'width':1280,'height':900});assert nav.evaluate('(e)=>e.scrollWidth<=e.clientWidth+2'), 'icon tab overflow'
                             page.set_viewport_size({'width':1280,'height':900})
                             nav.get_by_role('button',name='Обзор' if locale=='ru' else 'Overview',exact=True).click();expect(backup).to_be_hidden();expect(nas.locator('.rf-tool-pane:visible')).to_have_count(0)
                             nav.get_by_role('button',name='Резервное копирование' if locale=='ru' else 'Backup Center',exact=True).click();expect(backup).to_be_visible();expect(nas.locator('.rf-metrics')).to_have_count(0)

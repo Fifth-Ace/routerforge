@@ -60,7 +60,8 @@
   $: blocked=!edited&&(platformError(task.error)||failedHosts.length>0&&state!=='cancelled');
   $: stage=status?.phase||'idle';
   $: showState=problem?'offline':operationError?'failed':pending?'submitting':state;
-  $: actions=actionsFor(status,state,blocked,edited).filter(a=>labels[a]);
+  $: cleanupAccepted=!!(status?.cleanupAccepted||status?.cleanup?.verified||summary.cleanupAccepted||summary.cleanup?.verified||summary.cleanup?.state==='complete'||summary.cleanupState==='complete');
+  $: actions=actionsFor(status,state,blocked,edited).filter(a=>labels[a]&&!(a==='cleanup'&&cleanupAccepted));
   $: if (!actions.includes('cleanup')) cleanupConfirm=false;
   $: title={
     deferred:tr('Данные подготовлены · запуск отложен','Data staged · activation deferred'),
@@ -109,7 +110,7 @@
     {id:'recovery',title:tr('Повторы и восстановление','Retries and recovery'),items:timeline.filter(step=>!['inventory','initial','prepare','ready','final','resume-source','publish','deferred','start','retry','done','returned','returning','recovering','undo','cancelled'].includes(step.phase))}
   ].filter(group=>group.items.length);
   $: diskPercent=summary.disk?.total>0?Math.min(100,Math.max(0,(summary.disk.used??(summary.disk.total-summary.disk.free))*100/summary.disk.total)):null;
-  $: cleanupComplete=!edited&&stage==='done'&&(summary.cleanup?.state==='complete'||summary.cleanupState==='complete'||(summary.reclaimable!=null&&summary.disk?.staging===0&&summary.disk?.temporary===0));
+  $: cleanupComplete=!edited&&!status?.active&&(cleanupAccepted||stage==='done'&&(summary.reclaimable!=null&&summary.disk?.staging===0&&summary.disk?.temporary===0));
   $: dnsState=summary.dns?.state||'manual';
   function stamp(at,lang){
     return at?new Date(at*1000).toLocaleTimeString(lang,{hour12:false}):'—';
@@ -321,7 +322,7 @@
     <button class="button" type="button" data-refresh disabled={busy} onclick={()=>update()}>{tr('Обновить','Refresh')}</button>
   </div>
   {#if status}
-    <article class="card hero" class:good={['connected','ready','success','returned'].includes(showState)} class:bad={showState==='failed'} class:warn={['paused','partial','offline','deferred'].includes(showState)}>
+    {#if !hasReport}<article class="card hero" class:good={['connected','ready','success','returned'].includes(showState)} class:bad={showState==='failed'} class:warn={['paused','partial','offline','deferred'].includes(showState)}>
       <div class="line">
         <h3 role="status"><i aria-hidden="true"></i>{title[showState]}</h3>
         {#if !edited&&task.op}<span class="time">{tr('Задание','Task')} · {duration(status.elapsed)}</span>{/if}
@@ -422,7 +423,7 @@
           <small>{tr('После успешной очистки учёт места обновляется автоматически. Повторный запуск удаляет только оставшиеся данные.','Disk accounting is refreshed after cleanup. A retry removes only remaining data.')}</small>
         </div>
       {/if}
-    </article>
+    </article>{/if}
     {#if !locked&&!status.active}
       <div class="card setup">
         <div class="line"><b>{tr('Подключение','Connection')}</b>
@@ -502,20 +503,20 @@
         </div>
       </div>
     {/if}
-    {#if !edited && summary.totalSeconds!=null}
+    {#if !hasReport&&!edited && summary.totalSeconds!=null}
       <article class="card clocks">
         <div><small>{tr('Общее время','Total elapsed')}</small><strong>{duration(summary.totalSeconds)}</strong></div>
         <div><small>{tr('Простой при переключении','Cutover downtime')}</small><strong>{duration(summary.downtimeSeconds)}</strong></div>
       </article>
     {/if}
-    {#if !edited&&(summary.planned!=null||summary.transferred!=null||summary.disk?.free!=null||summary.free!=null||status.workSeconds>0)}
+    {#if !hasReport&&!edited&&(summary.planned!=null||summary.transferred!=null||summary.disk?.free!=null||summary.free!=null||status.workSeconds>0)}
       <div class="metrics">
           {#each [[tr('К переносу','Planned'),bytes(summary.planned,locale)],[tr('Передано за все проходы','All sync passes'),bytes(summary.transferred,locale)],[tr('Свободно на назначении','Destination free'),bytes(summary.disk?.free??summary.free??hosts.destination?.free,locale)],[tr('Время работы','Active time'),duration(status.workSeconds)]] as metric}
           <div class="card"><small>{metric[0]}</small><strong>{metric[1]}</strong></div>
         {/each}
       </div>
     {/if}
-    {#if !edited&&summary.disk}
+    {#if !hasReport&&!edited&&summary.disk}
       <article class="card disk-accounting" data-testid="migration-disk-accounting">
         <strong>{tr('Учёт места на назначении','Destination disk accounting')}</strong>
         <div class="metrics">
@@ -568,6 +569,7 @@
       <div class="warning">{tr('Не удалось обновить инвентаризацию назначения','Destination inventory refresh failed')}</div>
     {/if}
     {#if hosts.source||hosts.destination}
+      <details class="card inventory-details"><summary>{tr('Инвентаризация источника и назначения','Source and destination inventory')}</summary>
       <div class="pair">
         {#each ['source','destination'] as side}
           {@const h=hosts[side]}
@@ -596,6 +598,7 @@
           {/if}
         {/each}
       </div>
+      </details>
     {/if}
     {#each (edited?[]:summary.verificationIssues||[]) as issue}
       <div class="warning">{issue}</div>
@@ -609,8 +612,8 @@
       </details>
     {/if}
     {#if timeline.length}
-      <article class="card timeline" data-testid="migration-stage-groups">
-        <div class="line"><b>{tr('Этапы операции','Operation stages')}</b><small>{timeline.length} · {tr('сгруппировано','grouped')}</small></div>
+      <details class="card timeline" data-testid="migration-stage-groups">
+        <summary>{tr('Этапы операции','Operation stages')} · {timeline.length} · {tr('сгруппировано','grouped')}</summary>
         <div class="stage-groups">
           {#each stageGroups as group}
             <section class="stage-group" data-stage-group={group.id}>
@@ -625,7 +628,7 @@
             </section>
           {/each}
         </div>
-      </article>
+      </details>
     {/if}
     {#if logText}
       <details class="card log">
@@ -698,6 +701,16 @@
   .log .line{margin:8px 0}
   @media(max-width:850px){.metrics,.compact-metrics,.stage-groups{grid-template-columns:repeat(2,minmax(0,1fr))}.pair,.checks{grid-template-columns:minmax(0,1fr)}}
   @media(max-width:560px){.fields,.counts{grid-template-columns:minmax(0,1fr)}.card{padding:10px}.rf-actions button{width:100%;white-space:normal;height:auto}.route{gap:4px}}
+  .migration{width:100%;min-width:0;display:grid;gap:10px;}
+  .migration>.rf-card-head{margin:0;}
+  .migration .card{min-width:0;}
+  .migration details.card>summary,.migration .inventory-details>summary{cursor:pointer;}
+  .migration .inventory-details{padding:10px;}
+  .migration .inventory-details>.pair{margin-top:10px;}
+  .migration .timeline{padding:10px;}
+  .migration .timeline>.stage-groups{margin-top:10px;}
+  .migration .cleanup-progress{border-color:color-mix(in srgb,var(--rf-accent,#3985ce) 45%,var(--edge,#29313a));}
+  @media(max-width:700px){.compact-metrics,.compact-statuses{grid-template-columns:repeat(2,minmax(0,1fr));}.compact-route{gap:5px;}.migration .rf-card-head{align-items:flex-start;}}
 </style>
 
 

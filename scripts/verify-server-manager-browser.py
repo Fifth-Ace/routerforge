@@ -647,7 +647,7 @@ def browser_test(build, chrome, work, module_build=None):
                         model['mode']='ready';refresh.click();expect(pane.get_by_role('heading',name='Fixture NAS')).to_be_visible(timeout=15000)
                         assert len(model['mutations'])==start_mutations,model['mutations']
                         expect(pane.locator('.rf-module-header')).to_have_count(0)
-                        module_root=pane.locator('[data-testid="module-ui-loaded"]')
+                        module_root=page.get_by_test_id('module-ui-loaded')
                         expect(module_root).to_be_visible()
                         assert module_root.evaluate("x=>{const s=getComputedStyle(x),p=x.parentElement;return s.maxWidth==='none'&&p&&x.clientWidth>=p.clientWidth-2;}"), 'H4C module root must fill Core content without a local max-width'
                         view_mode=pane.get_by_test_id('server-list-mode');expect(view_mode).to_be_visible()

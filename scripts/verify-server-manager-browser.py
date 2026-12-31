@@ -680,6 +680,11 @@ def browser_test(build, chrome, work, module_build=None):
                         assert nas.locator('.rf-gauge-fill').first.evaluate("x=>parseFloat(x.getAttribute('stroke-dasharray'))>0 && getComputedStyle(x).stroke!=='none'")
                         assert pane.locator('.rf-service').bounding_box()['height'] < 90
                         page.screenshot(path=str(work/f'dashboard-cards-{locale}.png'),full_page=True)
+                        pane.get_by_test_id('server-list-mode').get_by_role('button',name='Таблица' if locale=='ru' else 'Table',exact=True).click()
+                        expect(pane.get_by_test_id('server-table-view')).to_be_visible()
+                        page.screenshot(path=str(work/f'h4e-servers-table-{locale}.png'),full_page=True)
+                        pane.get_by_test_id('server-list-mode').get_by_role('button',name='Карточки' if locale=='ru' else 'Cards',exact=True).click()
+                        expect(pane.get_by_test_id('server-card-view')).to_be_visible()
                         nas.get_by_role('button',name='Подробнее' if locale=='ru' else 'Details',exact=True).click()
                         expect(nas).to_have_class(re.compile(r'\brf-device-detail\b'))
                         expect(pane.locator('.rf-overview')).to_have_count(0)

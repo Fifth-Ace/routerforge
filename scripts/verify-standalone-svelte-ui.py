@@ -17,7 +17,7 @@ BASE_CSS = {
     'crowdsec-manager': '12adf3b30250459065db78d9f179ff7bcf9a0441',
     'network-tools': '497a7508535ca30acb40779f70cf166f880daebd',
     'antiscan-manager': '38a78616536d050a886c2c1750254ed976bb1e3d',
-    'server-manager': '52ed39dcdf620fa84e6fffa7c0a89ed901c53d1d',
+    'server-manager': 'a96dcd1d552a44ba1d0fbcb35ed78de9fe529cbf',
 }
 
 class Links(HTMLParser):

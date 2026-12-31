@@ -69,7 +69,8 @@ def verify_source(module: str, root: Path) -> None:
     if 'id="app"' not in html or 'app.js' in html:
         raise ValueError(f'SVELTE_HTML_CONTRACT_FAIL: {module}')
     if module == 'server-manager':
-        valid_source = len(source) > 1000 and 'ServerHub' in source and 'onMount' in source and "from './ServerManager.svelte'" in source
+        manager_source = (front / 'ServerManager.svelte').read_text(encoding='utf-8') if (front / 'ServerManager.svelte').is_file() else ''
+        valid_source = len(source) > 500 and len(manager_source) > 10000 and 'ServerHub' in source and 'onMount' in source and "from './ServerManager.svelte'" in source
         if 'ServerManagerLegacy.svelte' in source or '../../../components/core/frontend/src/routes/server-hub' in source:
             raise ValueError('SERVER_MANAGER_LEGACY_ROUTE_IMPORT')
         if not (front / 'ServerManager.svelte').is_file():

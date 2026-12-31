@@ -350,7 +350,7 @@ def browser_test(build, chrome, work, module_build=None):
                     state=model.get('mig_state','idle')
                     locked=state not in ('idle','timeout','connected','cancelled')
                     phase=dict(timeout='idle',connected='idle',blocked='inventory',running='initial',paused='initial',success='done',partial='done').get(state,state)
-                    actions=dict(blocked=['check','cancel','resume'],running=['pause','stop'],paused=['resume','stop'],ready=['start','cancel'],partial=['retry','return'],success=['return']).get(state,['check','prepare'])
+                    actions=dict(blocked=['check','cancel','resume'],running=['pause','stop'],paused=['resume','stop'],ready=['start','cancel'],partial=['retry','return'],success=['return','finalize']).get(state,['check','prepare'])
                     task=dict(streaming=True,run='d'*32,op='check' if not locked else 'prepare',connected=state=='connected')
                     if model.get('mig_request_id'):task['requestId']=model['mig_request_id']
                     if state=='timeout':task.update(error='MIGRATION_SSH_TIMEOUT')
@@ -373,9 +373,14 @@ def browser_test(build, chrome, work, module_build=None):
                         stats=dict(mode='transfer',workers=4,selected=4,percent=43,bytes=1000,total=2325,speed='2.4MB/s',average=1234567,files=17,processed=32,entries=51,eta=73,lastActivity=1700000000)
                         data.update(transfer=stats,events=[dict(stats,at=1700000000)],sourceState='unchanged',destinationState='staging')
                         if model.get('sync_mode'):data['transfer']=dict(mode=model['sync_mode'],age=32)
-                    if state not in ('timeout','blocked','component'):data.update(outcome=state)
+                    if state=='finalized':
+                        data=dict(adaptive=True,speed='auto',defer=True,supported=dict(versions=['24.04','26.04']),id=None,phase='idle',active=False,actions=['check','prepare'],mode='ssh',host='',user='root',port=22,source='',sourceState='unchanged',destinationState='unchanged',elapsed=0,task={},summary={},steps=[],log=[],outcome='idle',finalized=True,history=[dict(id='b'*32,source='source.test',destination='Fixture NAS',endedAt=1700000100,duration=42,dataBytes=2048,result='accepted',summary=dict(verification='passed'),finalization=dict(applicationsConfirmed=True,sshConfirmed=True,dnsState='deferred',cleanupChoice='keep'),report='fixture final migration report')])
+                    elif state not in ('timeout','blocked','component'):data.update(outcome=state)
                 elif action.startswith('migration-'):
-                    if action in ('migration-stop','migration-pause'):assert a==dict(action=action,id='b'*32,run='d'*32)
+                    if action=='migration-finalize':
+                        assert a['id']=='b'*32 and a['applicationsConfirmed'] and a['sshConfirmed'] and a['dnsState']=='deferred' and a['cleanupChoice']=='keep',a
+                        model['mig_state']=model['mig_next'];data={'finalized':True}
+                    elif action in ('migration-stop','migration-pause'):assert a==dict(action=action,id='b'*32,run='d'*32)
                     else:
                         assert a['host']=='source.test' and a['password']=='sample-credential'
                         ident=a['requestId'];assert len(ident)==32 and all(ch in 'abcdef0123456789' for ch in ident)
@@ -383,8 +388,9 @@ def browser_test(build, chrome, work, module_build=None):
                     if action in ('migration-resume','migration-prepare','migration-start','migration-retry'):
                         assert a['defer'] is True
                         model['mig_speed']=a['speed']
-                    assert action=='migration-'+model['mig_action']
-                    model['mig_state']=model['mig_next'];data={'running':True}
+                    if action!='migration-finalize':
+                        assert action=='migration-'+model['mig_action']
+                        model['mig_state']=model['mig_next'];data={'running':True}
                     if model.pop('mig_drop_reply',False):
                         r.fulfill(status=200,content_type='application/json',body=json.dumps({'ok':False,'uncertain':True,'error':'RFS_MANAGEMENT_OUTCOME_UNKNOWN'}));return
                 elif action=='capabilities':
@@ -1322,7 +1328,8 @@ def browser_test(build, chrome, work, module_build=None):
                             # H4C migration view is a single replacement layout, not a second card stack over the legacy page.
                             for selector in ('.operation-head','.route-diagram','.metric-grid','.summary-pair .disk-card','.summary-pair .verification-card','.dns-panel','.action-panel','.technical-details'):
                                 expect(migration.locator(selector)).to_have_count(1)
-                            expect(migration.locator('.summary-pair > .card')).to_have_count(2)
+                             expect(migration.locator('.summary-pair .card')).to_have_count(2)
+                             expect(migration.locator('.summary-pair > .summary-column')).to_have_count(1)
                             assert migration.locator('.hero,.compact-disk,.compact-statuses').count()==0, 'legacy migration layout still mounted'
                             expect(migration.locator('[data-dns-state]')).to_have_count(1)
                             def mig_expect(state):
@@ -1423,6 +1430,21 @@ def browser_test(build, chrome, work, module_build=None):
                                 page.reload(wait_until='domcontentloaded');mig_expect('success')
                                 expect(migration.locator('[data-testid="migration-compact-summary"]')).to_contain_text('Миграция завершена' if locale=='ru' else 'Migration complete')
                                 expect(migration.locator('.hero')).to_have_count(0)
+                                 # H4F: explicit manual acceptance closes the
+                                 # slot and exposes the durable report history.
+                                 expect(migration.locator('[data-migration-action=finalize]')).to_be_visible()
+                                 migration.locator('[data-migration-action=finalize]').click()
+                                 dialog=migration.get_by_test_id('migration-finalize-dialog');expect(dialog).to_be_visible()
+                                 dialog.get_by_label('Приложения и сервисы проверены вручную' if locale=='ru' else 'Applications and services checked manually',exact=True).check()
+                                 dialog.get_by_label('SSH назначения проверен вручную' if locale=='ru' else 'Destination SSH checked manually',exact=True).check()
+                                 dialog.get_by_role('button',name='Подтвердить и закрыть' if locale=='ru' else 'Confirm and close',exact=True).click()
+                                 expect(migration.get_by_test_id('migration-history')).to_be_visible(timeout=15000)
+                                 expect(migration.get_by_test_id('migration-history')).to_contain_text('fixture final migration report')
+                                 page.screenshot(path=str(work/f'h4f-migration-history-{locale}.png'),full_page=True)
+                                 migration.get_by_test_id('new-migration').click()
+                                 expect(migration.locator('[data-migration-action=check]')).to_be_visible()
+                                 expect(migration.get_by_test_id('migration-history')).to_have_count(0)
+                                 page.screenshot(path=str(work/f'h4f-migration-new-{locale}.png'),full_page=True)
                                 print(f'MIG-UI lifecycle PASS locale={locale} width={mig_width}',flush=True)
                                 model['mig_state']='idle';page.reload(wait_until='domcontentloaded');mig_expect('idle')
                             page.set_viewport_size(dict(width=1280,height=900))

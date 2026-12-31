@@ -649,7 +649,7 @@ def browser_test(build, chrome, work, module_build=None):
                         expect(pane.locator('.rf-module-header')).to_have_count(0)
                         module_root=pane.locator('[data-testid="module-ui-loaded"]')
                         expect(module_root).to_be_visible()
-                        assert module_root.evaluate("x=>{const s=getComputedStyle(x);return s.width==='100%'&&s.maxWidth==='none';}"), 'H4C module root must fill Core content without a local max-width'
+                        assert module_root.evaluate("x=>{const s=getComputedStyle(x),p=x.parentElement;return s.maxWidth==='none'&&p&&x.clientWidth>=p.clientWidth-2;}"), 'H4C module root must fill Core content without a local max-width'
                         view_mode=pane.get_by_test_id('server-list-mode');expect(view_mode).to_be_visible()
                         view_mode.get_by_role('button',name='Таблица' if locale=='ru' else 'Table',exact=True).click();expect(pane.get_by_test_id('server-table-view')).to_be_visible();expect(pane.get_by_test_id('server-card-view')).to_have_count(0)
                         page.reload(wait_until='domcontentloaded');expect(pane.get_by_test_id('server-table-view')).to_be_visible()

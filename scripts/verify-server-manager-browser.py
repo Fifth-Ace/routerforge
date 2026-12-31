@@ -1328,8 +1328,8 @@ def browser_test(build, chrome, work, module_build=None):
                             # H4C migration view is a single replacement layout, not a second card stack over the legacy page.
                             for selector in ('.operation-head','.route-diagram','.metric-grid','.summary-pair .disk-card','.summary-pair .verification-card','.dns-panel','.action-panel','.technical-details'):
                                 expect(migration.locator(selector)).to_have_count(1)
-                             expect(migration.locator('.summary-pair .card')).to_have_count(2)
-                             expect(migration.locator('.summary-pair > .summary-column')).to_have_count(1)
+                            expect(migration.locator('.summary-pair .card')).to_have_count(2)
+                            expect(migration.locator('.summary-pair > .summary-column')).to_have_count(1)
                             assert migration.locator('.hero,.compact-disk,.compact-statuses').count()==0, 'legacy migration layout still mounted'
                             expect(migration.locator('[data-dns-state]')).to_have_count(1)
                             def mig_expect(state):

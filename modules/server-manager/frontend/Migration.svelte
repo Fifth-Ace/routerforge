@@ -317,7 +317,7 @@
         <div>{tr('Допустимые платформы','Eligible platforms')} · Ubuntu {status.supported?.versions?.join(' / ')||status.supported?.version||'24.04'} x86_64</div>
       </div>
     {/if}
-    {#if !edited&&!operationError&&!problem&&(task.error||task.cleanup)&&showState!=='paused'}
+    {#if !edited&&!operationError&&!problem&&!blocked&&(task.error||task.cleanup)&&showState!=='paused'}
       <div role="alert" class="issue"><strong>{phases[failedStep]||labels[failedStep]||labels[task.op]||''}</strong>
         {#if task.error}<div>{message(task.error)}</div>{/if}{#if task.cleanup}<div>{message(task.cleanup)}</div>{/if}
       </div>

@@ -1307,6 +1307,12 @@ def browser_test(build, chrome, work, module_build=None):
                             expect(migration.get_by_role('alert')).to_contain_text('Migration API')
                             refresh=migration.locator('[data-refresh]')
                             refresh.click()
+                            # H4C migration view is a single replacement layout, not a second card stack over the legacy page.
+                            for selector in ('.operation-head','.route-diagram','.metric-grid','.summary-pair .disk-card','.summary-pair .verification-card','.dns-panel','.action-panel','.technical-details'):
+                                expect(migration.locator(selector)).to_have_count(1)
+                            expect(migration.locator('.summary-pair > .card')).to_have_count(2)
+                            assert migration.locator('.hero,.compact-disk,.compact-statuses').count()==0, 'legacy migration layout still mounted'
+                            expect(migration.locator('[data-dns-state]')).to_have_count(1)
                             def mig_expect(state):
                                 expect(migration).to_have_attribute('data-outcome',state)
                                 if state!='ready':expect(migration.locator('[data-migration-action=start]')).to_have_count(0)
@@ -1390,6 +1396,11 @@ def browser_test(build, chrome, work, module_build=None):
                                 mig_action('retry','running')
                                 model['mig_state']='success';refresh.click();mig_expect('success')
                                 expect(migration.locator('.report')).to_contain_text('192.0.2.2')
+                                # Capture the actual new migration report, not another workspace tab.
+                                for shot_width,shot_height,shot_name in ((1920,1080,'1920x1080'),(2560,1440,'2560x1440'),(1366,768,'1366x768'),(390,844,'mobile')):
+                                    page.set_viewport_size({'width':shot_width,'height':shot_height})
+                                    assert migration.evaluate('(x)=>x.scrollWidth<=x.clientWidth+2'), 'migration horizontal overflow '+shot_name
+                                    page.screenshot(path=str(work/f'h4c-migration-after-{shot_name}-{locale}.png'),full_page=True)
                                 page.reload(wait_until='domcontentloaded');mig_expect('success')
                                 expect(migration.locator('[data-testid="migration-compact-summary"]')).to_contain_text('Миграция завершена' if locale=='ru' else 'Migration complete')
                                 expect(migration.locator('.hero')).to_have_count(0)

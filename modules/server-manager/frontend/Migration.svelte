@@ -286,431 +286,184 @@
   onDestroy(()=>{closed=true;clearTimeout(timer);controller.abort();secret='';});
 </script>
 
-<section class="migration" data-testid="migration-panel" data-outcome={showState} aria-label={tr('Миграция','Migration')}>
+<section class="migration migration-v2" data-testid="migration-panel" data-outcome={showState} aria-label={tr('Миграция','Migration')}>
+  <header class="operation-head" data-testid="migration-compact-summary">
+    <div class="operation-title">
+      <small class="eyebrow">{tr('Миграция сервера','Server migration')}{#if status?.id} · {status.id.slice(0,8)}{/if}</small>
+      <h2>{status?title[showState]||phases[stage]||tr('Состояние операции','Operation status'):tr('Состояние операции','Operation status')}</h2>
+      <p>{status?(instructions[showState]||phases[stage]||tr('Состояние получено от RFS.','State received from RFS.')):tr('Получаем состояние операции от RFS.','Loading operation state from RFS.')}</p>
+    </div>
+    <div class="operation-head-actions">
+      {#if status}<span class="state-chip" data-state={showState}>{status.active?tr('Выполняется','Running'):tr('Подтверждено','Confirmed')}</span>{/if}
+      <button class="button" type="button" data-refresh disabled={busy} onclick={()=>update()}>{tr('Обновить','Refresh')}</button>
+    </div>
+  </header>
+
   {#if status}
-    <article class="compact-summary" data-testid="migration-compact-summary">
-      <div class="compact-summary-head">
-        <div><small>{tr('Перенос','Migration')}</small><h2>{title[showState]}</h2></div>
-        <span class="summary-state" data-state={showState}>{status.active?tr('Выполняется','Running'):tr('Состояние подтверждено','State confirmed')}</span>
-      </div>
-      {#if endpointName||destinationName}
-        <div class="compact-route" aria-label={tr('Источник и назначение','Source and destination')}>
-          <span><small>{sides.source}</small><strong>{endpointName||'—'}</strong></span><b aria-hidden="true">→</b><span><small>{sides.destination}</small><strong>{destinationName||'—'}</strong></span>
-        </div>
-      {/if}
-      <div class="compact-metrics">
-        <div><small>{tr('К переносу','Planned')}</small><strong>{bytes(summary.planned,locale)}</strong></div>
-        <div><small>{tr('Передано','Transferred')}</small><strong>{bytes(summary.transferred,locale)}</strong></div>
-        <div><small>{tr('Свободно','Free')}</small><strong>{bytes(summary.disk?.free??summary.free??hosts.destination?.free,locale)}</strong></div>
-        <div><small>{tr('Время','Elapsed')}</small><strong>{duration(summary.totalSeconds??status.elapsed)}</strong></div>
-      </div>
-      {#if summary.disk}
-        <div class="compact-disk" data-testid="migration-disk-summary">
-          <div class="line"><strong>{tr('Место на назначении','Destination disk')}</strong><span>{diskPercent!=null?Math.round(diskPercent)+'% · ':''}{bytes(summary.disk.free,locale)} {tr('свободно','free')}</span></div>
-          {#if diskPercent!=null}<div class="disk-track" role="progressbar" aria-valuenow={Math.round(diskPercent)} aria-valuemin="0" aria-valuemax="100"><span style={`width:${diskPercent}%`}></span></div>{/if}
-          <small>{tr('Пиковая оценка','Estimated peak')} · {bytes(summary.disk.estimatedPeak,locale)}{summary.disk.reclaimable!=null?' · '+tr('можно освободить','reclaimable')+' · '+bytes(summary.disk.reclaimable,locale):''}</small>
-        </div>
-      {/if}
-      <div class="compact-statuses">
-        <span data-dns-state={dnsState}><b>{tr('DNS','DNS')}</b> · {dnsState==='switched'?tr('Переключён','Switched'):tr('Не переключался автоматически','Manual cutover')}</span>
-        <span><b>{tr('Очистка','Cleanup')}</b> · {cleanupComplete?tr('Завершена','Complete'):summary.disk?.reclaimable!=null?tr('Доступна после приёмки','Available after acceptance'):tr('Не требуется сейчас','Not required now')}</span>
-      </div>
-    </article>
+    <div class="operation-progress" role="status">
+      <span class:active={status.active||pending} class="progress-dot" aria-hidden="true"></span>
+      <strong>{status.active&&lastEvent&&task.op!=='check'?(phases[lastEvent.operation]||activeName)+' '+lastEvent.detail:activeName||phases[stage]||'—'}</strong>
+      {#if !edited&&task.op}<small>{tr('Задание','Task')} · {duration(status.elapsed)}</small>{/if}
+      {#if lastEvent}<small>{tr('Последнее событие','Last event')} · {stamp(lastEvent.at,locale)}</small>{/if}
+      {#if awaiting}<small>{tr('Ответ потерян, проверяем состояние задания','Response lost; checking job state')}</small>{/if}
+    </div>
   {/if}
-  <div class="rf-card-head">
-    <strong>{tr('Миграция сервера','Server migration')}</strong>
-    <button class="button" type="button" data-refresh disabled={busy} onclick={()=>update()}>{tr('Обновить','Refresh')}</button>
-  </div>
+
+  {#if problem}<div role="alert" class="issue">{errorText(problem)}</div>{/if}
   {#if status}
-    {#if !hasReport}<article class="card hero" class:good={['connected','ready','success','returned'].includes(showState)} class:bad={showState==='failed'} class:warn={['paused','partial','offline','deferred'].includes(showState)}>
-      <div class="line">
-        <h3 role="status"><i aria-hidden="true"></i>{title[showState]}</h3>
-        {#if !edited&&task.op}<span class="time">{tr('Задание','Task')} · {duration(status.elapsed)}</span>{/if}
-      </div>
-      {#if showState==='running'||showState==='submitting'}
-        {#if endpointName&&destinationName&&!edited}
-          <b>{endpointName} → {destinationName}</b>
-        {/if}
-        <strong>{status.active&&lastEvent&&task.op!=='check'?(phases[lastEvent.operation]||activeName)+' '+lastEvent.detail:activeName}</strong>
-        {#if lastEvent}<small>{tr('Последнее событие','Last event')} · {stamp(lastEvent.at,locale)}</small>{/if}
-      {:else if blocked&&!operationError}
-        <div role="alert" class="issue">
-          <strong>{tr('Несовместимая платформа','Unsupported platform')}</strong>
-          {#each failedHosts as side}
-            <div>{sides[side]} · {hosts[side].os||'—'} {hosts[side].version||''} · {hosts[side].arch||'—'}</div>
-          {:else}
-            <div>{tr('Старое задание не сохранило данные серверов. Проверь обе платформы.','The previous job has no host details. Check both platforms.')}</div>
-          {/each}
-          <div>{tr('Допустимые платформы','Eligible platforms')} · Ubuntu {status.supported?.versions?.join(' / ')||status.supported?.version||'24.04'} x86_64</div>
-        </div>
-      {:else}
-        {#if !edited&&!operationError&&!problem&&(task.error||task.cleanup)&&showState!=='paused'}
-          <div role="alert" class="issue"><strong>{phases[failedStep]||labels[failedStep]||labels[task.op]||''}</strong>
-            {#if task.error}<div>{message(task.error)}</div>{/if}
-            {#if task.cleanup}<div>{message(task.cleanup)}</div>{/if}
-          </div>
-        {/if}
-        {#if instructions[showState]}<small>{instructions[showState]}</small>{/if}
-      {/if}
-      {#if operationError}<div class="issue" role="alert">{errorText(operationError)}</div>{/if}
-      {#if awaiting}<p role="status">{tr('Ответ потерян. Проверяем состояние задания на сервере.','Response lost. Checking the job on the server.')}</p>{/if}
-      {#if !edited&&(locked||endpointName)&&!problem}
-        <div class="route">
-          {#each ['source','destination'] as side}
-            {@const sourceSide=side==='source'}
-            {@const runtime=sourceSide?status.sourceState:status.destinationState}
-            {#if !sourceSide}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-6-6 6 6-6 6"/></svg>{/if}
-            <div>
-              <small>{sides[side]}</small><b>{sourceSide?endpointName||'—':destinationName}</b>
-              <span class:positive={['restored','verified'].includes(runtime)}>{phases[runtime]||'—'}</span>
-            </div>
-          {/each}
-        </div>
-      {/if}
-      {#if !edited&&summary.cloneReplacements?.length}
-        <div>{tr('Замены пакетов','Package replacements')} · {summary.cloneReplacements.join(', ')}</div>
-      {/if}
-      {#if !edited&&summary.repositoryWarnings?.length}
-        <div class="warning">{tr('Проверь выпуск репозитория','Check repository suite')} · {summary.repositoryWarnings.join(', ')}</div>
-      {/if}
-      {#if apt}
-        <section data-apt class="apt">
-          <strong>{apt.phase==='repositories'?tr('Подготовка репозиториев','Preparing repositories'):apt.phase==='resolve'?tr('Разрешение зависимостей','Resolving dependencies'):tr('Зависимости APT','APT dependencies')}</strong>
-          {#if apt.available!=null}<span>{tr('Доступно пакетов','Available packages')} · {apt.available}</span>{/if}
-          {#if apt.replacements?.length}<div>{tr('Замены','Replacements')} · {apt.replacements.join(', ')}</div>{/if}
-          {#if apt.missing?.length}<div class="issue">{tr('Нерешённые зависимости','Unresolved dependencies')} · {apt.missing.join(', ')}</div>{/if}
-          {#if apt.failed}<div class="issue">{apt.failed==='update'?tr('Не удалось обновить индексы APT','APT index update failed'):tr('Конфликт зависимостей при проверке APT','APT simulation conflict')}</div>{/if}
-          {#if apt.warnings?.length}<div class="warning">{tr('Предупреждения','Warnings')} · {apt.warnings.join(', ')}</div>{/if}
-        </section>
-      {/if}
-      {#if transfer}
-        <div class="transfer" data-testid="sync-live">
-          <div class="line"><strong>{modes[transfer.mode]||tr('Текущая синхронизация','Current sync')}</strong>
-            {#if transfer.workers!=null}<span data-workers>{tr('Потоки','Workers')} · {transfer.workers}{transfer.selected?' / '+transfer.selected:''}</span>{/if}
-            {#if transfer.percent!=null}<b>{transfer.percent}%</b>{/if}
-          </div>
-          {#if transfer.percent!=null}
-            <progress aria-label={tr('Текущая синхронизация','Current sync')} max="100" value={transfer.percent}></progress>
-          {/if}
-          <div class="line">
-            <strong>{bytes(transfer.bytes,locale)}{transfer.total!=null?' / '+bytes(transfer.total,locale):''}</strong>
-            <span>{tr('Осталось','ETA')} · {duration(transfer.eta)}</span>
-          </div>
-          <div class="rates">
-            <div><small>{tr('Сейчас','Current')}</small><strong>{state==='paused'?'—':transfer.current!=null?bytes(transfer.current,locale)+tr('/с','/s'):transfer.speed||'—'}</strong></div>
-            <div><small>{tr('В среднем','Average')}</small><strong>{transfer.average!=null?bytes(transfer.average,locale)+tr('/с','/s'):'—'}</strong></div>
-            <div><small>{tr('Передано файлов','Files transferred')}</small><strong>{transfer.files??'—'}</strong></div>
-            <div><small>{tr('Последняя активность','Last activity')}</small><strong>{stamp(transfer.lastActivity,locale)}</strong></div>
-          </div>
-          {#if transfer.processed!=null}<small>{tr('Обработано записей','Entries processed')} · {transfer.processed} / {transfer.entries}</small>{/if}
-          {#if transfer.mode==='idle'}<small>{tr('Нет новых данных rsync','No new rsync data')} · {duration(transfer.age)}</small>{/if}
-          {#if stage==='final'}<small>{tr('При паузе источник будет запущен снова. Потребуется повторная финальная проверка.','Pausing restarts the source. Final verification must run again.')}</small>{/if}
-        </div>
-      {/if}
-      {#if cleanupProgress}
-        <div class="transfer cleanup-progress" data-testid="cleanup-progress">
-          <div class="line"><strong>{tr('Очистка временных данных','Temporary data cleanup')}</strong><span>{cleanupStages[cleanupProgress.stage]||cleanupProgress.stage||'—'}</span></div>
-          {#if cleanupPercent!=null}<progress aria-label={tr('Прогресс очистки','Cleanup progress')} max="100" value={cleanupPercent}></progress>{:else}<progress aria-label={tr('Прогресс очистки','Cleanup progress')}></progress>{/if}
-          <div class="line"><strong>{bytes(cleanupProgress.removedBytes,locale)} / {bytes(cleanupProgress.totalBytes,locale)}</strong><span>{cleanupPercent!=null?Math.round(cleanupPercent)+'%':tr('Измерение','Measuring')}</span></div>
-          <div class="rates">
-            <div><small>{tr('Освобождено','Freed')}</small><strong>{bytes(cleanupProgress.removedBytes,locale)}</strong></div>
-            <div><small>{tr('Осталось удалить','Remaining')}</small><strong>{bytes(cleanupProgress.remainingBytes,locale)}</strong></div>
-            <div><small>{tr('Свободно сейчас','Free now')}</small><strong>{bytes(summary.disk?.free,locale)}</strong></div>
-            <div><small>{tr('Последний объект','Last item')}</small><strong>{cleanupProgress.current||'—'}</strong></div>
-            <div><small>{tr('Последняя активность','Last activity')}</small><strong>{stamp(cleanupProgress.lastActivity,locale)}</strong></div>
-          </div>
-          {#if cleanupProgress.error}<div class="issue">{cleanupProgress.error}</div>{/if}
-          <small>{tr('После успешной очистки учёт места обновляется автоматически. Повторный запуск удаляет только оставшиеся данные.','Disk accounting is refreshed after cleanup. A retry removes only remaining data.')}</small>
-        </div>
-      {/if}
-    </article>{/if}
-    {#if !locked&&!status.active}
-      <div class="card setup">
-        <div class="line"><b>{tr('Подключение','Connection')}</b>
-          <div class="switch" aria-label={tr('Способ подключения','Connection method')} role="group">
-            {#each ['ssh','token'] as method}
-              <button type="button" disabled={busy} aria-pressed={mode===method} onclick={()=>{if(mode!==method){changePeer();source='';mode=method;}}}>{method==='ssh'?'SSH':'RFS Token'}</button>
-            {/each}
-          </div>
-        </div>
-        <div class="fields">
-          {#if mode==='token'}
-            <label>{sides.source}<select data-source bind:value={source} disabled={busy} onchange={changePeer}><option value="">{tr('Выбери сервер','Select server')}</option>{#each sources as s}<option value={s.id}>{s.name}</option>{/each}</select></label>
-          {:else}
-            {#if sshSources.length}<label>{sides.source}<select disabled={busy} onchange={e=>{changePeer();preset(e.currentTarget.value);}}><option value="">{tr('Другой сервер','Other server')}</option>{#each sshSources as s}<option value={s.id}>{s.name}</option>{/each}</select></label>{/if}
-            <label>{tr('Адрес источника','Source host')}<input bind:value={host} disabled={busy} placeholder="IP / DNS" oninput={changePeer} autocomplete="off"/></label>
-          {/if}
-          <label>{sides.destination}<select data-destination value={connectionId} disabled={busy} onchange={e=>choose(targets.find(t=>t.id===e.currentTarget.value).device)}>{#each targets as t}<option value={t.id}>{t.name}</option>{/each}</select></label>
-          {#if mode==='ssh'}
-            <label>{tr('Порт SSH','SSH port')}<input type="number" min="1" max="65535" bind:value={port} oninput={changePeer} disabled={busy}/></label>
-            <label>{tr('Пользователь (UID 0)','User (UID 0)')}<input bind:value={user} oninput={changePeer} disabled={busy} autocomplete="off"/></label>
-          {/if}
-        </div>
-        {#if mode==='token'&&!sources.length}<small>{tr('Добавь источник с токеном управления RFS.','Add a source with an RFS management token.')}</small>{/if}
+    {#if blocked&&!operationError}
+      <div role="alert" class="issue"><strong>{tr('Несовместимая платформа','Unsupported platform')}</strong>
+        {#each failedHosts as side}<div>{sides[side]} · {hosts[side].os||'—'} {hosts[side].version||''} · {hosts[side].arch||'—'}</div>{:else}<div>{tr('Старое задание не сохранило данные серверов. Проверь обе платформы.','The previous job has no host details. Check both platforms.')}</div>{/each}
+        <div>{tr('Допустимые платформы','Eligible platforms')} · Ubuntu {status.supported?.versions?.join(' / ')||status.supported?.version||'24.04'} x86_64</div>
       </div>
     {/if}
-    {#if summary.fallback&&!edited}<small class="warning">{tr('Сбой параллельной передачи. Оставшиеся файлы передаются в один поток.','Parallel transfer failed. Remaining files use a single connection.')}</small>{/if}
-    {#if actions.length&&!problem}
-      <div class="card command">
-        {#if status.adaptive&&!status.active&&!blocked}
-          {#if ['idle','cancelled','inventory','initial'].includes(stage)}
-            <label class="mode">{tr('Скорость передачи','Transfer speed')}
-              <select data-speed bind:value={speed} onchange={()=>optionsEdited=true} disabled={busy}>
-                <option value="auto">{tr('Автоматически','Auto')}</option>
-                <option value="single">{tr('Обычная','Single')}</option>
-                <option value="fast">{tr('Ускоренная · до 4 потоков','Fast · up to 4 workers')}</option>
-              </select>
-            </label>
-          {/if}
-          {#if ['idle','cancelled','inventory','initial','prepare','ready','retry'].includes(stage)}
-            <label class="defer"><input type="checkbox" data-defer bind:checked={defer} onchange={()=>optionsEdited=true} disabled={busy}/>{tr('Отложить запуск приложений на назначении','Defer destination app activation')}</label>
-            {#if status.fullStaging||status.directDeployment||summary.directMode||status.directDeployment===undefined}
-              <label class="defer"><input type="checkbox" bind:checked={spaceEfficient} onchange={()=>optionsEdited=true} disabled={busy}/>{tr('Экономный перенос без полной копии staging','Space-efficient direct deployment')}</label>
-            {/if}
-            {#if summary.diskCandidates?.length}
-              <fieldset class="disk-options"><legend>{tr('Необязательный анализ больших каталогов','Optional large-directory analysis')}</legend>
-                <small>{tr('Ничего не исключается автоматически. Выбранные пути не переносятся и явно отображаются в плане.','Nothing is excluded automatically. Selected paths are omitted and shown explicitly in the plan.')}</small>
-                {#each summary.diskCandidates as candidate}
-                  <label class="defer"><input type="checkbox" checked={diskExclusions.includes(candidate.path)} onchange={e=>toggleExclusion(candidate.path,e.currentTarget.checked)} disabled={busy}/>{candidate.path} · {bytes(candidate.bytes,locale)}</label>
-                {/each}
-              </fieldset>
-            {/if}
-            {#if !defer}<small class="warning">{tr('Приложения могут работать на двух серверах одновременно.','Apps may run on both servers simultaneously.')}</small>{/if}
-          {/if}
-        {/if}
-        {#if mode==='ssh'&&!status.active}
-          <div class="fields">
-            <label>{tr('Авторизация','Authentication')}<select bind:value={auth} onchange={()=>secret=''}><option value="password">{tr('Пароль','Password')}</option><option value="privateKey">{tr('Ключ SSH','SSH key')}</option></select></label>
-            <label>{auth==='password'?tr('Пароль','Password'):tr('Закрытый ключ','Private key')}{#if auth==='password'}<input type="password" autocomplete="new-password" bind:value={secret}/>{:else}<textarea rows="3" autocomplete="off" spellcheck="false" bind:value={secret}></textarea>{/if}</label>
-          </div>
-          <small>{tr('Первый ключ хоста запоминается. Данные входа нужны для каждого нового задания.','The first host key is remembered. Enter credentials for each new task.')}</small>
-        {/if}
-        {#if cleanupConfirm}
-          <div class="cleanup-confirm" role="alert">
-            <strong>{tr('Очистить временные данные?','Remove temporary migration data?')}</strong>
-            <small>{tr('Будут удалены staging и резервные копии, которые больше не нужны после приёмки. Возможность возврата будет ограничена фактически сохранёнными данными.','Staging and rollback copies no longer needed after acceptance will be removed. Return capability will be limited to data that remains available.')}</small>
-            <div class="rf-actions">
-              <button type="button" class="button primary" disabled={busy||!!awaiting} onclick={()=>{cleanupConfirm=false;update('cleanup')}}>{tr('Подтвердить очистку','Confirm cleanup')}</button>
-              <button type="button" class="button" disabled={busy} onclick={()=>cleanupConfirm=false}>{tr('Отмена','Cancel')}</button>
-            </div>
-          </div>
-        {/if}
-        <div class="rf-actions">
-          {#each actions as action,i}
-            <button type="button" class="button" class:primary={i===0&&!['stop','cancel','return','cleanup'].includes(action)} data-migration-action={action} disabled={busy||!!awaiting||cancelRequested||(!['stop','pause','cleanup'].includes(action)&&(mode==='token'?!source:!host.trim()||!user||!port||!secret))} onclick={()=>action==='cleanup'?(cleanupConfirm=true):update(action)}>{actionName(action)}</button>
-          {/each}
-          {#if cancelRequested}<small>{cancelRequested==='pause'?tr('Запрошена пауза','Pause requested'):tr('Отмена запрошена','Cancellation requested')}</small>{/if}
-        </div>
+    {#if !edited&&!operationError&&!problem&&(task.error||task.cleanup)&&showState!=='paused'}
+      <div role="alert" class="issue"><strong>{phases[failedStep]||labels[failedStep]||labels[task.op]||''}</strong>
+        {#if task.error}<div>{message(task.error)}</div>{/if}{#if task.cleanup}<div>{message(task.cleanup)}</div>{/if}
       </div>
     {/if}
-    {#if !hasReport&&!edited && summary.totalSeconds!=null}
-      <article class="card clocks">
-        <div><small>{tr('Общее время','Total elapsed')}</small><strong>{duration(summary.totalSeconds)}</strong></div>
-        <div><small>{tr('Простой при переключении','Cutover downtime')}</small><strong>{duration(summary.downtimeSeconds)}</strong></div>
+
+    <section class="route-diagram" aria-label={tr('Источник и назначение','Source and destination')}>
+      {#each ['source','destination'] as side}
+        {@const sourceSide=side==='source'}
+        {@const runtime=sourceSide?status.sourceState:status.destinationState}
+        {#if !sourceSide}<div class="route-arrow" aria-hidden="true">→</div>{/if}
+        <article class="route-node" data-route-side={side}>
+          <small>{sides[side]}</small>
+          <strong>{sourceSide?endpointName||'—':destinationName||'—'}</strong>
+          <span class:positive={['restored','verified'].includes(runtime)}>{phases[runtime]||tr('Ожидание','Waiting')}</span>
+        </article>
+      {/each}
+    </section>
+
+    <section class="metric-grid" aria-label={tr('Ключевые показатели','Key metrics')}>
+      {#each [[tr('К переносу','Planned'),bytes(summary.planned,locale)],[tr('Передано','Transferred'),bytes(summary.transferred,locale)],[tr('Свободно на назначении','Destination free'),bytes(summary.disk?.free??summary.free??hosts.destination?.free,locale)],[tr('Время операции','Elapsed'),duration(summary.totalSeconds??status.elapsed??status.workSeconds)]] as metric}
+        <div class="metric-tile"><small>{metric[0]}</small><strong>{metric[1]}</strong></div>
+      {/each}
+    </section>
+
+    {#if transfer}
+      <section class="live-progress" data-testid="sync-live">
+        <div class="section-heading"><div><small>{tr('Текущий проход','Current pass')}</small><h3>{modes[transfer.mode]||tr('Синхронизация','Synchronization')}</h3></div>{#if transfer.percent!=null}<b>{transfer.percent}%</b>{/if}</div>
+        {#if transfer.percent!=null}<progress aria-label={tr('Текущая синхронизация','Current sync')} max="100" value={transfer.percent}></progress>{/if}
+        <div class="live-facts"><strong>{bytes(transfer.bytes,locale)}{transfer.total!=null?' / '+bytes(transfer.total,locale):''}</strong><span>{tr('Осталось','ETA')} · {duration(transfer.eta)}</span>{#if transfer.workers!=null}<span data-workers>{tr('Потоки','Workers')} · {transfer.workers}{transfer.selected?' / '+transfer.selected:''}</span>{/if}</div>
+        <div class="rates"><div><small>{tr('Сейчас','Current')}</small><strong>{state==='paused'?'—':transfer.current!=null?bytes(transfer.current,locale)+tr('/с','/s'):transfer.speed||'—'}</strong></div><div><small>{tr('В среднем','Average')}</small><strong>{transfer.average!=null?bytes(transfer.average,locale)+tr('/с','/s'):'—'}</strong></div><div><small>{tr('Передано файлов','Files transferred')}</small><strong>{transfer.files??'—'}</strong></div><div><small>{tr('Последняя активность','Last activity')}</small><strong>{stamp(transfer.lastActivity,locale)}</strong></div></div>
+        {#if transfer.processed!=null}<small>{tr('Обработано записей','Entries processed')} · {transfer.processed} / {transfer.entries}</small>{/if}
+        {#if transfer.mode==='idle'}<small>{tr('Нет новых данных rsync','No new rsync data')} · {duration(transfer.age)}</small>{/if}
+        {#if stage==='final'}<small>{tr('Пауза снова запустит источник и потребует повторной проверки.','Pausing restarts the source and requires final verification again.')}</small>{/if}
+      </section>
+    {/if}
+    {#if cleanupProgress}
+      <section class="live-progress cleanup-progress" data-testid="cleanup-progress">
+        <div class="section-heading"><div><small>{tr('Фоновая операция','Background operation')}</small><h3>{tr('Очистка временных данных','Temporary data cleanup')}</h3></div><b>{cleanupStages[cleanupProgress.stage]||cleanupProgress.stage||'—'}</b></div>
+        {#if cleanupPercent!=null}<progress aria-label={tr('Прогресс очистки','Cleanup progress')} max="100" value={cleanupPercent}></progress>{:else}<progress aria-label={tr('Прогресс очистки','Cleanup progress')}></progress>{/if}
+        <div class="live-facts"><strong>{bytes(cleanupProgress.removedBytes,locale)} / {bytes(cleanupProgress.totalBytes,locale)}</strong><span>{cleanupPercent!=null?Math.round(cleanupPercent)+'%':tr('Измерение','Measuring')}</span></div>
+        <div class="rates"><div><small>{tr('Освобождено','Freed')}</small><strong>{bytes(cleanupProgress.removedBytes,locale)}</strong></div><div><small>{tr('Осталось удалить','Remaining')}</small><strong>{bytes(cleanupProgress.remainingBytes,locale)}</strong></div><div><small>{tr('Свободно сейчас','Free now')}</small><strong>{bytes(summary.disk?.free,locale)}</strong></div><div><small>{tr('Последний объект','Last item')}</small><strong>{cleanupProgress.current||'—'}</strong></div></div>
+        {#if cleanupProgress.error}<div class="issue">{cleanupProgress.error}</div>{/if}<small>{tr('После успешной очистки учёт места обновляется автоматически. Повторный запуск удаляет только оставшиеся данные.','Disk accounting is refreshed after cleanup. A retry removes only remaining data.')}</small>
+      </section>
+    {/if}
+
+    <section class="summary-pair">
+      <article class="card disk-card" data-testid="migration-disk-summary">
+        <div class="section-heading"><div><small>{tr('Ресурс назначения','Destination resource')}</small><h3>{tr('Дисковое пространство','Disk space')}</h3></div><strong>{bytes(summary.disk?.free??summary.free??hosts.destination?.free,locale)} <small>{tr('свободно','free')}</small></strong></div>
+        {#if diskPercent!=null}<div class="disk-track" role="progressbar" aria-valuenow={Math.round(diskPercent)} aria-valuemin="0" aria-valuemax="100"><span style={`width:${diskPercent}%`}></span></div>{/if}
+        <div class="disk-facts"><div><small>{tr('Текущее использование','Current usage')}</small><strong>{summary.disk?.used!=null?bytes(summary.disk.used,locale):summary.disk?.total!=null&&summary.disk?.free!=null?bytes(summary.disk.total-summary.disk.free,locale):'—'}</strong></div><div><small>{tr('Можно освободить','Reclaimable')}</small><strong>{summary.disk?.reclaimable!=null?bytes(summary.disk.reclaimable,locale):'—'}</strong></div></div>
+        {#if summary.disk?.estimatedPeak!=null}<small class="estimate">{tr('Расчётный пик до запуска','Estimated peak before activation')} · {bytes(summary.disk.estimatedPeak,locale)}{summary.disk.deficit?` · ${tr('дефицит','deficit')} · ${bytes(summary.disk.deficit,locale)}`:''}</small>{/if}
+        {#if cleanupComplete}<span class="positive">✓ {tr('Временные данные очищены','Temporary data cleaned')}</span>{:else if summary.disk?.reclaimable!=null}<span class="warning-inline">{tr('Очистка доступна после приёмки','Cleanup available after acceptance')}</span>{/if}
       </article>
-    {/if}
-    {#if !hasReport&&!edited&&(summary.planned!=null||summary.transferred!=null||summary.disk?.free!=null||summary.free!=null||status.workSeconds>0)}
-      <div class="metrics">
-          {#each [[tr('К переносу','Planned'),bytes(summary.planned,locale)],[tr('Передано за все проходы','All sync passes'),bytes(summary.transferred,locale)],[tr('Свободно на назначении','Destination free'),bytes(summary.disk?.free??summary.free??hosts.destination?.free,locale)],[tr('Время работы','Active time'),duration(status.workSeconds)]] as metric}
-          <div class="card"><small>{metric[0]}</small><strong>{metric[1]}</strong></div>
-        {/each}
-      </div>
-    {/if}
-    {#if !hasReport&&!edited&&summary.disk}
-      <article class="card disk-accounting" data-testid="migration-disk-accounting">
-        <strong>{tr('Учёт места на назначении','Destination disk accounting')}</strong>
-        <div class="metrics">
-          {#each [[tr('Существующие данные','Existing data'),'existing'],[tr('Входящие данные','Incoming'),'incoming'],[tr('Staging','Staging'),'staging'],[tr('Опубликовано','Published'),'published'],[tr('Откат','Rollback'),'rollback'],[tr('Временные файлы','Temporary'),'temporary'],[tr('Управляемый SWAP','Managed SWAP'),'managedSwap'],[tr('Можно освободить','Reclaimable'),'reclaimable']] as item}
-            <div><small>{item[0]}</small><strong>{bytes(summary.disk[item[1]],locale)}</strong></div>
-          {/each}
-        </div>
-        {#if stage==='done'}
-          <small>{tr('Фактическое использование','Measured usage')} · {bytes(summary.disk.used,locale)} · {tr('Свободно','Free')} · {bytes(summary.disk.free,locale)}</small>
-        {:else}
-          <small>{tr('Пик','Estimated peak')} · {bytes(summary.disk.estimatedPeak,locale)} · {tr('Свободно','Free')} · {bytes(summary.disk.free,locale)}{summary.disk.rollbackEstimate?` · ${tr('Резерв выборочного отката','Selective rollback reserve')} · ${bytes(summary.disk.rollbackEstimate,locale)}`:''}{summary.disk.deficit?` · ${tr('Дефицит','Deficit')} · ${bytes(summary.disk.deficit,locale)}`:''}</small>
-        {/if}
-      </article>
-    {/if}
-    {#if !edited&&!blocked&&hosts.source?.version&&hosts.destination?.version&&hosts.source.version!==hosts.destination.version}
-      <small>{tr('Проверка приложений между выпусками Ubuntu','Ubuntu cross-release application checks')} · {hosts.source.version} → {hosts.destination.version}</small>
-    {/if}
-    {#if !edited&&summary.logicalDatabases?.length}
-      <div class="warning">{tr('Логический перенос баз без паролей и прав. Проверь доступ приложений перед сменой DNS.','Logical database transfer excludes credentials and grants. Verify application access before switching DNS.')} · {summary.logicalDatabases.join(', ')}</div>
-    {/if}
-    {#if hasReport}
-      <article class="card report">
-        <div class="line"><b>{tr('Итоговая проверка','Final checks')}</b><small>{tr('Получено по сети','Network received')} · {bytes(summary.received,locale)}</small></div>
-        <div class="checks">
-          {#each checkResults as check}
-            <div class:positive={check[1]}><b>{check[1]?'✓':'—'}</b> {check[0]} · {check[1]?tr('Пройдено','Passed'):tr('Нет подтверждения','Unverified')}</div>
-          {/each}
-        </div>
-        <small>{tr('Постоянные точки входа','Persistent endpoints')} · {summary.endpoints??'—'} &nbsp; SQLite · {summary.sqlite??'—'}</small>
+      <article class="card report verification-card">
+        <div class="section-heading"><div><small>{tr('Контроль результата','Result control')}</small><h3>{tr('Итоговая проверка','Final verification')}</h3></div><strong>{summary.verification==='warnings'?tr('Предупреждения','Warnings'):summary.accepted?tr('Пройдено','Passed'):tr('Не подтверждено','Unverified')}</strong></div>
+        <div class="checks">{#each checkResults as check}<div class:positive={check[1]}><b>{check[1]?'✓':'—'}</b><span>{check[0]}</span><small>{check[1]?tr('Пройдено','Passed'):tr('Нет подтверждения','Unverified')}</small></div>{/each}</div>
+        <div class="verification-facts"><span>{tr('Получено по сети','Network received')} · {bytes(summary.received,locale)}</span><span>{tr('Точки входа','Endpoints')} · {summary.endpoints??'—'}</span><span>SQLite · {summary.sqlite??'—'}</span>{#if hosts.destination?.ipv4?.length}<span>{tr('Адрес назначения','Destination address')} · {hosts.destination.ipv4.join(', ')}</span>{/if}</div>
         {#if summary.restoredApps?.length}<div>{tr('Восстановленные приложения','Restored applications')} · {summary.restoredApps.join(', ')}</div>{/if}
-        {#if summary.restored?.length}
-          <details><summary>{tr('Восстановленные службы','Restored units')} · {summary.restoredCount}</summary><p>{summary.restored.join(', ')}</p></details>
-        {/if}
-        {#if summary.reviewCount}<div class="warning">{tr('Проверь ссылки на исходные IP и интерфейсы','Review references to source IPs and interfaces')} · {summary.reviewCount}</div>{/if}
-        {#if stage==='done'}
-          <strong data-testid="dns-cutover">{tr('DNS не переключался автоматически','DNS was not switched automatically')}</strong>
-          {#each ['ipv4','ipv6'] as k}
-            {#if hosts.source?.[k]?.length}
-              <div class="dns"><b>{k==='ipv4'?'A':'AAAA'}</b> {hosts.source[k].join(', ')} → {hosts.destination?.[k]?.join(', ')||tr('проверь адрес','check address')}</div>
-            {/if}
-          {/each}
-          <small>{tr('Проверь фоновые задачи на двух серверах. Возврат остановит назначение без копирования новых записей обратно.','Check scheduled jobs on both servers. Returning stops the destination without copying new writes back.')}</small>
-        {/if}
+        {#if summary.restored?.length}<details><summary>{tr('Восстановленные службы','Restored units')} · {summary.restoredCount}</summary><p>{summary.restored.join(', ')}</p></details>{/if}
+        {#if summary.reviewCount}<div class="warning-inline">{tr('Проверь ссылки на исходные IP и интерфейсы','Review references to source IPs and interfaces')} · {summary.reviewCount}</div>{/if}
       </article>
-    {/if}
-    {#if !edited&&stage==='done'&&status.actions?.includes('return')}
-      <div class="warning">{tr('После запуска назначения данные могут разойтись. Возврат на источник не перенесёт новые записи обратно.','Data may diverge after activation. Returning to the source will leave new writes on the destination.')}</div>
-    {/if}
-    {#if summary.inventoryStale}
-      <div class="warning">{tr('Не удалось обновить инвентаризацию назначения','Destination inventory refresh failed')}</div>
-    {/if}
-    {#if hosts.source||hosts.destination}
-      <details class="card inventory-details"><summary>{tr('Инвентаризация источника и назначения','Source and destination inventory')}</summary>
-      <div class="pair">
-        {#each ['source','destination'] as side}
-          {@const h=hosts[side]}
-          {#if h}
-            <article class="card host" data-host={side}>
-              <div class="line"><b>{sides[side]}</b>
-                {#if h.compatible!=null}<span class:positive={h.compatible} class:negative={!h.compatible}>{h.compatible?tr('Совместим','Compatible'):tr('Несовместим','Incompatible')}</span>{/if}
-              </div>
-              <strong>{h.os==='ubuntu'?'Ubuntu':h.os||'—'} {h.version||''} · {h.arch||'—'}</strong>
-              <small>{tr('Ядро','Kernel')} · {h.kernel||'—'}</small>
-              {#if h.memory}
-                <details>
-                  <summary>{tr('Инвентаризация','Inventory')}</summary>
-                <dl>{#each detailRows(h) as row}<div><dt>{row[0]}</dt><dd>{row[1]}</dd></div>{/each}</dl>
-                <div class="counts">
-                  {#each lists(h) as list}
-                    <details>
-                      <summary>{list[0]} · {list[2]??list[1]?.length??'—'}</summary>
-                      <p>{list[1]?.join(', ')||tr('Нет данных','No data')}</p>
-                    </details>
-                  {/each}
-                </div>
-                </details>
-              {/if}
-            </article>
-          {/if}
-        {/each}
-      </div>
-      </details>
-    {/if}
-    {#each (edited?[]:summary.verificationIssues||[]) as issue}
-      <div class="warning">{issue}</div>
-    {/each}
-    {#if historySteps.length}
-      <details class="card">
-        <summary>{tr('Предыдущие прерванные этапы','Earlier interrupted stages')}</summary>
-        {#each historySteps as step}
-          <div>{phases[step.phase]||step.phase} · {stepStatus[step.status]} · {duration(step.seconds)}</div>
-        {/each}
-      </details>
-    {/if}
-    {#if timeline.length}
-      <details class="card timeline" data-testid="migration-stage-groups">
-        <summary>{tr('Этапы операции','Operation stages')} · {timeline.length} · {tr('сгруппировано','grouped')}</summary>
-        <div class="stage-groups">
-          {#each stageGroups as group}
-            <section class="stage-group" data-stage-group={group.id}>
-              <div class="line"><strong>{group.title}</strong><small>{group.items.filter(step=>step.status==='success').length}/{group.items.length} {tr('готово','done')}</small></div>
-              <div class="stage-chips">
-                {#each group.items as step}
-                  <span class="stage-chip" data-step={step.phase} data-result={step.status} title={`${phases[step.phase]||step.phase} · ${stepStatus[step.status]}`}>
-                    <i aria-hidden="true">{step.status==='planned'?'·':step.status==='success'?'✓':step.status==='failed'?'!':step.status==='running'?'●':'Ⅱ'}</i>{phases[step.phase]||step.phase}
-                  </span>
-                {/each}
-              </div>
-            </section>
-          {/each}
+    </section>
+
+    <section class="dns-panel" data-dns-state={dnsState}>
+      <div class="section-heading"><div><small>{tr('Сетевое переключение','Network cutover')}</small><h3>DNS</h3></div><strong>{dnsState==='switched'?tr('Переключён','Switched'):tr('Не переключался автоматически','Manual cutover')}</strong></div>
+      {#if summary.dns?.message}<p>{summary.dns.message}</p>{:else}<p>{stage==='done'?tr('Проверь внешние запросы и переключи DNS вручную после приёмки.','Verify external requests and switch DNS manually after acceptance.'):tr('DNS остаётся на источнике до подтверждения результата.','DNS stays on the source until the result is accepted.')}</p>{/if}
+      {#if stage==='done'}<div data-testid="dns-cutover" class="dns-addresses">{#each ['ipv4','ipv6'] as k}{#if hosts.source?.[k]?.length}<span><b>{k==='ipv4'?'A':'AAAA'}</b> {hosts.source[k].join(', ')} → {hosts.destination?.[k]?.join(', ')||tr('проверь адрес','check address')}</span>{/if}{/each}</div>{/if}
+    </section>
+
+    <section class="action-panel" data-testid="migration-actions">
+      <div class="section-heading"><div><small>{tr('Управление операцией','Operation controls')}</small><h3>{tr('Действия','Actions')}</h3></div>{#if cancelRequested}<span class="warning-inline">{cancelRequested==='pause'?tr('Пауза запрошена','Pause requested'):tr('Отмена запрошена','Cancellation requested')}</span>{/if}</div>
+      {#if !locked&&!status.active}
+        <div class="connection-block">
+          <div class="line"><b>{tr('Подключение к источнику','Source connection')}</b><div class="switch" aria-label={tr('Способ подключения','Connection method')} role="group">{#each ['ssh','token'] as method}<button type="button" disabled={busy} aria-pressed={mode===method} onclick={()=>{if(mode!==method){changePeer();source='';mode=method;}}}>{method==='ssh'?'SSH':'RFS Token'}</button>{/each}</div></div>
+          <div class="fields">
+            {#if mode==='token'}<label>{sides.source}<select data-source bind:value={source} disabled={busy} onchange={changePeer}><option value="">{tr('Выбери сервер','Select server')}</option>{#each sources as s}<option value={s.id}>{s.name}</option>{/each}</select></label>{:else}{#if sshSources.length}<label>{sides.source}<select disabled={busy} onchange={e=>{changePeer();preset(e.currentTarget.value);}}><option value="">{tr('Другой сервер','Other server')}</option>{#each sshSources as s}<option value={s.id}>{s.name}</option>{/each}</select></label>{/if}<label>{tr('Адрес источника','Source host')}<input bind:value={host} disabled={busy} placeholder="IP / DNS" oninput={changePeer} autocomplete="off"/></label>{/if}
+            <label>{sides.destination}<select data-destination value={connectionId} disabled={busy} onchange={e=>choose(targets.find(t=>t.id===e.currentTarget.value).device)}>{#each targets as t}<option value={t.id}>{t.name}</option>{/each}</select></label>
+            {#if mode==='ssh'}<label>{tr('Порт SSH','SSH port')}<input type="number" min="1" max="65535" bind:value={port} oninput={changePeer} disabled={busy}/></label><label>{tr('Пользователь (UID 0)','User (UID 0)')}<input bind:value={user} oninput={changePeer} disabled={busy} autocomplete="off"/></label>{/if}
+          </div>
+          {#if mode==='token'&&!sources.length}<small>{tr('Добавь источник с токеном управления RFS.','Add a source with an RFS management token.')}</small>{/if}
         </div>
-      </details>
-    {/if}
-    {#if logText}
-      <details class="card log">
-        <summary>{tr('Журнал операции','Operation log')}</summary>
-        <div class="line"><small aria-live="polite">{copied}</small><button type="button" class="button" onclick={copyLog}>{tr('Копировать','Copy')}</button></div>
-        <pre bind:this={output}>{logText}</pre>
-      </details>
-    {/if}
+      {/if}
+      {#if actions.length&&!problem}
+        {#if status.adaptive&&!status.active&&!blocked}
+          <div class="advanced-options">
+            {#if ['idle','cancelled','inventory','initial'].includes(stage)}<label>{tr('Скорость передачи','Transfer speed')}<select data-speed bind:value={speed} onchange={()=>optionsEdited=true} disabled={busy}><option value="auto">{tr('Автоматически','Auto')}</option><option value="single">{tr('Обычная','Single')}</option><option value="fast">{tr('Ускоренная · до 4 потоков','Fast · up to 4 workers')}</option></select></label>{/if}
+            {#if ['idle','cancelled','inventory','initial','prepare','ready','retry'].includes(stage)}
+              <label class="check-option"><input type="checkbox" data-defer bind:checked={defer} onchange={()=>optionsEdited=true} disabled={busy}/>{tr('Отложить запуск приложений на назначении','Defer destination app activation')}</label>
+              {#if status.fullStaging||status.directDeployment||summary.directMode||status.directDeployment===undefined}<label class="check-option"><input type="checkbox" bind:checked={spaceEfficient} onchange={()=>optionsEdited=true} disabled={busy}/>{tr('Экономный перенос без полной копии staging','Space-efficient direct deployment')}</label>{/if}
+              {#if summary.diskCandidates?.length}<fieldset class="disk-options"><legend>{tr('Анализ больших каталогов','Large-directory analysis')}</legend><small>{tr('Ничего не исключается автоматически. Выбранные пути явно отображаются в плане.','Nothing is excluded automatically. Selected paths are shown explicitly in the plan.')}</small>{#each summary.diskCandidates as candidate}<label class="check-option"><input type="checkbox" checked={diskExclusions.includes(candidate.path)} onchange={e=>toggleExclusion(candidate.path,e.currentTarget.checked)} disabled={busy}/>{candidate.path} · {bytes(candidate.bytes,locale)}</label>{/each}</fieldset>{/if}
+              {#if !defer}<small class="warning-inline">{tr('Приложения могут работать на двух серверах одновременно.','Apps may run on both servers simultaneously.')}</small>{/if}
+            {/if}
+          </div>
+        {/if}
+        {#if mode==='ssh'&&!status.active}<div class="fields credentials"><label>{tr('Авторизация','Authentication')}<select bind:value={auth} onchange={()=>secret=''}><option value="password">{tr('Пароль','Password')}</option><option value="privateKey">{tr('Ключ SSH','SSH key')}</option></select></label><label>{auth==='password'?tr('Пароль','Password'):tr('Закрытый ключ','Private key')}{#if auth==='password'}<input type="password" autocomplete="new-password" bind:value={secret}/>{:else}<textarea rows="3" autocomplete="off" spellcheck="false" bind:value={secret}></textarea>{/if}</label></div><small>{tr('Первый ключ хоста запоминается. Данные входа нужны для каждого нового задания.','The first host key is remembered. Enter credentials for each new task.')}</small>{/if}
+        {#if cleanupConfirm}<div class="cleanup-confirm" role="alert"><strong>{tr('Очистить временные данные?','Remove temporary migration data?')}</strong><small>{tr('Будут удалены staging и резервные копии, которые больше не нужны после приёмки. Возможность возврата будет ограничена фактически сохранёнными данными.','Staging and rollback copies no longer needed after acceptance will be removed. Return capability will be limited to data that remains available.')}</small><div class="rf-actions"><button type="button" class="button primary" disabled={busy||!!awaiting} onclick={()=>{cleanupConfirm=false;update('cleanup')}}>{tr('Подтвердить очистку','Confirm cleanup')}</button><button type="button" class="button" disabled={busy} onclick={()=>cleanupConfirm=false}>{tr('Отмена','Cancel')}</button></div></div>{/if}
+        <div class="rf-actions">{#each actions as action,i}<button type="button" class="button" class:primary={i===0&&!['stop','cancel','return','cleanup'].includes(action)} data-migration-action={action} disabled={busy||!!awaiting||cancelRequested||(!['stop','pause','cleanup'].includes(action)&&(mode==='token'?!source:!host.trim()||!user||!port||!secret))} onclick={()=>action==='cleanup'?(cleanupConfirm=true):update(action)}>{actionName(action)}</button>{/each}</div>
+      {/if}
+      {#if !edited&&stage==='done'&&status.actions?.includes('return')}<div class="return-warning">{tr('После запуска назначения данные могут разойтись. Возврат на источник не перенесёт новые записи обратно.','Data may diverge after activation. Returning to the source will leave new writes on the destination.')}</div>{/if}
+    </section>
+
+    <details class="technical-details" open={showState==='failed'||!!operationError}>
+      <summary>{tr('Технические подробности','Technical details')} · {phases[stage]||stage||tr('Нет данных','No data')}</summary>
+      <div class="technical-body">
+        {#if operationError}<div class="issue" role="alert">{errorText(operationError)}</div>{/if}
+        {#if summary.fallback}<div class="warning-inline">{tr('Сбой параллельной передачи. Оставшиеся файлы передаются в один поток.','Parallel transfer failed. Remaining files use a single connection.')}</div>{/if}
+        {#if !edited&&summary.cloneReplacements?.length}<div>{tr('Замены пакетов','Package replacements')} · {summary.cloneReplacements.join(', ')}</div>{/if}
+        {#if !edited&&summary.repositoryWarnings?.length}<div class="warning-inline">{tr('Проверь выпуск репозитория','Check repository suite')} · {summary.repositoryWarnings.join(', ')}</div>{/if}
+        {#if apt}<section data-apt class="technical-block"><strong>{apt.phase==='repositories'?tr('Подготовка репозиториев','Preparing repositories'):apt.phase==='resolve'?tr('Разрешение зависимостей','Resolving dependencies'):tr('Зависимости APT','APT dependencies')}</strong>{#if apt.available!=null}<span>{tr('Доступно пакетов','Available packages')} · {apt.available}</span>{/if}{#if apt.replacements?.length}<div>{tr('Замены','Replacements')} · {apt.replacements.join(', ')}</div>{/if}{#if apt.missing?.length}<div class="issue">{tr('Нерешённые зависимости','Unresolved dependencies')} · {apt.missing.join(', ')}</div>{/if}{#if apt.failed}<div class="issue">{apt.failed==='update'?tr('Не удалось обновить индексы APT','APT index update failed'):tr('Конфликт зависимостей при проверке APT','APT simulation conflict')}</div>{/if}{#if apt.warnings?.length}<div class="warning-inline">{tr('Предупреждения','Warnings')} · {apt.warnings.join(', ')}</div>{/if}</section>{/if}
+        {#if summary.disk}<section class="technical-block" data-testid="migration-disk-accounting"><strong>{tr('Детальный учёт места','Detailed disk accounting')}</strong><div class="accounting-grid">{#each [[tr('Существующие данные','Existing data'),'existing'],[tr('Входящие данные','Incoming'),'incoming'],[tr('Staging','Staging'),'staging'],[tr('Опубликовано','Published'),'published'],[tr('Откат','Rollback'),'rollback'],[tr('Временные файлы','Temporary'),'temporary'],[tr('Управляемый SWAP','Managed SWAP'),'managedSwap'],[tr('Можно освободить','Reclaimable'),'reclaimable']] as item}<div><small>{item[0]}</small><strong>{bytes(summary.disk[item[1]],locale)}</strong></div>{/each}</div>{#if stage==='done'}<small>{tr('Фактическое использование','Measured usage')} · {bytes(summary.disk.used,locale)} · {tr('Свободно','Free')} · {bytes(summary.disk.free,locale)}</small>{:else}<small>{tr('Расчётный пик','Estimated peak')} · {bytes(summary.disk.estimatedPeak,locale)} · {tr('Свободно','Free')} · {bytes(summary.disk.free,locale)}{summary.disk.rollbackEstimate?` · ${tr('Резерв выборочного отката','Selective rollback reserve')} · ${bytes(summary.disk.rollbackEstimate,locale)}`:''}{summary.disk.deficit?` · ${tr('Дефицит','Deficit')} · ${bytes(summary.disk.deficit,locale)}`:''}</small>{/if}</section>{/if}
+        {#if !edited&&!blocked&&hosts.source?.version&&hosts.destination?.version&&hosts.source.version!==hosts.destination.version}<div>{tr('Проверка приложений между выпусками Ubuntu','Ubuntu cross-release application checks')} · {hosts.source.version} → {hosts.destination.version}</div>{/if}
+        {#if !edited&&summary.logicalDatabases?.length}<div class="warning-inline">{tr('Логический перенос баз без паролей и прав. Проверь доступ приложений перед сменой DNS.','Logical database transfer excludes credentials and grants. Verify application access before switching DNS.')} · {summary.logicalDatabases.join(', ')}</div>{/if}
+        {#if summary.inventoryStale}<div class="warning-inline">{tr('Не удалось обновить инвентаризацию назначения','Destination inventory refresh failed')}</div>{/if}
+        {#if hosts.source||hosts.destination}<details class="technical-block inventory-details"><summary>{tr('Инвентаризация источника и назначения','Source and destination inventory')}</summary><div class="pair">{#each ['source','destination'] as side}{@const h=hosts[side]}{#if h}<article class="host" data-host={side}><div class="line"><b>{sides[side]}</b>{#if h.compatible!=null}<span class:positive={h.compatible} class:negative={!h.compatible}>{h.compatible?tr('Совместим','Compatible'):tr('Несовместим','Incompatible')}</span>{/if}</div><strong>{h.os==='ubuntu'?'Ubuntu':h.os||'—'} {h.version||''} · {h.arch||'—'}</strong><small>{tr('Ядро','Kernel')} · {h.kernel||'—'}</small>{#if h.memory}<details><summary>{tr('Инвентаризация','Inventory')}</summary><dl>{#each detailRows(h) as row}<div><dt>{row[0]}</dt><dd>{row[1]}</dd></div>{/each}</dl><div class="counts">{#each lists(h) as list}<details><summary>{list[0]} · {list[2]??list[1]?.length??'—'}</summary><p>{list[1]?.join(', ')||tr('Нет данных','No data')}</p></details>{/each}</div></details>{/if}</article>{/if}{/each}</div></details>{/if}
+        {#each (edited?[]:summary.verificationIssues||[]) as issue}<div class="warning-inline">{issue}</div>{/each}
+        {#if historySteps.length}<details class="technical-block"><summary>{tr('Предыдущие прерванные этапы','Earlier interrupted stages')}</summary>{#each historySteps as step}<div>{phases[step.phase]||step.phase} · {stepStatus[step.status]} · {duration(step.seconds)}</div>{/each}</details>{/if}
+        {#if timeline.length}<details class="technical-block timeline" data-testid="migration-stage-groups"><summary>{tr('Этапы операции','Operation stages')} · {timeline.length} · {tr('сгруппировано','grouped')}</summary><div class="stage-groups">{#each stageGroups as group}<section class="stage-group" data-stage-group={group.id}><div class="line"><strong>{group.title}</strong><small>{group.items.filter(step=>step.status==='success').length}/{group.items.length} {tr('готово','done')}</small></div><div class="stage-chips">{#each group.items as step}<span class="stage-chip" data-step={step.phase} data-result={step.status} title={`${phases[step.phase]||step.phase} · ${stepStatus[step.status]}`}><i aria-hidden="true">{step.status==='planned'?'·':step.status==='success'?'✓':step.status==='failed'?'!':step.status==='running'?'●':'Ⅱ'}</i>{phases[step.phase]||step.phase}</span>{/each}</div></section>{/each}</div></details>{/if}
+        {#if logText}<details class="technical-block log"><summary>{tr('Журнал операции','Operation log')}</summary><div class="line"><small aria-live="polite">{copied}</small><button type="button" class="button" onclick={copyLog}>{tr('Копировать','Copy')}</button></div><pre bind:this={output}>{logText}</pre></details>{/if}
+      </div>
+    </details>
+  {:else}
+    <div class="loading-panel" role="status">{tr('Получаем состояние операции от RFS…','Loading operation state from RFS…')}</div>
   {/if}
-  {#if problem}<p role="alert" class="issue">{errorText(problem)}</p>{/if}
 </section>
 
 <style>
-  .compact-summary{display:grid;gap:10px;padding:12px;border:1px solid var(--edge,var(--rf-border,#29313a));border-radius:10px;background:linear-gradient(135deg,color-mix(in srgb,var(--rf-accent,#3985ce) 9%,var(--rf-surface,#12151a)),var(--rf-surface,#12151a));}
-  .compact-summary-head,.compact-route,.compact-metrics,.compact-statuses,.stage-groups,.stage-group,.stage-chips{display:grid;gap:8px;min-width:0}
-  .compact-summary-head{grid-template-columns:minmax(0,1fr) auto;align-items:center}.compact-summary h2{margin:2px 0 0;font-size:clamp(1.05rem,2vw,1.35rem)}
-  .summary-state{padding:4px 8px;border:1px solid color-mix(in srgb,var(--tone,#3985ce) 50%,var(--edge,#29313a));border-radius:999px;color:var(--tone,#3985ce);font-size:.82em;white-space:nowrap}
-  .compact-route{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;padding:8px 0;border-block:1px solid var(--edge,#29313a)}.compact-route span{display:grid;gap:2px;min-width:0}.compact-route strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.compact-route>b{color:var(--muted,#98a3b2)}
-  .compact-metrics{grid-template-columns:repeat(4,minmax(0,1fr))}.compact-metrics div{display:grid;gap:2px}.compact-metrics strong{font-variant-numeric:tabular-nums}
-  .compact-disk{display:grid;gap:5px}.disk-track{height:8px;overflow:hidden;border-radius:99px;background:color-mix(in srgb,var(--muted,#98a3b2) 20%,transparent)}.disk-track span{display:block;height:100%;border-radius:inherit;background:var(--tone,#3985ce);transition:width .2s ease}
-  .compact-statuses{grid-template-columns:repeat(2,minmax(0,1fr));font-size:.86em}.compact-statuses span{padding:6px 8px;border-radius:7px;background:color-mix(in srgb,var(--muted,#98a3b2) 8%,transparent)}
-  .stage-groups{grid-template-columns:repeat(2,minmax(0,1fr));margin-top:8px}.stage-group{padding:8px;border:1px solid var(--edge,#29313a);border-radius:8px;background:color-mix(in srgb,var(--muted,#98a3b2) 4%,transparent)}.stage-chips{display:flex;flex-wrap:wrap;gap:5px}.stage-chip{display:inline-flex;align-items:center;gap:4px;padding:3px 6px;border-radius:999px;background:color-mix(in srgb,var(--muted,#98a3b2) 10%,transparent);font-size:.78em}.stage-chip i{font-style:normal}.stage-chip[data-result=success]{color:var(--rf-success,#19855f)}.stage-chip[data-result=failed]{color:var(--rf-danger,#d54a4a)}.stage-chip[data-result=running]{color:var(--tone,#3985ce)}
-  .migration,.card,.setup label,.command label,.route div,.transfer{display:grid;gap:10px;grid-template-columns:minmax(0,1fr);min-width:0;align-content:start}
-  .migration{--muted:var(--rf-muted,var(--rf-d2-muted));--edge:var(--rf-border,var(--rf-d2-border));--tone:var(--rf-accent,#3985ce);overflow-wrap:anywhere;gap:8px}
-  .card{padding:11px;border:1px solid var(--edge);border-radius:var(--rf-radius-card,10px);background:var(--rf-surface,var(--rf-panel,transparent))}
-  .cleanup-confirm{display:grid;gap:6px;padding:10px;border:1px solid var(--tone);border-radius:8px;background:color-mix(in srgb,var(--tone) 8%,transparent)}
-  .clocks{grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr))}
-  .clocks div{display:grid;gap:4px}
-  .clocks strong{font-size:clamp(1.25rem,3vw,1.8rem);font-variant-numeric:tabular-nums}
-  .route div{background:color-mix(in srgb,var(--muted) 8%,transparent);border-radius:8px;padding:12px}
-  .hero{border-inline-start:4px solid var(--tone)}
-  .good{--tone:#199569}.bad{--tone:#d54a4a}.warn{--tone:#c88a24}
-  .line,.rf-card-head,.rf-actions,h3,.switch{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-  .line,.rf-card-head{justify-content:space-between}
-  h3,p,dl,dd,ol,pre{margin:0}
-  h3 i{width:9px;height:9px;border-radius:50%;background:var(--tone)}
-  small,dt,.time,time{color:var(--muted);font-size:.88em}
-  time,.time,.metrics,progress{font-variant-numeric:tabular-nums}
-  .apt{display:grid;gap:6px;overflow-wrap:anywhere;max-height:18rem;overflow:auto}
-  .issue,.warning,.dns{padding:9px 12px;border-radius:8px;background:color-mix(in srgb,var(--tone) 9%,transparent)}
-  .issue{--tone:#d54a4a}.warning{--tone:#c88a24}
-  .positive,[data-result=success]>span{color:var(--rf-success,#19855f)}
-  .negative,[data-result=failed]>span{color:var(--rf-danger,#d54a4a)}
-  .route,.metrics,.fields,.checks,.pair,.counts{display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr))}
-  .route{grid-template-columns:1fr auto 1fr;align-items:center;border-top:1px solid var(--edge);padding-top:10px}
-  .route div,label{gap:4px}.route svg{width:22px;height:22px;fill:none;stroke:var(--muted);stroke-width:2}
-  .metrics{grid-template-columns:repeat(4,minmax(0,1fr))}
-  .command .defer,.command .mode{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-  .command .defer{flex-wrap:nowrap}
-  .defer input{width:17px;height:17px;flex-shrink:0}
-  .mode select{width:auto;flex:1}
-  .transfer{border-top:1px solid var(--edge);padding-top:10px;font-variant-numeric:tabular-nums}
-  .cleanup-progress{border:1px solid color-mix(in srgb,var(--rf-success,#199569) 45%,var(--edge));border-radius:8px;padding:10px;background:color-mix(in srgb,var(--rf-success,#199569) 5%,transparent)}
-  .rates{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr));gap:8px}
-  .rates div{display:grid;gap:3px;align-content:start}
-  [data-result=planned]{color:var(--muted)}
-  [data-result=running]>span{color:var(--tone)}
-  .metrics strong{font-size:1.13em}
-  input,textarea,select,progress{box-sizing:border-box;width:100%;min-width:0;max-width:100%;accent-color:var(--tone)}
-  .switch{border-radius:9px;border:1px solid var(--edge);padding:3px;gap:2px}
-  .switch button{font:inherit;background:transparent;color:inherit;border:0;border-radius:6px;padding:5px 10px;cursor:pointer}
-  .switch [aria-pressed=true]{background:color-mix(in srgb,var(--tone) 17%,transparent);font-weight:600}
-  dl div{display:flex;justify-content:space-between;gap:8px;border-top:1px solid var(--edge);padding:6px 0}
-  dd{text-align:end}summary{cursor:pointer;font-weight:600}details p{padding:6px 0}
-  ol{list-style:none;padding:0}
-  li{display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:center;gap:10px;padding:7px 0;border-top:1px solid var(--edge)}
-  li span{border:1px solid var(--edge);border-radius:50%;line-height:22px;text-align:center}
-  li small{display:block}
-  pre{white-space:pre-wrap;overflow:auto;max-height:18rem;font-size:.88em;line-height:1.6}
-  .log .line{margin:8px 0}
-  @media(max-width:850px){.metrics,.compact-metrics,.stage-groups{grid-template-columns:repeat(2,minmax(0,1fr))}.pair,.checks{grid-template-columns:minmax(0,1fr)}}
-  @media(max-width:560px){.fields,.counts{grid-template-columns:minmax(0,1fr)}.card{padding:10px}.rf-actions button{width:100%;white-space:normal;height:auto}.route{gap:4px}}
-  .migration{width:100%;min-width:0;display:grid;gap:10px;}
-  .migration>.rf-card-head{margin:0;}
-  .migration .card{min-width:0;}
-  .migration details.card>summary,.migration .inventory-details>summary{cursor:pointer;}
-  .migration .inventory-details{padding:10px;}
-  .migration .inventory-details>.pair{margin-top:10px;}
-  .migration .timeline{padding:10px;}
-  .migration .timeline>.stage-groups{margin-top:10px;}
-  .migration .cleanup-progress{border-color:color-mix(in srgb,var(--rf-accent,#3985ce) 45%,var(--edge,#29313a));}
-  @media(max-width:700px){.compact-metrics,.compact-statuses{grid-template-columns:repeat(2,minmax(0,1fr));}.compact-route{gap:5px;}.migration .rf-card-head{align-items:flex-start;}}
+  .migration{--muted:var(--rf-muted,var(--rf-d2-muted));--edge:var(--rf-border,var(--rf-d2-border));--tone:var(--rf-accent,#3985ce);width:100%;min-width:0;display:grid;gap:12px;overflow-wrap:anywhere;align-content:start}
+  .migration *{box-sizing:border-box;min-width:0}
+  .operation-head,.operation-progress,.route-node,.metric-tile,.card,.dns-panel,.action-panel,.technical-details,.live-progress,.loading-panel{border:1px solid var(--edge);border-radius:var(--rf-radius-card,10px);background:var(--rf-surface,var(--rf-panel,transparent))}
+  .operation-head{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;padding:16px 18px;background:color-mix(in srgb,var(--rf-accent,#3985ce) 6%,var(--rf-surface,var(--rf-panel,transparent)))}
+  .operation-title{display:grid;gap:4px}.operation-title h2{margin:0;font-size:clamp(1.3rem,2.4vw,1.9rem);line-height:1.15}.operation-title p{margin:0;color:var(--muted);max-width:75ch}.eyebrow,small,dt{color:var(--muted);font-size:.86em}
+  .operation-head-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}.state-chip{padding:5px 10px;border:1px solid color-mix(in srgb,var(--tone) 55%,var(--edge));border-radius:999px;color:var(--tone);font-size:.84em;white-space:nowrap}.state-chip[data-state=failed],.state-chip[data-state=offline]{--tone:var(--rf-danger,#d54a4a)}.state-chip[data-state=success],.state-chip[data-state=connected]{--tone:var(--rf-success,#199569)}
+  .operation-progress{display:flex;align-items:center;gap:9px;padding:10px 14px;flex-wrap:wrap}.progress-dot{width:9px;height:9px;border-radius:50%;background:var(--muted);flex:0 0 auto}.progress-dot.active{background:var(--tone);box-shadow:0 0 0 4px color-mix(in srgb,var(--tone) 15%,transparent)}
+  .route-diagram{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:stretch;gap:10px}.route-node{display:grid;gap:5px;padding:14px}.route-node strong{font-size:1.08rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.route-node span{color:var(--muted)}.route-arrow{display:grid;place-items:center;color:var(--tone);font-size:1.5rem;padding-inline:4px}
+  .metric-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.metric-tile{display:grid;gap:4px;padding:12px}.metric-tile strong{font-size:1.18rem;font-variant-numeric:tabular-nums}
+  .summary-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.card,.dns-panel,.action-panel,.technical-details,.live-progress,.loading-panel{padding:14px}.section-heading,.line{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.section-heading h3{margin:2px 0 0;font-size:1.08rem}.section-heading>strong{font-variant-numeric:tabular-nums}
+  .disk-card,.verification-card{display:grid;gap:12px;align-content:start}.disk-track{height:9px;overflow:hidden;border-radius:99px;background:color-mix(in srgb,var(--muted) 22%,transparent)}.disk-track span{display:block;height:100%;border-radius:inherit;background:var(--tone);transition:width .2s ease}.disk-facts,.verification-facts,.live-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.disk-facts div,.verification-facts,.live-facts{font-variant-numeric:tabular-nums}.disk-facts div{display:grid;gap:3px}.disk-facts strong{font-size:1.04rem}.estimate{padding-top:4px;border-top:1px solid var(--edge)}.positive{color:var(--rf-success,#199569)}.warning-inline{color:var(--rf-warning,#c88a24)}
+  .checks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.checks>div{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:7px;align-items:center;padding:8px;border:1px solid var(--edge);border-radius:8px}.checks>div.positive{border-color:color-mix(in srgb,var(--rf-success,#199569) 45%,var(--edge))}.verification-facts{font-size:.88em;color:var(--muted)}.verification-facts span{overflow-wrap:anywhere}
+  .dns-panel{display:grid;gap:8px}.dns-panel p{margin:0;color:var(--muted)}.dns-addresses{display:grid;gap:5px;padding:9px;border-radius:8px;background:color-mix(in srgb,var(--tone) 8%,transparent)}.dns-addresses span{overflow-wrap:anywhere}
+  .live-progress{display:grid;gap:10px;border-color:color-mix(in srgb,var(--tone) 48%,var(--edge));background:color-mix(in srgb,var(--tone) 5%,var(--rf-surface,var(--rf-panel,transparent)));font-variant-numeric:tabular-nums}.cleanup-progress{--tone:var(--rf-success,#199569)}progress{width:100%;max-width:100%;accent-color:var(--tone)}.rates{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr));gap:8px}.rates div{display:grid;gap:3px;align-content:start}.rates strong{font-size:1.02rem}
+  .action-panel{display:grid;gap:12px}.connection-block,.advanced-options,.technical-block{display:grid;gap:9px;padding-top:10px;border-top:1px solid var(--edge)}.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.fields label,.advanced-options label{display:grid;gap:5px}.check-option{display:flex!important;align-items:flex-start;gap:8px!important}.check-option input{width:17px;height:17px;flex:0 0 auto}.switch{display:flex;align-items:center;gap:2px;padding:3px;border:1px solid var(--edge);border-radius:9px}.switch button{font:inherit;background:transparent;color:inherit;border:0;border-radius:6px;padding:5px 10px;cursor:pointer}.switch [aria-pressed=true]{background:color-mix(in srgb,var(--tone) 17%,transparent);font-weight:600}.disk-options{display:grid;gap:7px;border:1px solid var(--edge);border-radius:8px;padding:10px}.disk-options legend{padding-inline:4px;color:var(--muted)}.rf-actions{display:flex;gap:8px;flex-wrap:wrap}.rf-actions button{min-width:150px}.cleanup-confirm{display:grid;gap:7px;padding:11px;border:1px solid var(--tone);border-radius:8px;background:color-mix(in srgb,var(--tone) 8%,transparent)}.return-warning,.issue{padding:10px 12px;border-radius:8px;background:color-mix(in srgb,var(--rf-warning,#c88a24) 10%,transparent)}.issue{--tone:var(--rf-danger,#d54a4a);background:color-mix(in srgb,var(--tone) 10%,transparent)}
+  .technical-details{padding:0}.technical-details>summary{padding:14px;cursor:pointer;font-weight:600}.technical-body{display:grid;gap:10px;padding:0 14px 14px}.technical-block{overflow-wrap:anywhere}.accounting-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.accounting-grid>div{display:grid;gap:3px;padding:8px;border:1px solid var(--edge);border-radius:7px}.accounting-grid strong{font-variant-numeric:tabular-nums}.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:10px}.host{display:grid;gap:7px;padding:11px;border:1px solid var(--edge);border-radius:8px}.host dl{margin:0}.host dl div{display:flex;justify-content:space-between;gap:8px;border-top:1px solid var(--edge);padding:6px 0}.host dd{margin:0;text-align:end}.counts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.counts details{padding:7px;border:1px solid var(--edge);border-radius:7px}.stage-groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:9px}.stage-group{display:grid;gap:8px;padding:9px;border:1px solid var(--edge);border-radius:8px}.stage-chips{display:flex;flex-wrap:wrap;gap:5px}.stage-chip{display:inline-flex;align-items:center;gap:4px;padding:4px 7px;border-radius:999px;background:color-mix(in srgb,var(--muted) 10%,transparent);font-size:.8em}.stage-chip i{font-style:normal}.stage-chip[data-result=success]{color:var(--rf-success,#199569)}.stage-chip[data-result=failed]{color:var(--rf-danger,#d54a4a)}.stage-chip[data-result=running]{color:var(--tone)}.log pre{margin:0;white-space:pre-wrap;overflow:auto;max-height:18rem;font-size:.88em;line-height:1.6}.loading-panel{text-align:center;color:var(--muted)}
+  input,textarea,select{box-sizing:border-box;width:100%;min-width:0;max-width:100%;accent-color:var(--tone)}summary{cursor:pointer}details p{margin:0;padding:6px 0}h3,p,pre{margin:0}
+  @media(max-width:920px){.summary-pair{grid-template-columns:minmax(0,1fr)}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.accounting-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  @media(max-width:700px){.operation-head{display:grid}.operation-head-actions{justify-content:flex-start}.route-diagram{grid-template-columns:minmax(0,1fr)}.route-arrow{transform:rotate(90deg);height:22px}.fields,.checks,.pair,.counts,.stage-groups{grid-template-columns:minmax(0,1fr)}.rf-actions button{width:100%;min-width:0}.operation-progress{align-items:flex-start}.live-facts,.disk-facts,.verification-facts{grid-template-columns:minmax(0,1fr)}}
+  @media(max-width:460px){.metric-grid{grid-template-columns:minmax(0,1fr)}.accounting-grid{grid-template-columns:minmax(0,1fr)}.card,.dns-panel,.action-panel,.technical-details,.live-progress{padding:11px}.operation-head{padding:13px}}
 </style>
 
 

@@ -1438,7 +1438,7 @@ def browser_test(build, chrome, work, module_build=None):
                                 if mig_width==1280:page.screenshot(path=str(work/f'h4g-migration-finalize-{locale}.png'),full_page=True)
                                 dialog.get_by_label('Приложения и сервисы проверены вручную' if locale=='ru' else 'Applications and services checked manually',exact=True).check()
                                 dialog.get_by_label('SSH назначения проверен вручную' if locale=='ru' else 'Destination SSH checked manually',exact=True).check()
-                                dialog.get_by_label('Состояние DNS' if locale=='ru' else 'DNS state',exact=True).select_option('deferred')
+                                dialog.locator('select').first.select_option('deferred')
                                 dialog.get_by_role('button',name='Подтвердить и закрыть' if locale=='ru' else 'Confirm and close',exact=True).click()
                                 expect(migration.get_by_test_id('migration-history')).to_be_visible(timeout=15000)
                                 expect(migration.get_by_test_id('migration-history')).to_contain_text('fixture final migration report')

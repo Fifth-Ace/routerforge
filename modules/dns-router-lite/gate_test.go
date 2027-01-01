@@ -566,6 +566,42 @@ func TestP0FirewallReloadDuringLeaseActivation(t *testing.T) {
 	}
 }
 
+func TestP0PriorityDriftDoesNotBecomePermanentConflict(t *testing.T) {
+	ctx := context.Background()
+	g, model, kernel := gateFixture(t)
+	if err := g.Enable(ctx, "192.168.10.1:55358"); err != nil {
+		t.Fatal(err)
+	}
+	model.mu.Lock()
+	rules := model.chains["iptables"]["PREROUTING"]
+	rules[0], rules[1] = rules[1], rules[0]
+	model.mu.Unlock()
+	// Seed the same short-lived drift history that repeated NDM rebuilds
+	// produce. It must remain recoverable rather than becoming CONFLICT.
+	kernel.reorders = []time.Time{time.Now(), time.Now()}
+	err := g.Reconcile(ctx, false)
+	if !errors.Is(err, errGateTopologyChanged) {
+		t.Fatalf("priority drift was not classified as transient topology: %v", err)
+	}
+	if status := g.Status(); status["state"] != "DEGRADED" || status["desired"] != true {
+		t.Fatalf("priority drift lost recoverable state: %v", status)
+	}
+	if status := g.Status(); status["state"] == "CONFLICT" {
+		t.Fatalf("priority drift became a permanent conflict: %v", status)
+	}
+	// No manual retry is needed once NDM stops rebuilding the chain.
+	model.mu.Lock()
+	rules = model.chains["iptables"]["PREROUTING"]
+	rules[0], rules[1] = rules[1], rules[0]
+	model.mu.Unlock()
+	if err := g.Reconcile(ctx, false); err != nil {
+		t.Fatal("automatic priority-drift recovery failed:", err)
+	}
+	if status := g.Status(); status["state"] != "ACTIVE" || status["active"] != true {
+		t.Fatalf("gate did not recover after transient drift: %v", status)
+	}
+}
+
 func TestP19GateNeverActivatesWhenReadinessOrIPv6Fails(t *testing.T) {
 	for _, which := range []string{"listener", "ipv6", "partial"} {
 		t.Run(which, func(t *testing.T) {

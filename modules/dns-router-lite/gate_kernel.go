@@ -377,7 +377,12 @@ func (k *LinuxGate) Ensure(ctx context.Context, p GatePlan) (until time.Time, er
 			}
 			k.reorders = recent
 			if len(k.reorders) >= 2 {
-				return time.Time{}, conflict("repeated priority drift; refusing a firewall priority fight")
+				// NDM can rebuild PREROUTING after an otherwise valid activation.
+				// Repeated movement of our owned jump is transient topology drift,
+				// not proof of a foreign DNS interceptor.  Return the existing
+				// topology sentinel so the Gate worker backs off and retries later;
+				// only view() conflicts with an actual foreign rule are hard stops.
+				return time.Time{}, fmt.Errorf("%w: repeated priority drift; deferring gate repair", errGateTopologyChanged)
 			}
 			k.reorders = append(k.reorders, now)
 		}

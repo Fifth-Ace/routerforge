@@ -16,16 +16,15 @@
   <header class="module-heading">
     <div class="module-heading-copy">
       <span class="eyebrow">ROUTERFORGE · DNS</span>
-      <h1>DNS Router</h1>
-      <p>Выбирай DNS-серверы, назначай домены и при необходимости включай RouterForge для всей локальной сети.</p>
+      <h1>DNS Router <span class="status heading-status" id="serviceBadge" role="status">Проверяем…</span></h1>
+      <p>Управление DNS для локальной сети, списков доменов и резервных серверов.</p>
     </div>
-    <div class="top-actions dns-toolbar" role="toolbar" aria-label="Режим, состояние и действия DNS Router">
+    <div class="top-actions dns-toolbar" role="toolbar" aria-label="Режим и действия DNS Router">
       <label class="p21-mode-label"><span data-p21-i18n="mode">Режим</span><select id="p21Mode" class="p22-legacy-mode" aria-label="Режим DNS"><option value="basic" data-p21-i18n="basic">Обычный</option><option value="advanced" data-p21-i18n="advanced">Расширенный</option></select></label>
       <div id="rf-dns-lite-svelte-mode" style="display:contents"><div class="p22-mode-switch rfds-segmented" role="group" aria-label="Режим DNS Router"><button id="p22ModeBasic" type="button" aria-pressed="true">Обычный</button><button id="p22ModeAdvanced" type="button" aria-pressed="false">Расширенный</button></div></div>
       <div class="dns-toolbar-end">
-        <span class="dns-toolbar-label">Доступность и инструменты</span>
-        <div class="dns-toolbar-badges"><span class="status" id="p21ActiveBadge" hidden>Активны правила устройств</span><span class="status" id="serviceBadge" role="status">Проверяем…</span></div>
-        <div class="dns-toolbar-links"><a href="/dns" target="_top" class="button subtle" id="nativeDNSLink">DNS-аналитика <span aria-hidden="true">↗</span></a><span id="rf-lite-reload-slot" style="display:contents"></span></div>
+        <div class="dns-toolbar-badges"><span class="status" id="p21ActiveBadge" hidden>Активны правила устройств</span></div>
+        <div class="dns-toolbar-links"><span id="rf-lite-reload-slot" style="display:contents"></span></div>
       </div>
     </div>
   </header>
@@ -34,61 +33,60 @@
     <span id="rf-dns-lite-svelte-advanced-nav" style="display:contents"></span>
     <span id="rf-dns-lite-settings-nav-slot" style="display:contents"></span>
     <span id="rf-lite-log-nav-slot" style="display:contents"></span>
+    <a href="/dns" target="_top" class="button subtle dns-analytics-link" id="nativeDNSLink">DNS-аналитика <span aria-hidden="true">↗</span></a>
   </nav>
-  <div class="notice" id="feedback" role="status" aria-live="polite">Загружаем настройки…</div>
 
   <section id="pageDns" aria-label="DNS и домены">
     <section class="health-overview" id="healthOverview" aria-label="Состояние DNS Router">
       <div class="health-caption"><span>Состояние DNS Router</span><small id="healthUpdated" class="muted">Нет измерений</small></div>
       <div class="health-metrics">
         <div><small>Основной DNS LAN</small><strong id="healthGate">—</strong><span>Маршрутизация UDP/TCP 53</span></div>
-        <div><small>DNS-серверы</small><strong id="healthServers">—</strong><span>Доступность по прямым проверкам</span></div>
+        <div><small>Доступность DNS</small><strong id="healthServers">—</strong><span>Проверенные upstream-серверы</span></div>
         <div><small>Запросы за 5 минут</small><strong id="healthRequests">—</strong><span>Только RouterForge · без тестов</span></div>
         <div><small>Худший p95 upstream</small><strong id="healthP95">—</strong><span>Реальные ответы · до 1024 на DNS за 5 минут</span></div>
       </div>
-      <div class="health-native"><span>Штатный DNS Keenetic: <small id="nativeDNSHealth">Проверяем модуль DNS…</small></span></div>
     </section>
-    <details class="gate-shell" id="gateShell"><summary class="gate-summary"><span><b>Основной DNS для LAN</b><small>Управление перехватом DNS и применённой конфигурацией</small></span><span class="status" id="gateCompactBadge">Проверяем…</span></summary>
-    <section class="panel gate-panel" id="systemGatePanel" aria-label="Основной DNS для LAN" data-state="stock">
+    <section class="panel gate-panel gate-shell" id="systemGatePanel" aria-label="Основной DNS для LAN" data-state="stock">
       <div class="section-title gate-heading">
         <div class="gate-heading-copy">
-          <span class="eyebrow">ОСНОВНОЙ DNS ДЛЯ LAN</span>
-          <h2>Один переключатель для всей локальной сети</h2>
-          <p>Обычные DNS-запросы устройств LAN (UDP/TCP 53) будут направляться через RouterForge. Штатные настройки Keenetic не переписываются.</p>
+          <span class="eyebrow">DNS ДЛЯ LAN</span>
+          <h2>Управление DNS для локальной сети</h2>
+          <p>Выбор upstream и переключение LAN-перехвата. Штатные настройки Keenetic не переписываются.</p>
         </div>
         <span class="status" id="gateBadge" role="status">Выключен</span>
+        <span class="status gate-compat-status" id="gateCompactBadge" aria-hidden="true">Проверяем…</span>
       </div>
+      <div class="notice" id="feedback" role="status" aria-live="polite">Загружаем настройки…</div>
       <div class="gate-config">
         <label class="field gate-default"><span>DNS по умолчанию в RouterForge <b class="required">*</b></span><span id="rf-lite-default-dns-slot" style="display:contents"></span><small>Используется для доменов, которых нет в списках. Домены из списков идут на назначенный им DNS.</small></label>
         <div class="gate-service-summary"><span>DNS-сервис</span><strong id="listenerSummary">—</strong><small id="connectionSummary">Для LAN-режима отдельное тестовое устройство не требуется.</small></div>
       </div>
-      <div class="gate-instruction">
-        <strong>Как заменить DNS для всей LAN</strong>
-        <p>Выбери DNS по умолчанию → нажми «Сохранить и запустить DNS» → проверь готовность → нажми «Включить для LAN».</p>
-        <small>Подключать MAC-адрес отдельного устройства не нужно. Последний выбор ON/OFF сохраняется; DoH/DoT/DoQ приложений и DNS внутри VPN этим Gate не перехватываются.</small>
-      </div>
       <p class="route-advice" id="gateAdvice">Системный DNS выключен. Сейчас запросы обрабатывает Keenetic.</p>
       <div id="rf-lite-gate-actions-slot" style="display:contents"></div>
-      <div id="runStatus" class="result">Состояние DNS-сервиса загружается…</div>
-      <p id="routeAdvice" class="route-advice" role="status">Проверяем, доходят ли запросы до DNS Router…</p>
-      <details class="inner-details service-tools" id="serviceTools">
-        <summary>Другие действия с DNS-сервисом <span class="hint">Проверка и обслуживание</span></summary>
-        <div id="rf-lite-service-actions-slot" style="display:contents"></div>
-      </details>
-      <details class="inner-details legacy-test-device" id="clientConnection">
-        <summary>Тестовое подключение одного устройства <span class="hint">Необязательно · для диагностики</span></summary>
-        <p class="muted">Это отдельный точечный режим для диагностики через профиль Keenetic. Для замены DNS всей LAN он не нужен.</p>
-        <div id="rf-lite-client-fields-slot" style="display:contents"></div>
-        <div id="rf-lite-client-actions-slot" style="display:contents"></div>
-        <p class="muted">Для теста выключи Private DNS / DoH на устройстве. При недоступном Entware подключённое устройство может остаться без DNS — возврат делается по IP-адресу роутера.</p>
-      </details>
-      <details class="inner-details" id="additionalSettings">
-        <summary>Дополнительные настройки <span class="hint">Обычно не нужны</span></summary>
-        <div id="rf-dns-lite-basic-service-slot" style="display:contents"></div>
-        <div id="rf-dns-lite-basic-cache-slot" style="display:contents"></div>
+      <details class="inner-details technical-details" id="technicalDetails">
+        <summary>Технические подробности и обслуживание <span class="hint">Состояние listener, штатного DNS и диагностика</span></summary>
+        <div id="runStatus" class="result">Состояние DNS-сервиса загружается…</div>
+        <p id="routeAdvice" class="route-advice" role="status">Проверяем, доходят ли запросы до DNS Router…</p>
+        <p class="technical-native">Штатный DNS Keenetic: <small id="nativeDNSHealth">Проверяем модуль DNS…</small></p>
+        <div id="rf-lite-native-actions-slot" style="display:contents"></div>
+        <details class="inner-details service-tools" id="serviceTools">
+          <summary>Другие действия с DNS-сервисом <span class="hint">Проверка и обслуживание</span></summary>
+          <div id="rf-lite-service-actions-slot" style="display:contents"></div>
+        </details>
+        <details class="inner-details legacy-test-device" id="clientConnection">
+          <summary>Тестовое подключение одного устройства <span class="hint">Необязательно · для диагностики</span></summary>
+          <p class="muted">Это отдельный точечный режим для диагностики через профиль Keenetic. Для замены DNS всей LAN он не нужен.</p>
+          <div id="rf-lite-client-fields-slot" style="display:contents"></div>
+          <div id="rf-lite-client-actions-slot" style="display:contents"></div>
+          <p class="muted">Для теста выключи Private DNS / DoH на устройстве. При недоступном Entware подключённое устройство может остаться без DNS — возврат делается по IP-адресу роутера.</p>
+        </details>
+        <details class="inner-details" id="additionalSettings">
+          <summary>Дополнительные настройки <span class="hint">Обычно не нужны</span></summary>
+          <div id="rf-dns-lite-basic-service-slot" style="display:contents"></div>
+          <div id="rf-dns-lite-basic-cache-slot" style="display:contents"></div>
+        </details>
       </details>
     </section>
-    </details>
     <div id="rf-lite-dns-form-slot" style="display:contents"></div>
     <div class="routing-workspace" aria-label="DNS-серверы и домены">
       <aside class="panel upstream-pane" aria-label="DNS-серверы">

@@ -734,6 +734,201 @@ input,select,textarea{min-height:var(--rf-p194-control);padding:6px 9px;border-r
   #dnsLiteApp .domain-pane .editor { padding-left: 11px; padding-right: 11px; }
 }
 
+/* MP11.DNS UI: compose the existing blocks into the compact LAN-first
+   workspace from the approved visual specification. This is a local layout
+   layer; typography tokens, controls and all existing IDs stay unchanged. */
+#dnsLiteApp .module-heading {
+  align-items: center;
+  min-height: 0;
+  padding-bottom: 4px;
+}
+#dnsLiteApp .module-heading-copy h1 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+#dnsLiteApp .heading-status {
+  display: inline-flex;
+  vertical-align: middle;
+  font-size: 11px;
+  font-weight: 700;
+}
+#dnsLiteApp .top-actions {
+  align-items: center;
+  gap: 8px;
+}
+#dnsLiteApp .dns-toolbar-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#dnsLiteApp .dns-toolbar-end .dns-toolbar-badges {
+  display: none;
+}
+#dnsLiteApp .dns-toolbar-links {
+  display: flex;
+  align-items: center;
+}
+#dnsLiteApp .tabs {
+  min-height: 38px;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+}
+#dnsLiteApp .tabs .tab {
+  min-height: 32px;
+  padding: 6px 12px;
+}
+#dnsLiteApp .dns-analytics-link {
+  margin-left: auto;
+  min-height: 32px;
+  padding: 6px 11px;
+  font-size: 11px;
+}
+#dnsLiteApp #pageDns {
+  gap: 11px;
+}
+#dnsLiteApp .health-overview {
+  gap: 7px;
+}
+#dnsLiteApp .health-caption {
+  min-height: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+#dnsLiteApp .health-metrics {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 9px;
+}
+#dnsLiteApp .health-metrics > div {
+  min-height: 82px;
+  padding: 11px 13px;
+}
+#dnsLiteApp .health-metrics strong {
+  font-size: 21px;
+}
+#dnsLiteApp .gate-shell {
+  border-radius: var(--rf-p195b-radius);
+  overflow: visible;
+  background: var(--surface);
+}
+#dnsLiteApp .gate-shell > .gate-panel {
+  border: 0;
+}
+#dnsLiteApp .gate-heading {
+  position: relative;
+  align-items: center;
+  margin-bottom: 11px;
+}
+#dnsLiteApp .gate-heading-copy h2 {
+  font-size: 17px;
+}
+#dnsLiteApp .gate-heading-copy p {
+  max-width: 72ch;
+}
+#dnsLiteApp .gate-compat-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+#dnsLiteApp .gate-panel > .notice {
+  margin: 0 0 10px;
+}
+#dnsLiteApp .gate-panel .gate-config {
+  gap: 10px;
+}
+#dnsLiteApp .gate-panel .gate-actions {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+#dnsLiteApp .gate-panel .gate-actions > .button {
+  min-height: var(--control-height);
+}
+#dnsLiteApp .gate-panel[data-state="degraded"] #gateBadge,
+#dnsLiteApp .gate-panel[data-state="degraded"] #gateAdvice {
+  color: var(--accent);
+}
+#dnsLiteApp .gate-panel[data-state="degraded"] #gateAdvice {
+  border-color: var(--accent);
+}
+#dnsLiteApp .gate-panel[data-state="conflict"] #gateBadge,
+#dnsLiteApp .gate-panel[data-state="conflict"] #gateAdvice,
+#dnsLiteApp .gate-panel[data-state="recovery"] #gateBadge,
+#dnsLiteApp .gate-panel[data-state="recovery"] #gateAdvice {
+  color: var(--bad);
+}
+#dnsLiteApp .gate-panel[data-state="conflict"] #gateAdvice,
+#dnsLiteApp .gate-panel[data-state="recovery"] #gateAdvice {
+  border-color: var(--bad);
+}
+#dnsLiteApp .gate-native-advanced {
+  flex-basis: 100%;
+  margin-top: 2px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--border);
+}
+#dnsLiteApp .gate-native-advanced summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 650;
+}
+#dnsLiteApp .gate-native-advanced p {
+  margin: 7px 0;
+  max-width: 80ch;
+  line-height: 1.45;
+}
+#dnsLiteApp .gate-native-advanced .button {
+  min-height: 32px;
+  margin: 0 7px 7px 0;
+}
+#dnsLiteApp .technical-details {
+  margin-top: 10px;
+  padding-top: 9px;
+}
+#dnsLiteApp .technical-details > summary {
+  min-height: 30px;
+}
+#dnsLiteApp .technical-native {
+  margin: 9px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius);
+  background: var(--surface2);
+  color: var(--muted);
+  font-size: 11px;
+}
+#dnsLiteApp .technical-native small {
+  color: inherit;
+}
+#dnsLiteApp .technical-details .route-advice {
+  margin: 9px 0;
+}
+@media (max-width: 960px) {
+  #dnsLiteApp .health-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #dnsLiteApp .module-heading { align-items: flex-start; }
+}
+@media (max-width: 670px) {
+  #dnsLiteApp .module-heading { flex-direction: column; }
+  #dnsLiteApp .top-actions { width: 100%; justify-content: space-between; }
+  #dnsLiteApp .health-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #dnsLiteApp .dns-analytics-link { margin-left: 0; }
+}
+@media (max-width: 430px) {
+  #dnsLiteApp .health-metrics { grid-template-columns: minmax(0, 1fr); }
+  #dnsLiteApp .gate-heading { align-items: flex-start; }
+  #dnsLiteApp .gate-heading > #gateBadge { margin-left: auto; }
+  #dnsLiteApp .tabs { overflow-x: auto; }
+  #dnsLiteApp .tabs .tab { flex: 0 0 auto; }
+}
+
 /* P21 additive advanced controls; the P19.5b DNS workspace stays intact. */
 .p21-mode-label{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)}
 .p21-mode-label select{width:auto;min-height:30px;padding:4px 8px}

@@ -12,10 +12,9 @@
     <button id="p22ModeAdvanced" type="button" class:selected={mode === 'advanced'} aria-pressed={mode === 'advanced'} onclick={() => onMode('advanced')}>{rfUi("Расширенный","Advanced")}</button>
   </div>
 </div>
-<div class="dns-toolbar-runtime">
-  <span class="dns-toolbar-label">{rfUi("DNS-сервис","DNS service")}</span>
-  <div class="dns-toolbar-runtime-body">
-    <span class="status" role="status" aria-live="polite" title={error || 'Только чтение, без изменения DNS'}>{text} · {listener}</span>
-    <button class="button subtle dns-toolbar-check" type="button" disabled={busy} onclick={onRefresh} aria-label={rfUi("Проверить DNS без изменения настроек","Test DNS without changing settings")}>{rfUi("↻ Проверить","↻ Check")}</button>
-  </div>
+<!-- Kept as a zero-visual compatibility host for the shipped Core shell.
+     Runtime state is shown once in the page heading; this must not create a
+     second status badge or a second refresh action. -->
+<div class="dns-toolbar-runtime" hidden aria-hidden="true">
+  <span class="status" role="status" title={error || 'Read-only DNS status'}>{text} · {listener}</span>
 </div>

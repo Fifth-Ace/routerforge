@@ -2,7 +2,7 @@
   import {compatibilityMessage,outcomeOf,actionsFor,duration,bytes,platformError} from './migration-view.js';
   import {onMount,onDestroy} from 'svelte';
   export let devices,connectionId,generation,req,locale,choose;
-  let status=null,problem='',operationError='',busy=false,polling=false,mode='ssh',source='',host='',port=22,user='root',auth='password',secret='',timer,closed=false,controller=new AbortController(),pollController=null,refreshEpoch=0;
+  let status=null,problem='',operationError='',busy=false,polling=false,manualRefresh=false,mode='ssh',source='',host='',port=22,user='root',auth='password',secret='',timer,closed=false,controller=new AbortController(),pollController=null,refreshEpoch=0;
   let awaiting=null;
   $: tr=locale==='en'?(ru,en)=>en:(ru,en)=>ru;
   $: targets=devices.filter(d=>d.enabled).flatMap(d=>d.connections.filter(c=>c.enabled&&c.managementConfigured&&c.adapterId==='rfs-api').map(c=>({id:c.id,device:d.id,name:d.name})));
@@ -247,9 +247,9 @@
     if(!reply.ok)throw Object.assign(Error(reply.error||'MIGRATION_UNAVAILABLE'),{uncertain:reply.uncertain});
     return reply.result;
   }
-  async function update(op=''){
-    const background=!op;
-    if(closed||(background?(busy||polling):(busy||awaiting)))return;
+  async function update(op='',manual=false){
+    const background=!op&&!manual;
+    if(closed||(op?(busy||awaiting):(background?(busy||polling):busy)))return;
     clearTimeout(timer);
     const epoch=++refreshEpoch;
     let requestController;
@@ -260,7 +260,8 @@
     }else{
       if(pollController){pollController.abort();pollController=null;polling=false;}
       requestController=controller;
-      busy=true;
+      if(op)busy=true;
+      else manualRefresh=true;
     }
     const signal=requestController.signal;
     if(op){problem='';pending=op;}
@@ -330,12 +331,13 @@
         if(!status)problem=failure;
       }else{
         problem=failure;
-        operationError=problem;problem='';
+        if(op){operationError=problem;problem='';}
       }
     }finally{
       if(background){
         if(pollController===requestController){pollController=null;polling=false;}
-      }else{pending='';busy=false;}
+      }else if(op){pending='';busy=false;}
+      else manualRefresh=false;
       if(!closed&&(status||problem)&&(background?epoch===refreshEpoch:true))timer=setTimeout(()=>update(),problem?2500:awaiting||status.active?1400:newMigration?2000:10000);
     }
   }
@@ -352,7 +354,7 @@
     </div>
     <div class="operation-head-actions">
       {#if status&&!newMigration}<span class="state-chip" data-state={showState}>{status.active?tr('Выполняется','Running'):tr('Подтверждено','Confirmed')}</span>{/if}
-      <button class="button" type="button" data-refresh disabled={busy} onclick={()=>update()}>{tr('Обновить','Refresh')}</button>
+      <button class="button" type="button" data-refresh disabled={busy||manualRefresh} onclick={()=>update('',true)}>{tr('Обновить','Refresh')}</button>
     </div>
   </header>
 

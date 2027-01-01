@@ -1465,43 +1465,43 @@ def browser_test(build, chrome, work, module_build=None):
                                     expect(migration.locator('input[placeholder="IP / DNS"]')).to_have_value('new-source.test')
                                     expect(migration.locator('input[type=password]')).to_have_value('new-secret')
                                     expect(migration.get_by_test_id('migration-history')).to_have_count(0)
-                                 if mig_width==1280 and locale=='ru':
-                                     # H4H: polling is deliberately slow and temporarily fails while
-                                     # the user is editing the new-migration form.  The form must keep
-                                     # its enabled state, layout, values and focus for a full minute.
-                                     host_field=migration.locator('input[placeholder="IP / DNS"]')
-                                     speed_field=migration.locator('[data-speed]')
-                                     host_field.focus();expect(host_field).to_be_focused()
-                                     page.wait_for_timeout(4500)
-                                     expect(host_field).to_be_focused()
-                                     expect(host_field).to_have_value('new-source.test')
-                                     speed_field.focus();page.keyboard.press('Alt+ArrowDown');expect(speed_field).to_be_focused()
-                                     model['mig_status_delay']=0.35;model['mig_status_failures']=2
-                                     before_controls=page.evaluate("""() => {
-                                       const root=document.querySelector('[data-testid="migration-panel"]');
-                                       return ['input[placeholder="IP / DNS"]','input[type="password"]','select[data-destination]','select[data-speed]'].map(selector=>{
-                                         const el=root.querySelector(selector);const rect=el.getBoundingClientRect();
-                                         return {selector,disabled:!!el.disabled,opacity:getComputedStyle(el).opacity,
-                                           rect:[rect.x,rect.y,rect.width,rect.height]};
-                                       });
-                                     }""")
-                                     page.wait_for_timeout(61000)
-                                     after_controls=page.evaluate("""() => {
-                                       const root=document.querySelector('[data-testid="migration-panel"]');
-                                       return ['input[placeholder="IP / DNS"]','input[type="password"]','select[data-destination]','select[data-speed]'].map(selector=>{
-                                         const el=root.querySelector(selector);const rect=el.getBoundingClientRect();
-                                         return {selector,disabled:!!el.disabled,opacity:getComputedStyle(el).opacity,
-                                           rect:[rect.x,rect.y,rect.width,rect.height]};
-                                       });
-                                     }""")
-                                     assert before_controls==after_controls,(before_controls,after_controls)
-                                     expect(speed_field).to_be_focused()
-                                     expect(host_field).to_have_value('new-source.test')
-                                     expect(migration.locator('input[type=password]')).to_have_value('new-secret')
-                                     expect(migration.get_by_test_id('migration-history')).to_have_count(0)
-                                     assert migration.locator('[role=alert]').count()==0,'transient polling error changed the form'
-                                     model.pop('mig_status_delay',None);model.pop('mig_status_failures',None)
-                                     print('H4H-MIGRATION-POLLING: PASS / RU / 60s / slow+temporary-failure',flush=True)
+                                if mig_width==1280 and locale=='ru':
+                                    # H4H: polling is deliberately slow and temporarily fails while
+                                    # the user is editing the new-migration form.  The form must keep
+                                    # its enabled state, layout, values and focus for a full minute.
+                                    host_field=migration.locator('input[placeholder="IP / DNS"]')
+                                    speed_field=migration.locator('[data-speed]')
+                                    host_field.focus();expect(host_field).to_be_focused()
+                                    page.wait_for_timeout(4500)
+                                    expect(host_field).to_be_focused()
+                                    expect(host_field).to_have_value('new-source.test')
+                                    speed_field.click();expect(speed_field).to_be_focused()
+                                    model['mig_status_delay']=0.35;model['mig_status_failures']=2
+                                    before_controls=page.evaluate("""() => {
+                                      const root=document.querySelector('[data-testid="migration-panel"]');
+                                      return ['input[placeholder="IP / DNS"]','input[type="password"]','select[data-destination]','select[data-speed]'].map(selector=>{
+                                        const el=root.querySelector(selector);const rect=el.getBoundingClientRect();
+                                        return {selector,disabled:!!el.disabled,opacity:getComputedStyle(el).opacity,
+                                          rect:[rect.x,rect.y,rect.width,rect.height]};
+                                      });
+                                    }""")
+                                    page.wait_for_timeout(61000)
+                                    after_controls=page.evaluate("""() => {
+                                      const root=document.querySelector('[data-testid="migration-panel"]');
+                                      return ['input[placeholder="IP / DNS"]','input[type="password"]','select[data-destination]','select[data-speed]'].map(selector=>{
+                                        const el=root.querySelector(selector);const rect=el.getBoundingClientRect();
+                                        return {selector,disabled:!!el.disabled,opacity:getComputedStyle(el).opacity,
+                                          rect:[rect.x,rect.y,rect.width,rect.height]};
+                                      });
+                                    }""")
+                                    assert before_controls==after_controls,(before_controls,after_controls)
+                                    expect(speed_field).to_be_focused()
+                                    expect(host_field).to_have_value('new-source.test')
+                                    expect(migration.locator('input[type=password]')).to_have_value('new-secret')
+                                    expect(migration.get_by_test_id('migration-history')).to_have_count(0)
+                                    assert migration.locator('[role=alert]').count()==0,'transient polling error changed the form'
+                                    model.pop('mig_status_delay',None);model.pop('mig_status_failures',None)
+                                    print('H4H-MIGRATION-POLLING: PASS / RU / 60s / slow+temporary-failure',flush=True)
                                 page.screenshot(path=str(work/f'h4f-migration-new-{locale}.png'),full_page=True)
                                 migration.get_by_test_id('cancel-new-migration').click()
                                 expect(migration.get_by_test_id('migration-history')).to_be_visible()

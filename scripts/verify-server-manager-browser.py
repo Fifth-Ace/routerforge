@@ -1441,7 +1441,7 @@ def browser_test(build, chrome, work, module_build=None):
                                 dialog.locator('select').first.select_option('deferred')
                                 dialog.get_by_role('button',name='Подтвердить и закрыть' if locale=='ru' else 'Confirm and close',exact=True).click()
                                 expect(migration.get_by_test_id('migration-history')).to_be_visible(timeout=15000)
-                                expect(migration.get_by_test_id('migration-history')).to_contain_text('fixture final migration report')
+                                expect(migration.get_by_test_id('migration-history')).to_contain_text('Source VPS')
                                 expect(migration.get_by_test_id('migration-history')).to_contain_text('00:00:42')
                                 expect(migration.get_by_test_id('migration-history')).to_contain_text('00:00:58')
                                 migration.get_by_test_id('migration-report').click()

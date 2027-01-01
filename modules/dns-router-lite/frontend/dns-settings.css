@@ -352,6 +352,16 @@ html, body { font-size:14px; }
 #dnsLiteApp .health-metrics strong {font-size:24px;}
 #dnsLiteApp .health-metrics small,
 #dnsLiteApp .health-metrics span {font-size:12px;line-height:1.45;}
+
+/* MP11.DNS.UI final cascade: the settings sheet is loaded after module.css;
+   keep the four overview values visually dominant in the shipped page. */
+#dnsLiteApp .health-metrics strong {
+  color: var(--text);
+  font-size: clamp(25px, 2.1vw, 32px);
+  line-height: 1.12;
+  font-weight: 800;
+  letter-spacing: -.03em;
+}
 #dnsLiteApp .gate-shell > summary b {font-size:14px;}
 #dnsLiteApp .gate-shell > summary small {font-size:12px;}
 #dnsLiteApp #gateCompactBadge {font-size:12px;}

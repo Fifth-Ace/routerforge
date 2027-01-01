@@ -278,7 +278,7 @@
       if(!Array.isArray(next.actions))throw Error('MIGRATION_STATUS_INVALID');
       const previousRun=status?.task?.run;
       status=next;
-      if(next.finalized&&viewMode==='auto')viewMode='history';
+      if(next.finalized&&(viewMode==='auto'||op==='finalize'))viewMode='history';
       if(next.id&&!next.finalized)viewMode='operation';
       if(awaiting){
         const observed=next.task?.requestId===awaiting.requestId||

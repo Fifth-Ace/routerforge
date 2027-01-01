@@ -2,7 +2,7 @@
   import {compatibilityMessage,outcomeOf,actionsFor,duration,bytes,platformError} from './migration-view.js';
   import {onMount,onDestroy} from 'svelte';
   export let devices,connectionId,generation,req,locale,choose;
-  let status=null,problem='',operationError='',busy=false,mode='ssh',source='',host='',port=22,user='root',auth='password',secret='',timer,closed=false,controller=new AbortController();
+  let status=null,problem='',operationError='',busy=false,polling=false,mode='ssh',source='',host='',port=22,user='root',auth='password',secret='',timer,closed=false,controller=new AbortController(),pollController=null,refreshEpoch=0;
   let awaiting=null;
   $: tr=locale==='en'?(ru,en)=>en:(ru,en)=>ru;
   $: targets=devices.filter(d=>d.enabled).flatMap(d=>d.connections.filter(c=>c.enabled&&c.managementConfigured&&c.adapterId==='rfs-api').map(c=>({id:c.id,device:d.id,name:d.name})));
@@ -240,8 +240,7 @@
     host=ep?.host||'';port=ep?.port||22;secret='';
   }
   function toggleExclusion(path,checked){diskExclusions=checked?[...new Set([...diskExclusions,path])]:diskExclusions.filter(x=>x!==path);optionsEdited=true;}
-  async function rpc(request){
-    const signal=controller.signal;
+  async function rpc(request,signal=controller.signal){
     const cat=await req('/api/platform/foundation/catalog',{signal});
     if(cat.current.generation!==undefined&&cat.current.generation!==generation)throw Error('CATALOG_CHANGED');
     const reply=await req('/api/modules/server-manager/management-backup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({connectionId,etag:cat.current.etag,request}),signal});
@@ -249,12 +248,25 @@
     return reply.result;
   }
   async function update(op=''){
-    if(closed||busy||op&&awaiting)return;
+    const background=!op;
+    if(closed||(background?(busy||polling):(busy||awaiting)))return;
     clearTimeout(timer);
-    busy=true;problem='';pending=op;
+    const epoch=++refreshEpoch;
+    let requestController;
+    if(background){
+      requestController=new AbortController();
+      pollController=requestController;
+      polling=true;
+    }else{
+      if(pollController){pollController.abort();pollController=null;polling=false;}
+      requestController=controller;
+      busy=true;
+    }
+    const signal=requestController.signal;
+    if(op){problem='';pending=op;}
     try{
       if(!status){
-        const caps=await rpc({action:'migration-capabilities'});
+        const caps=await rpc({action:'migration-capabilities'},signal);
         if(caps.version!==1)throw Error('RFS_MANAGEMENT_UPDATE_REQUIRED');
       }
       if(op){
@@ -265,7 +277,7 @@
         const request=op==='cleanup'?{action:'migration-cleanup',id,requestId}:op==='finalize'?{action:'migration-finalize',id,requestId,applicationsConfirmed:finalizeApplications,sshConfirmed:finalizeSSH,dnsState:finalizeDNS,cleanupChoice:finalizeCleanup,sourceName:mode==='token'?sources.find(s=>s.id===source)?.name||source:host.trim(),destinationName}:control?{action:'migration-'+op,id,run:task.streaming?task.run:undefined}:mode==='token'?{action:'migration-token',source,operation:op,id,requestId}:{action:'migration-'+op,id,host:host.trim(),port,user,[auth]:secret,requestId,sourceName:host.trim(),destinationName};
         if(status.adaptive&&['prepare','resume','retry','start'].includes(op))Object.assign(request,{speed,defer,spaceEfficient,diskExclusions});
         const sent=Date.now();
-        try{await rpc(request);}
+        try{await rpc(request,signal);}
         catch(e){
           if(!e.uncertain&&!(e instanceof TypeError)&&!['RFS_MANAGEMENT_OUTCOME_UNKNOWN','MANAGEMENT_OUTCOME_UNKNOWN','MANAGEMENT_RPC_FAILED'].includes(e.message))throw e;
           awaiting={requestId,op,run:task.run,phase:status.phase,sent,control};
@@ -274,10 +286,12 @@
         edited=false;cancelRequested=control?op:false;
         secret='';
       }
-      const next=await rpc({action:'migration-status'});
+      const next=await rpc({action:'migration-status'},signal);
       if(!Array.isArray(next.actions))throw Error('MIGRATION_STATUS_INVALID');
+      if(background&&epoch!==refreshEpoch)return;
       const previousRun=status?.task?.run;
       status=next;
+      problem='';
       if(next.finalized&&(viewMode==='auto'||op==='finalize'))viewMode='history';
       if(next.id&&!next.finalized)viewMode='operation';
       if(awaiting){
@@ -309,15 +323,24 @@
       }
        if(next.finalized&&viewMode==='history')finalizeConfirm=false;
     }catch(e){
-      problem=['INVALID_RPC_ACTION_OR_FIELDS','RFS_MANAGEMENT_UPDATE_REQUIRED'].includes(e.message)?'RFS_MANAGEMENT_UPDATE_REQUIRED':e.message;
-      if(op){operationError=problem;problem='';}
+      if(background&&epoch!==refreshEpoch)return;
+      const failure=['INVALID_RPC_ACTION_OR_FIELDS','RFS_MANAGEMENT_UPDATE_REQUIRED'].includes(e.message)?'RFS_MANAGEMENT_UPDATE_REQUIRED':e.message;
+      if(background){
+        // A transient poll failure must keep the last valid status and the local form intact.
+        if(!status)problem=failure;
+      }else{
+        problem=failure;
+        operationError=problem;problem='';
+      }
     }finally{
-      pending='';busy=false;
-      if(!closed&&(status||problem))timer=setTimeout(()=>update(),problem?2500:awaiting||status.active?1400:newMigration?2000:10000);
+      if(background){
+        if(pollController===requestController){pollController=null;polling=false;}
+      }else{pending='';busy=false;}
+      if(!closed&&(status||problem)&&(background?epoch===refreshEpoch:true))timer=setTimeout(()=>update(),problem?2500:awaiting||status.active?1400:newMigration?2000:10000);
     }
   }
   onMount(()=>{void update();});
-  onDestroy(()=>{closed=true;clearTimeout(timer);controller.abort();secret='';});
+  onDestroy(()=>{closed=true;clearTimeout(timer);controller.abort();pollController?.abort();pollController=null;secret='';});
 </script>
 
 <section class="migration migration-v2" data-testid="migration-panel" data-outcome={showState} aria-label={tr('Миграция','Migration')}>

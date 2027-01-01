@@ -70,7 +70,7 @@ export function startDnsLiteController({state,ui,presentation,settingsHooks,disc
         }catch(err){show(err.message,'bad');}
       };
       const opts=(action,body,match)=>({method:'POST',headers:{'Content-Type':'application/json','X-RouterForge-Action':action,...(match?{'If-Match':'"'+state.revision+'"'}:{})},body:JSON.stringify(body)});
-      function mark(){draftVersion++;state.dirty=true;ui.p21Route=null;show(rfUi('Есть несохранённые изменения. Действующий DNS не менялся.',"Unsaved changes exist. Active DNS was not changed."));render();}
+      function mark(){draftVersion++;state.dirty=true;ui.p21Route=null;show(rfUi('Есть несохранённые изменения. Действующий DNS не менялся.',"Unsaved changes exist. Active DNS was not changed."),'warn');render();}
       function setPage(page){state.page=page;// Page visibility and navigation are reactive Svelte-owned controls.
 if(page==='logs')refreshLogs().catch(e=>show('Журнал: '+e.message,'bad'));reportHeight();}
       function render(){
@@ -490,6 +490,10 @@ if(page==='logs')refreshLogs().catch(e=>show('Журнал: '+e.message,'bad'));
         presentation.gatePanelState=panelState;
         presentation.gateBadge=gate.state==='CONFLICT'?rfUi('Конфликт — требуется вмешательство',"Conflict — action required"):gate.state==='DEGRADED'||(wanted&&s.listener_recovery_attempts)?rfUi('Автовосстановление',"Recovering automatically"):recovery?rfUi('Требуется проверка',"Verification required"):active?rfUi('Активен',"Active"):rfUi('Выключен',"Disabled");
         presentation.gateTone=active?'good':gate.state==='DEGRADED'?'warn':recovery?'bad':'';
+        ui.controlView.serviceActive=Boolean(s.active);
+        ui.controlView.gateActive=active;
+        ui.controlView.recovery=recovery;
+        ui.controlView.gateWanted=wanted;
         ui.controlView.gateEnableDisabled=!s.active||active||recovery||state.dirty||editorPending();
         ui.controlView.gateDisableDisabled=(!active&&!recovery&&!wanted);
         ui.controlView.nativeEnabled=Boolean(s.native_enabled);
@@ -566,7 +570,7 @@ if(page==='logs')refreshLogs().catch(e=>show('Журнал: '+e.message,'bad'));
           }
           render();
         }
-        await refreshHealth().catch(()=>{});await Promise.all([refreshNativeDNS(),refreshLogs().catch(()=>{})]);show(rfUi('Настройки загружены. Можно менять DNS и списки.',"Settings loaded. You can edit DNS servers and lists."),'good');}
+        await refreshHealth().catch(()=>{});await Promise.all([refreshNativeDNS(),refreshLogs().catch(()=>{})]);show(rfUi('Настройки загружены. Можно менять DNS и списки.',"Settings loaded. You can edit DNS servers and lists."),'neutral');}
       async function task(fn,refresh=true){if(state.busy)return;busy(true);try{await fn();}catch(e){show(e.message,'bad');}finally{try{if(refresh&&state.status){try{await refreshStatus();}catch(_){}}}finally{busy(false);}}}
       // Buttons, selects and log filters are Svelte-owned. This controller
       // exposes controller.commands only; it never installs a second DOM click listener.

@@ -1007,3 +1007,124 @@ input,select,textarea{min-height:var(--rf-p194-control);padding:6px 9px;border-r
   .rf-policy-picker.rf-policy-picker > label { flex:1 1 100%; }
   .rf-policy-picker.rf-policy-picker select { flex:1 1 130px; min-width:0; }
 }
+
+/* MP11.DNS.UI r1809 — align the shipped workspace with the approved compact
+   reference without changing the existing DNS/Gate or lower list surfaces. */
+#dnsLiteApp .module-heading {
+  align-items: center;
+  gap: 18px;
+}
+#dnsLiteApp .module-heading-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+#dnsLiteApp .module-heading-actions .p22-mode-switch {
+  min-width: 270px;
+}
+#dnsLiteApp .module-heading-actions .p22-mode-switch button {
+  min-height: 38px;
+  padding: 8px 18px;
+  font-size: 13px;
+  font-weight: 700;
+}
+#dnsLiteApp .dns-nav-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+#dnsLiteApp .dns-nav-actions .dns-analytics-link {
+  margin-left: 0;
+}
+#dnsLiteApp .dns-nav-actions #reloadButton {
+  min-height: 32px;
+  padding: 6px 11px;
+  font-size: 11px;
+}
+#dnsLiteApp .health-metrics > div {
+  min-height: 104px;
+  padding: 14px 16px;
+  gap: 4px;
+}
+#dnsLiteApp .health-metrics small {
+  font-size: 12px;
+}
+#dnsLiteApp .health-metrics strong {
+  color: var(--text);
+  font-size: clamp(25px, 2.1vw, 32px);
+  line-height: 1.12;
+  font-weight: 800;
+  letter-spacing: -.03em;
+}
+#dnsLiteApp .health-metrics span {
+  font-size: 11px;
+}
+#dnsLiteApp .gate-heading {
+  align-items: center;
+  margin-bottom: 13px;
+}
+#dnsLiteApp .gate-heading-copy p {
+  max-width: 66ch;
+}
+#dnsLiteApp .gate-protocol {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+#dnsLiteApp .gate-heading > .gate-compat-status,
+#dnsLiteApp .gate-heading > #gateCompactBadge {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+#dnsLiteApp .gate-panel > .feedback-notice[data-tone=""],
+#dnsLiteApp .gate-panel > .feedback-notice[data-tone="neutral"] {
+  display: none !important;
+}
+#dnsLiteApp .gate-panel #gateAdvice[data-state="stock"] {
+  display: none;
+}
+#dnsLiteApp .gate-panel .gate-config {
+  grid-template-columns: minmax(0, 1.25fr) minmax(240px, .75fr);
+  gap: 14px;
+}
+#dnsLiteApp .gate-panel .gate-default,
+#dnsLiteApp .gate-panel .gate-service-summary {
+  min-height: 60px;
+  padding: 12px 14px;
+}
+#dnsLiteApp .gate-panel .gate-actions {
+  margin-top: 13px;
+  padding-top: 0;
+  border-top: 0;
+}
+#dnsLiteApp .gate-panel .gate-actions [hidden] {
+  display: none !important;
+}
+#dnsLiteApp .gate-panel .technical-details {
+  margin-top: 12px;
+}
+@media (max-width: 960px) {
+  #dnsLiteApp .module-heading-actions { align-self: flex-end; }
+  #dnsLiteApp .module-heading-actions .p22-mode-switch { min-width: 250px; }
+}
+@media (max-width: 670px) {
+  #dnsLiteApp .module-heading { align-items: flex-start; }
+  #dnsLiteApp .module-heading-actions {
+    align-self: stretch;
+    width: 100%;
+    margin-left: 0;
+  }
+  #dnsLiteApp .module-heading-actions .p22-mode-switch { width: 100%; min-width: 0; }
+  #dnsLiteApp .dns-nav-actions { margin-left: 0; }
+  #dnsLiteApp .gate-protocol { margin-left: 0; }
+  #dnsLiteApp .gate-panel .gate-config { grid-template-columns: minmax(0,1fr); }
+}

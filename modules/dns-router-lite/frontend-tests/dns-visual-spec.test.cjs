@@ -11,10 +11,15 @@ test('MP11 DNS visual specification owns one compact heading, metrics row and LA
     await until(()=>d.getElementById('serverCount').textContent.includes('2 DNS'));
     assert.equal(d.querySelectorAll('.module-heading').length,1);
     assert.equal(d.querySelectorAll('#serviceBadge').length,1);
+    assert.equal(d.querySelector('#rf-dns-lite-svelte-mode').closest('.module-heading-actions')!==null,true);
+    assert.equal(d.querySelector('.dns-nav-actions #rf-lite-reload-slot')!==null,true);
+    assert.equal(d.querySelectorAll('.top-actions').length,0,'mode and refresh must not render as separate cards');
     assert.equal(d.querySelectorAll('.health-metrics > div').length,4);
     assert.match(d.querySelectorAll('.health-metrics > div')[1].textContent,/Доступность DNS/);
+    assert.match(fs.readFileSync(path.join(__dirname,'..','frontend','module.css'),'utf8'),/font-size: clamp\(25px, 2\.1vw, 32px\)/);
     assert.equal(d.querySelectorAll('#systemGatePanel').length,1);
     assert.equal(d.querySelectorAll('#systemGatePanel > .gate-heading').length,1);
+    assert.equal(d.querySelectorAll('#systemGatePanel .gate-protocol').length,1);
     assert.equal(d.querySelectorAll('#systemGatePanel > details.technical-details').length,1);
     assert.equal(d.querySelectorAll('.gate-shell > summary').length,0,'LAN management card must remain open');
     assert.ok(d.querySelector('#defaultDNS'),'default DNS selector remains in the primary card');

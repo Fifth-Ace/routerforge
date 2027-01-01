@@ -11,6 +11,8 @@
       if ('panelState' in next) {
         const panel = document.getElementById('systemGatePanel');
         if (panel) panel.dataset.state = next.panelState || 'stock';
+        const advice = document.getElementById('gateAdvice');
+        if (advice) advice.dataset.state = next.panelState || 'stock';
       }
     }
     update(spec);
@@ -29,7 +31,7 @@
 <span use:statusTarget={{id:'gateBadge',tone:view.gateTone,panelState:view.gatePanelState}} style="display:contents">{view.gateBadge}</span>
 <span use:statusTarget={{id:'listenerSummary'}} style="display:contents">{view.listenerSummary}</span>
 <span use:statusTarget={{id:'connectionSummary'}} style="display:contents">{view.connectionSummary}</span>
-<span use:statusTarget={{id:'gateAdvice'}} style="display:contents">{view.gateAdvice}</span>
+<span use:statusTarget={{id:'gateAdvice',panelState:view.gatePanelState}} style="display:contents">{view.gateAdvice}</span>
 <span use:statusTarget={{id:'runStatus'}} style="display:contents">{view.runStatus}</span>
 <span use:statusTarget={{id:'routeAdvice',tone:view.routeTone}} style="display:contents">{view.routeAdvice}</span>
 <span use:statusTarget={{id:'clientState'}} style="display:contents">{view.clientState}</span>

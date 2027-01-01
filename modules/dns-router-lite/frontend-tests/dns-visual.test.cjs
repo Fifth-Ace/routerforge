@@ -216,16 +216,16 @@ test('P39: both DNS modes use readable 27/14/17/13 typography; switching is read
 });
 
 
-// P40 header regression: no min-content title compression and no mixed loose
-// row of controls. All existing legacy IDs and real Svelte actions are kept.
-test('P40: full-width heading, three grouped toolbar sections, and safe mode switches',async()=>{
+// MP11.DNS.UI: the heading owns the mode switch and the nav owns analytics/
+// refresh. Legacy toolbar cards must not return as a second visible chrome.
+test('P40: compact heading mode switch and analytics refresh navigation',async()=>{
   const fs=require('node:fs');
   const path=require('node:path');
   const html=fs.readFileSync(path.join(__dirname,'../frontend/index.html'),'utf8');
   const css=fs.readFileSync(path.join(__dirname,'../frontend/dns-settings.css'),'utf8');
-  a.match(html,/class="top-actions dns-toolbar"/);
-  a.match(html,/class="dns-toolbar-end"/);
-  a.match(html,/class="dns-toolbar-links"/);
+  a.match(html,/class="module-heading-actions"/);
+  a.match(html,/class="dns-nav-actions"/);
+  a.doesNotMatch(html,/class="top-actions dns-toolbar"/);
   a.match(css,/\/\* P40: responsive, grouped DNS header\./);
   const p40=css.slice(css.indexOf('/* P40: responsive, grouped DNS header.'));
   a.match(p40,/#dnsLiteApp \.module-heading,\s*#dnsLiteApp\[data-dns-mode="advanced"\] \.module-heading\s*\{\s*display:grid;/);
@@ -237,11 +237,10 @@ test('P40: full-width heading, three grouped toolbar sections, and safe mode swi
   try {
     await until(()=>d.getElementById('serverCount').textContent.includes('2 DNS'));
     const root=d.getElementById('dnsLiteApp');
-    await until(()=>root.classList.contains('p22-ready') && d.querySelectorAll('.dns-toolbar-mode').length===1 && d.querySelectorAll('.dns-toolbar-runtime').length===1);
-    a.equal(d.querySelectorAll('.dns-toolbar-mode').length,1);
-    a.equal(d.querySelectorAll('.dns-toolbar-runtime').length,1);
-    a.equal(d.querySelectorAll('.dns-toolbar-end').length,1);
-    a.equal(d.getElementById('rf-dns-lite-svelte-mode').closest('.dns-toolbar')!==null,true);
+    await until(()=>root.classList.contains('p22-ready') && d.querySelectorAll('.p22-mode-switch').length===1 && d.querySelectorAll('.dns-nav-actions').length===1);
+    a.equal(d.querySelectorAll('.p22-mode-switch').length,1);
+    a.equal(d.querySelectorAll('.dns-nav-actions').length,1);
+    a.equal(d.getElementById('rf-dns-lite-svelte-mode').closest('.module-heading-actions')!==null,true);
     for(const id of ['p22ModeBasic','p22ModeAdvanced','p21Mode','p21ActiveBadge','serviceBadge','nativeDNSLink','rf-lite-reload-slot']) {
       a.ok(d.getElementById(id),'existing DNS contract missing: '+id);
     }

@@ -29,7 +29,7 @@
     initialized:false, p21Rows:{devices:[],groups:[],rules:[]}, p21Section:'devices',
     p21Model:{rows:{devices:[],groups:[],rules:[]},targets:[],groups:[],inventory:[],cache:'',discoveryStatus:''},
     p21Selection:null, p21SelectionSeq:0, p21Route:null, p21ProbeMAC:'',
-    controlView:{gateEnableDisabled:true,gateDisableDisabled:true,preflightDisabled:true,
+    controlView:{serviceActive:false,gateActive:false,recovery:false,gateWanted:false,gateEnableDisabled:true,gateDisableDisabled:true,preflightDisabled:true,
       stopDisabled:true,connectDisabled:true,disconnectDisabled:true,
       preflightLabel:rfUi('Проверить готовность',"Check readiness")}
   });

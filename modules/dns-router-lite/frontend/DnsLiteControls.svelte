@@ -36,10 +36,10 @@
   </select>
 </div>
 <div use:portal={'rf-lite-gate-actions-slot'} class="gate-actions">
-  <button type="button" class="button primary" id="applyButton" disabled={busy} onclick={() => send('apply')}>{dirty ? '✓ Сохранить и запустить DNS' : '▶ Запустить DNS'}</button>
-  <button type="button" class="button" id="gatePreflight" disabled={busy || controls.preflightDisabled} onclick={() => send('gate-preflight')}>{controls.preflightLabel || 'Проверить готовность'}</button>
-  <button type="button" class="button primary" id="gateEnable" disabled={busy || controls.gateEnableDisabled} onclick={() => send('gate-enable')}>{rfUi("Включить для LAN","Enable for LAN")}</button>
-  <button type="button" class="button danger" id="gateDisable" disabled={busy || controls.gateDisableDisabled} onclick={() => send('gate-disable')}>{rfUi("Вернуть штатный DNS","Restore Keenetic DNS")}</button>
+  <button type="button" class="button primary" id="applyButton" hidden={Boolean(controls.serviceActive && !dirty)} disabled={busy} onclick={() => send('apply')}>{dirty ? '✓ Сохранить и запустить DNS' : '▶ Запустить DNS'}</button>
+  <button type="button" class="button" id="gatePreflight" hidden={!controls.serviceActive} disabled={busy || controls.preflightDisabled} onclick={() => send('gate-preflight')}>{controls.preflightLabel || 'Проверить готовность'}</button>
+  <button type="button" class="button primary" id="gateEnable" hidden={!controls.serviceActive || controls.gateActive || controls.recovery} disabled={busy || controls.gateEnableDisabled} onclick={() => send('gate-enable')}>{rfUi("Включить для LAN","Enable for LAN")}</button>
+  <button type="button" class="button danger" id="gateDisable" hidden={!controls.gateActive && !controls.recovery && !controls.gateWanted} disabled={busy || controls.gateDisableDisabled} onclick={() => send('gate-disable')}>{rfUi("Вернуть штатный DNS","Restore Keenetic DNS")}</button>
 </div>
 <div use:portal={'rf-lite-native-actions-slot'} style="display:contents">
   <details class="gate-native-advanced">

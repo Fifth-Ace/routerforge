@@ -19,13 +19,10 @@
       <h1>DNS Router <span class="status heading-status" id="serviceBadge" role="status">Проверяем…</span></h1>
       <p>Управление DNS для локальной сети, списков доменов и резервных серверов.</p>
     </div>
-    <div class="top-actions dns-toolbar" role="toolbar" aria-label="Режим и действия DNS Router">
-      <label class="p21-mode-label"><span data-p21-i18n="mode">Режим</span><select id="p21Mode" class="p22-legacy-mode" aria-label="Режим DNS"><option value="basic" data-p21-i18n="basic">Обычный</option><option value="advanced" data-p21-i18n="advanced">Расширенный</option></select></label>
+    <div class="module-heading-actions" role="toolbar" aria-label="Режим DNS Router">
+      <select id="p21Mode" class="p22-legacy-mode" aria-label="Режим DNS" hidden><option value="basic">Обычный</option><option value="advanced">Расширенный</option></select>
+      <span id="p21ActiveBadge" hidden aria-hidden="true"></span>
       <div id="rf-dns-lite-svelte-mode" style="display:contents"><div class="p22-mode-switch rfds-segmented" role="group" aria-label="Режим DNS Router"><button id="p22ModeBasic" type="button" aria-pressed="true">Обычный</button><button id="p22ModeAdvanced" type="button" aria-pressed="false">Расширенный</button></div></div>
-      <div class="dns-toolbar-end">
-        <div class="dns-toolbar-badges"><span class="status" id="p21ActiveBadge" hidden>Активны правила устройств</span></div>
-        <div class="dns-toolbar-links"><span id="rf-lite-reload-slot" style="display:contents"></span></div>
-      </div>
     </div>
   </header>
   <nav class="tabs rfds-tabs" aria-label="Разделы DNS">
@@ -33,7 +30,10 @@
     <span id="rf-dns-lite-svelte-advanced-nav" style="display:contents"></span>
     <span id="rf-dns-lite-settings-nav-slot" style="display:contents"></span>
     <span id="rf-lite-log-nav-slot" style="display:contents"></span>
-    <a href="/dns" target="_top" class="button subtle dns-analytics-link" id="nativeDNSLink">DNS-аналитика <span aria-hidden="true">↗</span></a>
+    <div class="dns-nav-actions">
+      <a href="/dns" target="_top" class="button subtle dns-analytics-link" id="nativeDNSLink">DNS-аналитика <span aria-hidden="true">↗</span></a>
+      <span id="rf-lite-reload-slot" style="display:contents"></span>
+    </div>
   </nav>
 
   <section id="pageDns" aria-label="DNS и домены">
@@ -53,12 +53,13 @@
         <div class="gate-heading-copy">
           <span class="eyebrow">DNS ДЛЯ LAN</span>
           <h2>Управление DNS для локальной сети</h2>
-          <p>Выбор upstream и переключение LAN-перехвата. Штатные настройки Keenetic не переписываются.</p>
+          <p>Выбор upstream и переключение LAN-перехвата.</p>
         </div>
-        <span class="status" id="gateBadge" role="status">Выключен</span>
+        <span class="gate-protocol">UDP / TCP 53</span>
+        <span class="status gate-compat-status" id="gateBadge" role="status">Выключен</span>
         <span class="status gate-compat-status" id="gateCompactBadge" aria-hidden="true">Проверяем…</span>
       </div>
-      <div class="notice" id="feedback" role="status" aria-live="polite">Загружаем настройки…</div>
+      <div class="notice feedback-notice" id="feedback" role="status" aria-live="polite">Загружаем настройки…</div>
       <div class="gate-config">
         <label class="field gate-default"><span>DNS по умолчанию в RouterForge <b class="required">*</b></span><span id="rf-lite-default-dns-slot" style="display:contents"></span><small>Используется для доменов, которых нет в списках. Домены из списков идут на назначенный им DNS.</small></label>
         <div class="gate-service-summary"><span>DNS-сервис</span><strong id="listenerSummary">—</strong><small id="connectionSummary">Для LAN-режима отдельное тестовое устройство не требуется.</small></div>

@@ -54,7 +54,7 @@
     MIGRATION_SSH_FAILED:tr('Не удалось подключиться по SSH. Проверь доступность порта, ключ хоста и данные входа.','SSH failed. Check port reachability, the host key and credentials.'),MIGRATION_ROOT_REQUIRED:tr('Нужен пользователь с UID 0.','A UID 0 account is required.'),RFS_FULL_ACCESS_DISABLED:tr('Включи полный доступ RFS.','Enable RFS full access.'),MIGRATION_INTERRUPTED:tr('Операция прервана. Можно продолжить.','Interrupted. Resume the operation.'),LEASE_EXPIRY_FALLBACK:tr('Источник не подтвердил закрытие временного порта. Срок действия до 12 ч.','Source cleanup unconfirmed. The temporary listener expires within 12 hours.')};
   let speed='auto',defer=true,spaceEfficient=true,diskExclusions=[],optionsEdited=false;
   let edited=false, pending='', copied='', output, first=true,  cancelRequested=false, cleanupConfirm=false;
-  let finalizeConfirm=false, finalizeApplications=false, finalizeSSH=false, finalizeDNS='deferred', finalizeCleanup='keep', newRequested=false;
+  let finalizeConfirm=false, finalizeApplications=false, finalizeSSH=false, finalizeDNS='', finalizeCleanup='keep', viewMode='auto', reportOpen='';
   $: summary=status?.summary||{};
   $: downtimeSeconds=summary.downtimeSeconds??summary.downtime_seconds??status?.downtimeSeconds??status?.downtime_seconds;
   $: task=status?.task||{};
@@ -120,10 +120,14 @@
   function stamp(at,lang){
     return at?new Date(at*1000).toLocaleTimeString(lang,{hour12:false}):'—';
   }
+  function formatDate(at,lang){
+    return at?new Date(at*1000).toLocaleString(lang,{dateStyle:'short',timeStyle:'short'}):'—';
+  }
   $: endpointName=mode==='token'?sources.find(s=>s.id===source)?.name||status?.host:host;
   $: destinationName=targets.find(t=>t.id===connectionId)?.name;
   $: hasReport=!edited&&['done','returned'].includes(stage)&&!status?.active&&summary.reportReady!==false;
-  $: historyOnly=!!status?.finalized&&!newRequested;
+  $: historyOnly=!!status?.finalized&&viewMode==='history';
+  $: newMigration=!!status?.finalized&&viewMode==='new';
   $: checkResults=[
     [tr('Приложения и сеть','Applications and network'),summary.accepted],
     summary.cutover?[tr('Источник остановлен для переключения','Source stopped for cutover'),status?.sourceState==='stopped']:[tr('Источник запущен','Source running'),status?.sourceState==='restored'],
@@ -131,6 +135,13 @@
     ...(summary.swap?.active>0?[[tr('SWAP назначения','Destination swap'),true]]:[]),
     ...(summary.dockerChecked?[['Docker',true]]:[])
   ];
+  $: statusLabels={
+    accepted:tr('Принято','Accepted'),success:tr('Успешно','Success'),passed:tr('Пройдено','Passed'),
+    switched:tr('Переключён вручную','Switched manually'),'not-required':tr('Не требуется','Not required'),
+    deferred:tr('Отложено пользователем','Deferred by user'),manual:tr('Остаётся ручным','Remains manual'),
+    cleaned:tr('Уже очищены','Already cleaned'),keep:tr('Сохранить для последующей очистки','Keep for later cleanup'),
+    warnings:tr('Предупреждения','Warnings'),failed:tr('Ошибка','Failed')
+  };
   $: activity=edited?[]:summary.activity||[];
   $: lastEvent=activity[activity.length-1];
   $: logText=edited?'':[
@@ -178,9 +189,17 @@
   }
   function openFinalize(){
     finalizeApplications=false;finalizeSSH=false;
-    finalizeDNS=summary.dns?.state==='switched'?'switched':summary.dns?.state==='not-required'?'not-required':'deferred';
+    finalizeDNS=summary.dns?.state==='switched'?'switched':summary.dns?.state==='not-required'?'not-required':'';
     finalizeCleanup=cleanupComplete?'cleaned':'keep';
     finalizeConfirm=true;
+  }
+  function statusLabel(value){return statusLabels[value]||value||'—';}
+  function historyReport(id){reportOpen=reportOpen===id?'':id;}
+  function backToHistory(){
+    viewMode='history';reportOpen='';edited=false;secret='';operationError='';problem='';
+  }
+  function openNewMigration(){
+    clearTimeout(timer);viewMode='new';edited=true;problem='';operationError='';reportOpen='';void update();
   }
   async function copyLog(){
     try{
@@ -243,7 +262,7 @@
         const id=status.id||undefined;
         const control=['pause','stop'].includes(op);
         const requestId=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
-        const request=op==='cleanup'?{action:'migration-cleanup',id,requestId}:op==='finalize'?{action:'migration-finalize',id,requestId,applicationsConfirmed:finalizeApplications,sshConfirmed:finalizeSSH,dnsState:finalizeDNS,cleanupChoice:finalizeCleanup}:control?{action:'migration-'+op,id,run:task.streaming?task.run:undefined}:mode==='token'?{action:'migration-token',source,operation:op,id,requestId}:{action:'migration-'+op,id,host:host.trim(),port,user,[auth]:secret,requestId};
+        const request=op==='cleanup'?{action:'migration-cleanup',id,requestId}:op==='finalize'?{action:'migration-finalize',id,requestId,applicationsConfirmed:finalizeApplications,sshConfirmed:finalizeSSH,dnsState:finalizeDNS,cleanupChoice:finalizeCleanup,sourceName:mode==='token'?sources.find(s=>s.id===source)?.name||source:host.trim(),destinationName}:control?{action:'migration-'+op,id,run:task.streaming?task.run:undefined}:mode==='token'?{action:'migration-token',source,operation:op,id,requestId}:{action:'migration-'+op,id,host:host.trim(),port,user,[auth]:secret,requestId,sourceName:host.trim(),destinationName};
         if(status.adaptive&&['prepare','resume','retry','start'].includes(op))Object.assign(request,{speed,defer,spaceEfficient,diskExclusions});
         const sent=Date.now();
         try{await rpc(request);}
@@ -259,6 +278,8 @@
       if(!Array.isArray(next.actions))throw Error('MIGRATION_STATUS_INVALID');
       const previousRun=status?.task?.run;
       status=next;
+      if(next.finalized&&viewMode==='auto')viewMode='history';
+      if(next.id&&!next.finalized)viewMode='operation';
       if(awaiting){
         const observed=next.task?.requestId===awaiting.requestId||
           !next.task?.requestId&&next.task?.run!==awaiting.run&&next.task?.op===awaiting.op||
@@ -286,13 +307,13 @@
       if(next.id&&next.phase!=='cancelled'){
         mode=next.mode;host=next.host;port=next.port;user=next.user;source=next.source;
       }
-       if(next.finalized){finalizeConfirm=false;newRequested=false;}
+       if(next.finalized&&viewMode==='history')finalizeConfirm=false;
     }catch(e){
       problem=['INVALID_RPC_ACTION_OR_FIELDS','RFS_MANAGEMENT_UPDATE_REQUIRED'].includes(e.message)?'RFS_MANAGEMENT_UPDATE_REQUIRED':e.message;
       if(op){operationError=problem;problem='';}
     }finally{
       pending='';busy=false;
-      if(!closed&&(status||problem))timer=setTimeout(()=>update(),problem?2500:awaiting||status.active?1400:10000);
+      if(!closed&&(status||problem))timer=setTimeout(()=>update(),problem?2500:awaiting||status.active?1400:newMigration?2000:10000);
     }
   }
   onMount(()=>{void update();});
@@ -303,16 +324,16 @@
   <header class="operation-head" data-testid="migration-compact-summary">
     <div class="operation-title">
       <small class="eyebrow">{tr('Миграция сервера','Server migration')}{#if status?.id} · {status.id.slice(0,8)}{/if}</small>
-      <h2>{status?title[showState]||phases[stage]||tr('Состояние операции','Operation status'):tr('Состояние операции','Operation status')}</h2>
-      <p>{status?(instructions[showState]||phases[stage]||tr('Состояние получено от RFS.','State received from RFS.')):tr('Получаем состояние операции от RFS.','Loading operation state from RFS.')}</p>
+      <h2>{newMigration?tr('Новая миграция','New migration'):status?title[showState]||phases[stage]||tr('Состояние операции','Operation status'):tr('Состояние операции','Operation status')}</h2>
+      <p>{newMigration?tr('Нет активных миграций. Заполни форму подключения, чтобы проверить источник.','No active migrations. Fill in the connection form to check the source.'):status?(instructions[showState]||phases[stage]||tr('Состояние получено от RFS.','State received from RFS.')):tr('Получаем состояние операции от RFS.','Loading operation state from RFS.')}</p>
     </div>
     <div class="operation-head-actions">
-      {#if status}<span class="state-chip" data-state={showState}>{status.active?tr('Выполняется','Running'):tr('Подтверждено','Confirmed')}</span>{/if}
+      {#if status&&!newMigration}<span class="state-chip" data-state={showState}>{status.active?tr('Выполняется','Running'):tr('Подтверждено','Confirmed')}</span>{/if}
       <button class="button" type="button" data-refresh disabled={busy} onclick={()=>update()}>{tr('Обновить','Refresh')}</button>
     </div>
   </header>
 
-  {#if status&&!historyOnly}
+  {#if status&&!historyOnly&&!newMigration}
     <div class="operation-progress" role="status">
       <span class:active={status.active||pending} class="progress-dot" aria-hidden="true"></span>
       <strong>{status.active&&lastEvent&&task.op!=='check'?(phases[lastEvent.operation]||activeName)+' '+lastEvent.detail:activeName||phases[stage]||'—'}</strong>
@@ -332,17 +353,25 @@
           <div class="history-list">
             {#each status.history as entry}
               <details class="history-entry" data-testid="migration-history-item">
-                <summary><strong>{entry.source||'—'} → {entry.destination||'—'}</strong><span>{entry.result||tr('Завершено','Completed')} · {entry.endedAt?stamp(entry.endedAt,locale):'—'}</span></summary>
-                <div class="history-facts"><span>{tr('Длительность','Duration')} · {duration(entry.duration)}</span><span>{tr('Объём данных','Data')} · {bytes(entry.dataBytes,locale)}</span><span>{tr('Проверка','Verification')} · {entry.summary?.verification||tr('Подтверждено','Accepted')}</span></div>
-                {#if entry.finalization}<div class="history-facts"><span>{tr('SSH подтверждён вручную','SSH manually confirmed')} · {entry.finalization.sshConfirmed?tr('Да','Yes'):tr('Нет','No')}</span><span>{tr('DNS','DNS')} · {entry.finalization.dnsState}</span><span>{tr('Очистка','Cleanup')} · {entry.finalization.cleanupChoice}</span></div>{/if}
-                {#if entry.report}<details class="technical-block"><summary>{tr('Полный отчёт','Full report')}</summary><pre>{entry.report}</pre></details>{/if}
+                <summary><strong>{entry.source||'—'} → {entry.destination||'—'}</strong><span>{statusLabel(entry.result)} · {entry.endedAt?formatDate(entry.endedAt,locale):'—'} <button type="button" class="link-button" data-testid="migration-report" onclick={(event)=>{event.preventDefault();historyReport(entry.id)}}>{tr('Отчёт','Report')}</button></span></summary>
+                <div class="history-facts"><span>{tr('Технический перенос','Technical transfer')} · {duration(entry.technicalDuration??entry.duration)}</span>{#if entry.acceptanceWaitSeconds>0}<span>{tr('Ожидание приёмки','Acceptance wait')} · {duration(entry.acceptanceWaitSeconds)}</span>{/if}<span>{tr('К переносу','Planned')} · {bytes(entry.plannedBytes,locale)}</span><span>{tr('Передано','Transferred')} · {bytes(entry.dataBytes,locale)}</span><span>{tr('Проверка','Verification')} · {statusLabel(entry.summary?.verification)}</span></div>
+                {#if entry.finalization}<div class="history-facts"><span>{tr('SSH подтверждён вручную','SSH manually confirmed')} · {entry.finalization.sshConfirmed?tr('Да','Yes'):tr('Нет','No')}</span><span>{tr('DNS','DNS')} · {statusLabel(entry.finalization.dnsState)}</span><span>{tr('Очистка','Cleanup')} · {statusLabel(entry.finalization.cleanupChoice)}</span></div>{/if}
+                {#if entry.report&&reportOpen===entry.id}<div class="technical-block"><strong>{tr('Полный отчёт','Full report')}</strong><pre>{entry.report}</pre></div>{/if}
               </details>
             {/each}
           </div>
       {:else}<p>{tr('История пока пуста.','No migration history yet.')}</p>{/if}
-        <div class="rf-actions"><button type="button" class="button primary" data-testid="new-migration" onclick={()=>{newRequested=true;edited=true;problem='';operationError='';}}>{tr('Новая миграция','New migration')}</button></div>
+        <div class="rf-actions"><button type="button" class="button primary" data-testid="new-migration" onclick={openNewMigration}>{tr('Новая миграция','New migration')}</button></div>
       </section>
     {:else}
+    {#if newMigration}
+      <section class="new-migration-panel" data-testid="new-migration-panel">
+        <div class="section-heading"><div><small>{tr('Нет активных миграций','No active migrations')}</small><h3>{tr('Новая миграция','New migration')}</h3></div><span class="state-chip">{tr('Подготовка','Preparing')}</span></div>
+        <p>{tr('Сначала проверь связь с источником. Данные формы остаются на этой странице во время обновления состояния.','Test the source connection first. Form data stays on this page while status updates.')}</p>
+        <div class="rf-actions"><button type="button" class="button" data-testid="cancel-new-migration" onclick={backToHistory}>{tr('Назад к истории','Back to history')}</button></div>
+      </section>
+    {/if}
+    {#if !newMigration}
     {#if blocked&&!operationError}
       <div role="alert" class="issue"><strong>{tr('Несовместимая платформа','Unsupported platform')}</strong>
         {#each failedHosts as side}<div>{sides[side]} · {hosts[side].os||'—'} {hosts[side].version||''} · {hosts[side].arch||'—'}</div>{:else}<div>{tr('Старое задание не сохранило данные серверов. Проверь обе платформы.','The previous job has no host details. Check both platforms.')}</div>{/each}
@@ -406,7 +435,7 @@
         {#if cleanupComplete}<span class="positive">✓ {tr('Временные данные очищены','Temporary data cleaned')}</span>{:else if summary.disk?.reclaimable!=null}<span class="warning-inline">{tr('Очистка доступна после приёмки','Cleanup available after acceptance')}</span>{/if}
       </article>
       <section class="dns-panel" data-dns-state={dnsState}>
-        <div class="section-heading"><h3>DNS</h3><strong>{dnsState==='switched'?tr('Переключён','Switched'):dnsState==='not-required'?tr('Не требуется','Not required'):tr('Отложен','Deferred')}</strong></div>
+        <div class="section-heading"><h3>DNS</h3><strong>{dnsState==='switched'?tr('Переключён','Switched'):dnsState==='not-required'?tr('Не требуется','Not required'):dnsState==='deferred'?tr('Отложен пользователем','Deferred by user'):dnsState==='manual'?tr('Остаётся ручным','Remains manual'):tr('Не выбран','Not selected')}</strong></div>
         {#if summary.dns?.message}<p>{summary.dns.message}</p>{:else}<p>{stage==='done'?tr('Подтвердите переключение DNS отдельно от автоматической проверки.','Confirm DNS cutover separately from the automated checks.'):tr('DNS остаётся на источнике до подтверждения результата.','DNS stays on the source until the result is accepted.')}</p>{/if}
         {#if stage==='done'}<div data-testid="dns-cutover" class="dns-addresses">{#each ['ipv4','ipv6'] as k}{#if hosts.source?.[k]?.length}<span><b>{k==='ipv4'?'A':'AAAA'}</b> {hosts.source[k].join(', ')} → {hosts.destination?.[k]?.join(', ')||tr('проверь адрес','check address')}</span>{/if}{/each}</div>{/if}
       </section>
@@ -420,9 +449,10 @@
         {#if summary.reviewCount}<div class="warning-inline">{tr('Проверь ссылки на исходные IP и интерфейсы','Review references to source IPs and interfaces')} · {summary.reviewCount}</div>{/if}
       </article>
     </section>
+    {/if}
 
     <section class="action-panel" data-testid="migration-actions">
-      <div class="section-heading"><h3>{tr('Действия','Actions')}</h3>{#if cancelRequested}<span class="warning-inline">{cancelRequested==='pause'?tr('Пауза запрошена','Pause requested'):tr('Отмена запрошена','Cancellation requested')}</span>{/if}</div>
+      <div class="section-heading"><h3>{newMigration?tr('Подключение','Connection'):tr('Действия','Actions')}</h3>{#if cancelRequested}<span class="warning-inline">{cancelRequested==='pause'?tr('Пауза запрошена','Pause requested'):tr('Отмена запрошена','Cancellation requested')}</span>{/if}</div>
       {#if !locked&&!status.active}
         <div class="connection-block">
           <div class="line"><b>{tr('Подключение к источнику','Source connection')}</b><div class="switch" aria-label={tr('Способ подключения','Connection method')} role="group">{#each ['ssh','token'] as method}<button type="button" disabled={busy} aria-pressed={mode===method} onclick={()=>{if(mode!==method){changePeer();source='';mode=method;}}}>{method==='ssh'?'SSH':'RFS Token'}</button>{/each}</div></div>
@@ -453,7 +483,7 @@
       {#if !edited&&stage==='done'&&status.actions?.includes('return')}<div class="return-warning">{tr('После запуска назначения данные могут разойтись. Возврат на источник не перенесёт новые записи обратно.','Data may diverge after activation. Returning to the source will leave new writes on the destination.')}</div>{/if}
     </section>
 
-    <details class="technical-details" open={showState==='failed'||!!operationError}>
+    {#if !newMigration}<details class="technical-details" open={showState==='failed'||!!operationError}>
       <summary>{tr('Технические подробности','Technical details')} · {phases[stage]||stage||tr('Нет данных','No data')}</summary>
       <div class="technical-body">
         {#if operationError}<div class="issue" role="alert">{errorText(operationError)}</div>{/if}
@@ -471,7 +501,7 @@
         {#if timeline.length}<details class="technical-block timeline" data-testid="migration-stage-groups"><summary>{tr('Этапы операции','Operation stages')} · {timeline.length} · {tr('сгруппировано','grouped')}</summary><div class="stage-groups">{#each stageGroups as group}<section class="stage-group" data-stage-group={group.id}><div class="line"><strong>{group.title}</strong><small>{group.items.filter(step=>step.status==='success').length}/{group.items.length} {tr('готово','done')}</small></div><div class="stage-chips">{#each group.items as step}<span class="stage-chip" data-step={step.phase} data-result={step.status} title={`${phases[step.phase]||step.phase} · ${stepStatus[step.status]}`}><i aria-hidden="true">{step.status==='planned'?'·':step.status==='success'?'✓':step.status==='failed'?'!':step.status==='running'?'●':'Ⅱ'}</i>{phases[step.phase]||step.phase}</span>{/each}</div></section>{/each}</div></details>{/if}
         {#if logText}<details class="technical-block log"><summary>{tr('Журнал операции','Operation log')}</summary><div class="line"><small aria-live="polite">{copied}</small><button type="button" class="button" onclick={copyLog}>{tr('Копировать','Copy')}</button></div><pre bind:this={output}>{logText}</pre></details>{/if}
       </div>
-    </details>
+    </details>{/if}
     {/if}
   {:else}
     <div class="loading-panel" role="status">{tr('Получаем состояние операции от RFS…','Loading operation state from RFS…')}</div>
@@ -485,10 +515,10 @@
           <label class="check-option"><input type="checkbox" bind:checked={finalizeApplications}/>{tr('Приложения и сервисы проверены вручную','Applications and services checked manually')}</label>
           <label class="check-option"><input type="checkbox" bind:checked={finalizeSSH}/>{tr('SSH назначения проверен вручную','Destination SSH checked manually')}</label>
         </div>
-        <label>{tr('Состояние DNS','DNS state')}<select bind:value={finalizeDNS}><option value="switched">{tr('Переключён вручную','Switched manually')}</option><option value="not-required">{tr('Не требуется','Not required')}</option><option value="deferred">{tr('Отложен','Deferred')}</option><option value="manual">{tr('Остаётся ручным','Manual')}</option></select></label>
-        <label>{tr('Временные данные','Temporary data')}<select bind:value={finalizeCleanup}><option value="cleaned" disabled={!cleanupComplete}>{cleanupComplete?tr('Уже очищены','Already cleaned'):tr('Очистка недоступна','Cleanup unavailable')}</option><option value="keep">{tr('Сохранить для последующей очистки','Keep for later cleanup')}</option></select></label>
+        <label>{tr('Состояние DNS','DNS state')}<select bind:value={finalizeDNS}><option value="" disabled>{tr('Выбери фактическое состояние','Choose the actual state')}</option><option value="switched">{tr('Переключён вручную','Switched manually')}</option><option value="not-required">{tr('Не требуется','Not required')}</option><option value="deferred">{tr('Отложен пользователем','Deferred by user')}</option><option value="manual">{tr('Остаётся ручным','Remains manual')}</option></select></label>
+        {#if cleanupComplete}<div class="confirmed-choice"><small>{tr('Временные данные','Temporary data')}</small><strong class="positive">✓ {tr('Уже очищены','Already cleaned')}</strong></div>{:else}<label>{tr('Временные данные','Temporary data')}<select bind:value={finalizeCleanup}><option value="keep">{tr('Сохранить для последующей очистки','Keep for later cleanup')}</option></select></label>{/if}
         {#if !cleanupComplete&&summary.disk?.reclaimable>0}<small class="warning-inline">{tr('Остались временные данные. Их можно очистить отдельным действием до или после закрытия.','Temporary data remain. Use the separate cleanup action before or after closing.')}</small>{/if}
-        <div class="rf-actions"><button type="button" class="button primary" disabled={busy||!!awaiting||!finalizeApplications||!finalizeSSH} onclick={()=>{finalizeConfirm=false;update('finalize')}}>{tr('Подтвердить и закрыть','Confirm and close')}</button><button type="button" class="button" onclick={()=>finalizeConfirm=false}>{tr('Отмена','Cancel')}</button></div>
+        <div class="rf-actions"><button type="button" class="button primary" disabled={busy||!!awaiting||!finalizeApplications||!finalizeSSH||!finalizeDNS} onclick={()=>{finalizeConfirm=false;update('finalize')}}>{tr('Подтвердить и закрыть','Confirm and close')}</button><button type="button" class="button" onclick={()=>finalizeConfirm=false}>{tr('Отмена','Cancel')}</button></div>
       </div>
     </div>
   {/if}
@@ -511,7 +541,7 @@
   .live-progress{display:grid;gap:10px;border-color:color-mix(in srgb,var(--tone) 48%,var(--edge));background:color-mix(in srgb,var(--tone) 5%,var(--rf-surface,var(--rf-panel,transparent)));font-variant-numeric:tabular-nums}.cleanup-progress{--tone:var(--rf-success,#199569)}progress{width:100%;max-width:100%;accent-color:var(--tone)}.rates{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr));gap:8px}.rates div{display:grid;gap:3px;align-content:start}.rates strong{font-size:1.02rem}
   .action-panel{display:grid;gap:8px;border:0;background:transparent;padding:0}.action-panel>.section-heading{padding:0 0 2px}.connection-block,.advanced-options,.technical-block{display:grid;gap:9px;padding-top:10px;border-top:1px solid var(--edge)}.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.fields label,.advanced-options label{display:grid;gap:5px}.check-option{display:flex!important;align-items:flex-start;gap:8px!important}.check-option input{width:17px;height:17px;flex:0 0 auto}.switch{display:flex;align-items:center;gap:2px;padding:3px;border:1px solid var(--edge);border-radius:9px}.switch button{font:inherit;background:transparent;color:inherit;border:0;border-radius:6px;padding:5px 10px;cursor:pointer}.switch [aria-pressed=true]{background:color-mix(in srgb,var(--tone) 17%,transparent);font-weight:600}.disk-options{display:grid;gap:7px;border:1px solid var(--edge);border-radius:8px;padding:10px}.disk-options legend{padding-inline:4px;color:var(--muted)}.rf-actions{display:flex;gap:8px;flex-wrap:wrap}.rf-actions button{min-width:150px}.cleanup-confirm{display:grid;gap:7px;padding:11px;border:1px solid var(--tone);border-radius:8px;background:color-mix(in srgb,var(--tone) 8%,transparent)}.return-warning,.issue{padding:10px 12px;border-radius:8px;background:color-mix(in srgb,var(--rf-warning,#c88a24) 10%,transparent)}.issue{--tone:var(--rf-danger,#d54a4a);background:color-mix(in srgb,var(--tone) 10%,transparent)}
   .technical-details{padding:0}.technical-details>summary{padding:14px;cursor:pointer;font-weight:600}.technical-body{display:grid;gap:10px;padding:0 14px 14px}.technical-block{overflow-wrap:anywhere}.accounting-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.accounting-grid>div{display:grid;gap:3px;padding:8px;border:1px solid var(--edge);border-radius:7px}.accounting-grid strong{font-variant-numeric:tabular-nums}.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:10px}.host{display:grid;gap:7px;padding:11px;border:1px solid var(--edge);border-radius:8px}.host dl{margin:0}.host dl div{display:flex;justify-content:space-between;gap:8px;border-top:1px solid var(--edge);padding:6px 0}.host dd{margin:0;text-align:end}.counts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.counts details{padding:7px;border:1px solid var(--edge);border-radius:7px}.stage-groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:9px}.stage-group{display:grid;gap:8px;padding:9px;border:1px solid var(--edge);border-radius:8px}.stage-chips{display:flex;flex-wrap:wrap;gap:5px}.stage-chip{display:inline-flex;align-items:center;gap:4px;padding:4px 7px;border-radius:999px;background:color-mix(in srgb,var(--muted) 10%,transparent);font-size:.8em}.stage-chip i{font-style:normal}.stage-chip[data-result=success]{color:var(--rf-success,#199569)}.stage-chip[data-result=failed]{color:var(--rf-danger,#d54a4a)}.stage-chip[data-result=running]{color:var(--tone)}.log pre{margin:0;white-space:pre-wrap;overflow:auto;max-height:18rem;font-size:.88em;line-height:1.6}.loading-panel{text-align:center;color:var(--muted)}
-  .history-panel{display:grid;gap:10px;padding:14px;border:1px solid var(--edge);border-radius:var(--rf-radius-card,10px);background:var(--rf-surface,var(--rf-panel,transparent))}.history-intro{color:var(--muted)}.history-list{display:grid;gap:8px}.history-entry{border:1px solid var(--edge);border-radius:8px;padding:9px}.history-entry summary{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}.history-entry summary span,.history-facts{color:var(--muted);font-size:.9em}.history-facts{display:flex;gap:12px;flex-wrap:wrap;padding-top:8px}.history-entry pre{margin:8px 0 0;white-space:pre-wrap;max-height:22rem;overflow:auto}.modal-backdrop{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:20px;background:color-mix(in srgb,#000 58%,transparent)}.finalize-modal{display:grid;gap:12px;width:min(560px,100%);max-height:min(90vh,760px);overflow:auto;padding:16px;border:1px solid var(--edge);border-radius:var(--rf-radius-card,12px);background:var(--rf-surface,var(--rf-panel,#20242a));box-shadow:0 18px 60px rgb(0 0 0 / .35)}.finalize-modal>label{display:grid;gap:5px}.finalize-checks{display:grid;gap:8px}.finalize-modal .rf-actions{justify-content:flex-end}
+  .history-panel{display:grid;gap:10px;padding:14px;border:1px solid var(--edge);border-radius:var(--rf-radius-card,10px);background:var(--rf-surface,var(--rf-panel,transparent))}.history-intro{color:var(--muted)}.history-list{display:grid;gap:8px}.history-entry{border:1px solid var(--edge);border-radius:8px;padding:9px}.history-entry summary{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}.history-entry summary span,.history-facts{color:var(--muted);font-size:.9em}.history-facts{display:flex;gap:12px;flex-wrap:wrap;padding-top:8px}.history-entry pre{margin:8px 0 0;white-space:pre-wrap;max-height:22rem;overflow:auto}.link-button{border:0;background:none;color:var(--rf-accent,var(--tone));padding:0;text-decoration:underline;cursor:pointer;font:inherit}.new-migration-panel{display:grid;gap:8px;padding:14px;border:1px solid var(--edge);border-radius:var(--rf-radius-card,10px);background:var(--rf-surface,var(--rf-panel,transparent))}.new-migration-panel p{margin:0;color:var(--muted)}.confirmed-choice{display:grid;gap:5px;padding:9px 0}.modal-backdrop{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:20px;background:color-mix(in srgb,#000 58%,transparent)}.finalize-modal{display:grid;gap:12px;width:min(560px,100%);max-height:min(90vh,760px);overflow:auto;padding:16px;border:1px solid var(--edge);border-radius:var(--rf-radius-card,12px);background:var(--rf-surface,var(--rf-panel,#20242a));box-shadow:0 18px 60px rgb(0 0 0 / .35)}.finalize-modal>label{display:grid;gap:5px}.finalize-checks{display:grid;gap:8px}.finalize-modal .rf-actions{justify-content:flex-end}
   input,textarea,select{box-sizing:border-box;width:100%;min-width:0;max-width:100%;accent-color:var(--tone)}summary{cursor:pointer}details p{margin:0;padding:6px 0}h3,p,pre{margin:0}
   @media(max-width:920px){.summary-pair{grid-template-columns:minmax(0,1fr)}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.accounting-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
   @media(max-width:700px){.operation-head{display:grid}.operation-head-actions{justify-content:flex-start}.route-diagram{grid-template-columns:minmax(0,1fr)}.route-arrow{transform:rotate(90deg);height:22px}.fields,.checks,.pair,.counts,.stage-groups{grid-template-columns:minmax(0,1fr)}.rf-actions button{width:100%;min-width:0}.operation-progress{align-items:flex-start}.live-facts,.disk-facts,.verification-facts{grid-template-columns:minmax(0,1fr)}}

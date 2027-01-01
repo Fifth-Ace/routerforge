@@ -374,11 +374,11 @@ def browser_test(build, chrome, work, module_build=None):
                         data.update(transfer=stats,events=[dict(stats,at=1700000000)],sourceState='unchanged',destinationState='staging')
                         if model.get('sync_mode'):data['transfer']=dict(mode=model['sync_mode'],age=32)
                     if state=='finalized':
-                        data=dict(adaptive=True,speed='auto',defer=True,supported=dict(versions=['24.04','26.04']),id=None,phase='idle',active=False,actions=['check','prepare'],mode='ssh',host='',user='root',port=22,source='',sourceState='unchanged',destinationState='unchanged',elapsed=0,task={},summary={},steps=[],log=[],outcome='idle',finalized=True,history=[dict(id='b'*32,source='source.test',destination='Fixture NAS',endedAt=1700000100,duration=42,dataBytes=2048,result='accepted',summary=dict(verification='passed'),finalization=dict(applicationsConfirmed=True,sshConfirmed=True,dnsState='deferred',cleanupChoice='keep'),report='fixture final migration report')])
+                        data=dict(adaptive=True,speed='auto',defer=True,supported=dict(versions=['24.04','26.04']),id=None,phase='idle',active=False,actions=['check','prepare'],mode='ssh',host='',user='root',port=22,source='',sourceState='unchanged',destinationState='unchanged',elapsed=0,task={},summary={},steps=[],log=[],outcome='idle',finalized=True,history=[dict(id='b'*32,source='Source VPS',destination='Fixture NAS',startedAt=1700000000,technicalEndedAt=1700000042,endedAt=1700000100,duration=42,technicalDuration=42,acceptanceWaitSeconds=58,plannedBytes=4096,dataBytes=2048,result='accepted',summary=dict(verification='passed'),finalization=dict(applicationsConfirmed=True,sshConfirmed=True,dnsState='deferred',cleanupChoice='keep'),report='fixture final migration report')])
                     elif state not in ('timeout','blocked','component'):data.update(outcome=state)
                 elif action.startswith('migration-'):
                     if action=='migration-finalize':
-                        assert a['id']=='b'*32 and a['applicationsConfirmed'] and a['sshConfirmed'] and a['dnsState']=='deferred' and a['cleanupChoice']=='keep',a
+                        assert a['id']=='b'*32 and a['applicationsConfirmed'] and a['sshConfirmed'] and a['dnsState']=='deferred' and a['cleanupChoice']=='keep' and a['sourceName']=='source.test' and a['destinationName']=='Fixture NAS',a
                         model['mig_state']='finalized';data={'finalized':True}
                     elif action in ('migration-stop','migration-pause'):assert a==dict(action=action,id='b'*32,run='d'*32)
                     else:
@@ -1435,16 +1435,33 @@ def browser_test(build, chrome, work, module_build=None):
                                 expect(migration.locator('[data-migration-action=finalize]')).to_be_visible()
                                 migration.locator('[data-migration-action=finalize]').click()
                                 dialog=migration.get_by_test_id('migration-finalize-dialog');expect(dialog).to_be_visible()
+                                 if mig_width==1280:page.screenshot(path=str(work/f'h4g-migration-finalize-{locale}.png'),full_page=True)
                                 dialog.get_by_label('Приложения и сервисы проверены вручную' if locale=='ru' else 'Applications and services checked manually',exact=True).check()
                                 dialog.get_by_label('SSH назначения проверен вручную' if locale=='ru' else 'Destination SSH checked manually',exact=True).check()
                                 dialog.get_by_role('button',name='Подтвердить и закрыть' if locale=='ru' else 'Confirm and close',exact=True).click()
                                 expect(migration.get_by_test_id('migration-history')).to_be_visible(timeout=15000)
                                 expect(migration.get_by_test_id('migration-history')).to_contain_text('fixture final migration report')
+                                 expect(migration.get_by_test_id('migration-history')).to_contain_text('00:00:42')
+                                 expect(migration.get_by_test_id('migration-history')).to_contain_text('00:00:58')
+                                 migration.get_by_test_id('migration-report').click()
+                                 expect(migration.locator('.technical-block')).to_contain_text('fixture final migration report')
                                 page.screenshot(path=str(work/f'h4f-migration-history-{locale}.png'),full_page=True)
                                 migration.get_by_test_id('new-migration').click()
                                 expect(migration.locator('[data-migration-action=check]')).to_be_visible()
                                 expect(migration.get_by_test_id('migration-history')).to_have_count(0)
+                                 expect(migration.get_by_test_id('new-migration-panel')).to_be_visible()
+                                 expect(migration.locator('[data-testid="migration-disk-summary"]')).to_have_count(0)
+                                 migration.locator('input[placeholder="IP / DNS"]').fill('new-source.test')
+                                 migration.locator('input[type=password]').fill('new-secret')
+                                 if mig_width==1280:
+                                     page.wait_for_timeout(4500)
+                                     expect(migration.get_by_test_id('new-migration-panel')).to_be_visible()
+                                     expect(migration.locator('input[placeholder="IP / DNS"]')).to_have_value('new-source.test')
+                                     expect(migration.locator('input[type=password]')).to_have_value('new-secret')
+                                     expect(migration.get_by_test_id('migration-history')).to_have_count(0)
                                 page.screenshot(path=str(work/f'h4f-migration-new-{locale}.png'),full_page=True)
+                                 migration.get_by_test_id('cancel-new-migration').click()
+                                 expect(migration.get_by_test_id('migration-history')).to_be_visible()
                                 print(f'MIG-UI lifecycle PASS locale={locale} width={mig_width}',flush=True)
                                 model['mig_state']='idle';page.reload(wait_until='domcontentloaded');mig_expect('idle')
                             page.set_viewport_size(dict(width=1280,height=900))
